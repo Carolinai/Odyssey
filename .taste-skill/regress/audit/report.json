@@ -1,0 +1,585 @@
+{
+ "url": "http://localhost:8787/audit.html",
+ "at": "2026-11-17T08:51:17.284Z",
+ "allow": [],
+ "viewports": [
+  {
+   "width": 1440,
+   "height": 900,
+   "load": "load",
+   "screens": 3,
+   "filled": [
+    0.31,
+    0.33,
+    0.33
+   ],
+   "motion": {
+    "elements": 0,
+    "css": 0,
+    "transitions": 0,
+    "scripted": 0,
+    "videos": 0,
+    "playingVideos": 0
+   },
+   "metrics": {
+    "viewport": {
+     "w": 1440,
+     "h": 900
+    },
+    "page": {
+     "height": 2225,
+     "screens": 2.5,
+     "words": 395,
+     "img": 0,
+     "video": 0,
+     "canvas": 0,
+     "svg": 14,
+     "sections": 0,
+     "horizontalOverflow": 0,
+     "overflowCulprits": [],
+     "uiFragments": 0,
+     "uiAbuse": false,
+     "realPictures": 0,
+     "videoCount": 0,
+     "uiPictures": 0,
+     "pictureSamples": [],
+     "blendText": 0,
+     "sideScrollers": 0,
+     "brokenImages": [],
+     "emoji": [],
+     "videosNoPoster": 0
+    },
+    "hero": {
+     "text": "审计日志",
+     "words": 1,
+     "chars": 4,
+     "lines": 1,
+     "size": 32,
+     "vw": 2.2,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "h1": {
+     "text": "审计日志",
+     "words": 1,
+     "lines": 1,
+     "size": 32,
+     "font": "Microsoft YaHei"
+    },
+    "headings": [
+     {
+      "text": "审计日志",
+      "words": 1,
+      "chars": 4,
+      "lines": 1,
+      "size": 32,
+      "vw": 2.2,
+      "font": "Microsoft YaHei",
+      "weight": 700,
+      "tracking": 0,
+      "leading": 1.2,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "center",
+      "widthRatio": 0.73,
+      "top": 45,
+      "tag": "h1",
+      "kind": "heading"
+     }
+    ],
+    "headingSummary": {
+     "count": 1,
+     "maxLines": 1,
+     "over2Lines": 0,
+     "statements": 0,
+     "centered": 0,
+     "medianWords": null,
+     "mixedFontHeadings": 0
+    },
+    "type": {
+     "families": [
+      {
+       "family": "Microsoft YaHei",
+       "share": 1,
+       "mono": false
+      },
+      {
+       "family": "Arial",
+       "share": 0,
+       "mono": false
+      }
+     ],
+     "familyCount": 2,
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      18,
+      32
+     ],
+     "sizeCount": 6,
+     "notLoaded": [],
+     "body": {
+      "font": "Microsoft YaHei",
+      "size": 13,
+      "leading": 1.7,
+      "weight": 400,
+      "tracking": 0,
+      "contrast": 3.3
+     },
+     "measureChars": 162,
+     "max": {
+      "size": 32,
+      "vw": 2.2,
+      "font": "Microsoft YaHei",
+      "text": "审计日志"
+     },
+     "monoShare": 0,
+     "monoProseShare": 0,
+     "monoFamilies": [],
+     "monoSamples": [],
+     "microLabels": 0,
+     "microLabelShare": 0,
+     "microSamples": [],
+     "upperShare": 0.11,
+     "centerShare": 0.03,
+     "smallText": 0
+    },
+    "eyebrows": [],
+    "numbered": [],
+    "color": {
+     "bodyBg": "#f5f6f8",
+     "bodyBgHsl": {
+      "h": 220,
+      "s": 0.18,
+      "l": 0.97
+     },
+     "dark": false,
+     "sectionBgs": [],
+     "textColors": [
+      {
+       "color": "#999999",
+       "share": 0.39
+      },
+      {
+       "color": "#333333",
+       "share": 0.37
+      },
+      {
+       "color": "#555555",
+       "share": 0.12
+      },
+      {
+       "color": "#ffffff",
+       "share": 0.04
+      },
+      {
+       "color": "#888888",
+       "share": 0.03
+      }
+     ],
+     "button": {
+      "bg": "#2980b9",
+      "hsl": {
+       "h": 204,
+       "s": 0.64,
+       "l": 0.44
+      },
+      "fg": "#ffffff"
+     },
+     "lowContrast": [
+      {
+       "text": "2026-11-17 16:21:12",
+       "ratio": 2.6,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#999999",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "chouhp",
+       "ratio": 2.6,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#999999",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "2026-11-17 15:16:04",
+       "ratio": 2.6,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#999999",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "chouhp",
+       "ratio": 2.6,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#999999",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "2026-11-17 11:03:45",
+       "ratio": 2.6,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#999999",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "chouhp",
+       "ratio": 2.6,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#999999",
+       "bg": "#f5f6f8"
+      }
+     ]
+    },
+    "buttons": {
+     "count": 1,
+     "inHero": 1,
+     "radius": 6,
+     "height": 37,
+     "withShadow": 0,
+     "withGradient": 0,
+     "mono": 0,
+     "upper": 0,
+     "heroLabels": [
+      "审计日志"
+     ]
+    },
+    "surfaces": {
+     "shadowStatic": 0,
+     "shadowOverlay": 0,
+     "shadowSamples": [],
+     "gradients": 0,
+     "scrims": 0,
+     "gradientSamples": [],
+     "gradientText": 0,
+     "hairlines": 40,
+     "hairlineSamples": [
+      "div.audit-group-head 1052px",
+      "div.audit-row 1052px",
+      "div.audit-row 1052px",
+      "div.audit-row 1052px",
+      "div.audit-group-head 1052px"
+     ],
+     "outlinedBoxes": 0,
+     "dashed": 0,
+     "blurred": 0,
+     "roundedBoxes": 0,
+     "boxRadius": 0,
+     "squareMedia": 0,
+     "roundedMedia": 0,
+     "mediaRadius": 0,
+     "textShadow": 0,
+     "cardRows": []
+    },
+    "heroMedia": [],
+    "nav": null,
+    "fontsLoaded": []
+   },
+   "layout": {
+    "viewport": {
+     "w": 1440,
+     "h": 900
+    },
+    "pageH": 2225,
+    "margins": {
+     "left": 46,
+     "right": 110
+    },
+    "sections": [
+     {
+      "sel": "div.audit-group",
+      "tag": "div",
+      "top": 207,
+      "height": 171,
+      "words": 31,
+      "media": 0,
+      "middle": 265,
+      "heading": null,
+      "left": 278,
+      "right": 110,
+      "textLeft": 278,
+      "textRight": 110,
+      "fullBleed": false,
+      "footer": false,
+      "hero": true,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "div.audit-group",
+      "tag": "div",
+      "top": 400,
+      "height": 184,
+      "words": 33,
+      "media": 0,
+      "middle": 75,
+      "heading": null,
+      "left": 278,
+      "right": 110,
+      "textLeft": 278,
+      "textRight": 110,
+      "fullBleed": false,
+      "footer": false,
+      "hero": true,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "div.audit-group",
+      "tag": "div",
+      "top": 710,
+      "height": 276,
+      "words": 81,
+      "media": 0,
+      "middle": 100,
+      "heading": null,
+      "left": 278,
+      "right": 110,
+      "textLeft": 278,
+      "textRight": 110,
+      "fullBleed": false,
+      "footer": false,
+      "hero": false,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "div.audit-group",
+      "tag": "div",
+      "top": 1008,
+      "height": 136,
+      "words": 28,
+      "media": 0,
+      "middle": 196,
+      "heading": null,
+      "left": 278,
+      "right": 110,
+      "textLeft": 278,
+      "textRight": 110,
+      "fullBleed": false,
+      "footer": false,
+      "hero": false,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "div.audit-group",
+      "tag": "div",
+      "top": 1166,
+      "height": 241,
+      "words": 57,
+      "media": 0,
+      "middle": 255,
+      "heading": null,
+      "left": 278,
+      "right": 110,
+      "textLeft": 278,
+      "textRight": 110,
+      "fullBleed": false,
+      "footer": false,
+      "hero": false,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "div.audit-group",
+      "tag": "div",
+      "top": 1429,
+      "height": 276,
+      "words": 52,
+      "media": 0,
+      "middle": 369,
+      "heading": null,
+      "left": 278,
+      "right": 110,
+      "textLeft": 278,
+      "textRight": 110,
+      "fullBleed": false,
+      "footer": false,
+      "hero": false,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "div.audit-group",
+      "tag": "div",
+      "top": 1815,
+      "height": 241,
+      "words": 50,
+      "media": 0,
+      "middle": 115,
+      "heading": null,
+      "left": 278,
+      "right": 110,
+      "textLeft": 278,
+      "textRight": 110,
+      "fullBleed": false,
+      "footer": true,
+      "hero": false,
+      "continues": false,
+      "pinned": false
+     }
+    ],
+    "gaps": [],
+    "h1s": [
+     {
+      "text": "审计日志",
+      "size": 32,
+      "top": 45,
+      "firstScreen": true
+     }
+    ],
+    "edgeText": [],
+    "edges": [
+     {
+      "x": 278,
+      "n": 1
+     }
+    ],
+    "leftBlocks": 1,
+    "bodySize": 13,
+    "stage": false,
+    "explains": false,
+    "slivers": [],
+    "voidShare": 0.05,
+    "voidBox": {
+     "x": 120,
+     "y": 180,
+     "w": 120,
+     "h": 540
+    }
+   },
+   "app": {
+    "viewport": {
+     "w": 1440,
+     "h": 900
+    },
+    "dark": false,
+    "ground": "#f5f6f8",
+    "sidebar": {
+     "w": 168,
+     "tag": "aside",
+     "links": 17,
+     "share": 0.12
+    },
+    "topbar": null,
+    "canvas": {
+     "left": 110,
+     "right": 110
+    },
+    "hero": {
+     "text": "审计日志",
+     "words": 1,
+     "chars": 4,
+     "lines": 1,
+     "size": 32,
+     "vw": 2.2,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "charts": 0,
+    "layout": {
+     "panels": 1,
+     "firstScreen": 1,
+     "ragged": [],
+     "voids": []
+    },
+    "tiles": 0,
+    "panels": {
+     "count": 1,
+     "radii": [
+      [
+       0,
+       1
+      ]
+     ],
+     "heavyBorders": 0,
+     "borderSamples": [],
+     "heavyShadows": 0,
+     "softShadows": 0,
+     "shadowSamples": [],
+     "glass": 0
+    },
+    "chips": {
+     "count": 0,
+     "hues": 0,
+     "samples": []
+    },
+    "numbers": {
+     "cells": 0,
+     "leftAligned": 0,
+     "figures": 0,
+     "tabularShare": null,
+     "kpiMax": null
+    },
+    "rows": null,
+    "chartHues": 0,
+    "placeholders": [],
+    "type": {
+     "under13": 0.05,
+     "tiny": 0,
+     "tinySamples": [],
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      18,
+      32
+     ]
+    },
+    "title": {
+     "text": "审计日志",
+     "size": 32,
+     "top": 45
+    },
+    "colourShare": 0.013
+   },
+   "consoleErrors": []
+  }
+ ],
+ "findings": [
+  {
+   "level": "WARN",
+   "id": "contrast",
+   "width": 1440,
+   "message": "Low-contrast text: \"2026-11-17 16:21:12\" 2.6:1 needs 4.5:1; \"chouhp\" 2.6:1 needs 4.5:1; \"2026-11-17 15:16:04\" 2.6:1 needs 4.5:1; \"chouhp\" 2.6:1 needs 4.5:1",
+   "fix": "Darken or lighten the text colour."
+  }
+ ],
+ "images": [
+  {
+   "viewport": "desktop",
+   "width": 1440,
+   "fold": "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\regress\\audit\\desktop-fold.jpg",
+   "pages": [
+    "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\regress\\audit\\desktop-page-01.jpg"
+   ],
+   "film": []
+  }
+ ]
+}

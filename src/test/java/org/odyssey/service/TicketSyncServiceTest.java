@@ -69,9 +69,17 @@ class TicketSyncServiceTest {
     private TicketSyncService newService(OnesClient client) {
         TaskExecutor taskExecutor = new TaskExecutor(new TaskStore(jdbc));
         InsightService insightService = new InsightService(
-                new InsightStore(jdbc), new AiGatewayClient(configStore), configStore);
+                new InsightStore(jdbc), new AiGatewayClient(configStore), configStore,
+                new TicketImageStore(tempDir, client), client);
+        PreRepairService preRepairService = new PreRepairService(
+                new org.odyssey.store.PreRepairStore(jdbc), store,
+                new org.odyssey.store.EnvironmentStore(tempDir.resolve("envs")),
+                new GitLabClient(new GlobalConfigStore(tempDir)),
+                new AiGatewayClient(configStore), configStore,
+                new TicketImageStore(tempDir, new OnesClient()), new OnesClient(),
+                taskExecutor);
         return new TicketSyncService(client, store, configStore, globalConfigStore,
-                taskExecutor, insightService);
+                taskExecutor, insightService, preRepairService);
     }
 
     // ---- 假客户端 ----
@@ -115,6 +123,7 @@ class TicketSyncServiceTest {
         t.setNumber(number);
         t.setName("工单" + number);
         t.setStatusCategory("done");
+        t.setStatusName("已处理");
         t.setCustomerUuid("c-" + customer);
         t.setCustomerName(customer);
         t.setCreateTimeMs(1793615397426L);
@@ -130,6 +139,19 @@ class TicketSyncServiceTest {
             Thread.sleep(50);
         }
         Thread.sleep(100); // finally 中清进度状态
+    }
+
+    /** 等待自动生成的预修复单落终态（最多 10 秒） */
+    private void awaitPreRepairDone() throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 10000;
+        while (System.currentTimeMillis() < deadline) {
+            String status = jdbc.queryForObject(
+                    "SELECT status FROM pre_repair LIMIT 1", String.class);
+            if (!"pending".equals(status) && !"running".equals(status)) {
+                break;
+            }
+            Thread.sleep(100);
+        }
     }
 
     @Test
@@ -153,6 +175,9 @@ class TicketSyncServiceTest {
                 "SELECT COUNT(*) FROM ticket_history WHERE ticket_uuid = 't1'", Integer.class));
         assertEquals("张三", jdbc.queryForObject(
                 "SELECT name FROM ones_user WHERE uuid = 'u1'", String.class));
+        // 解决时间随同步落库（issue 25）：最后一次转入已解决类状态的历史时间
+        assertEquals(2000L, ((Number) jdbc.queryForMap(
+                "SELECT resolved_at FROM ticket WHERE uuid = 't1'").get("resolved_at")).longValue());
 
         // 水位与成功时间推进，同步日志 done 且计数正确
         assertNotNull(store.getState(TicketSyncService.KEY_WATERMARK));
@@ -172,6 +197,9 @@ class TicketSyncServiceTest {
         assertEquals(1, incCalls.get(), "有水位应走增量拉取");
         assertEquals("工单200", jdbc.queryForObject(
                 "SELECT name FROM ticket WHERE uuid = 't2'", String.class));
+        // 增量同步同样重算解决时间（issue 25）
+        assertEquals(2000L, ((Number) jdbc.queryForMap(
+                "SELECT resolved_at FROM ticket WHERE uuid = 't2'").get("resolved_at")).longValue());
         assertTrue(store.recentSyncLogs(1).get(0).get("type").toString().equals("incremental"));
 
         // 幂等：同一批增量再跑一次，t2 动态流不产生重复数据
@@ -262,5 +290,48 @@ class TicketSyncServiceTest {
         assertNotNull(status.get("last_success_at"));
         assertNotNull(status.get("recent_logs"));
         assertEquals(1, ((List<?>) status.get("recent_logs")).size());
+    }
+
+    @Test
+    void 预修复单自动开关开启时_同步后对新工单生成_已有记录的跳过() throws Exception {
+        org.odyssey.model.GlobalConfig g = globalConfigStore.get();
+        g.setPreRepairAutoEnabled(true);
+        globalConfigStore.save(g);
+        TicketSyncService service = newService(fakeClient(new AtomicInteger(), new AtomicInteger()));
+        saveUserCookie(TEST_USER);
+
+        // 全量同步拉到 t1（新增）→ 自动生成一条预修复单记录
+        service.startSync("manual", TEST_USER);
+        awaitSync(service);
+
+        // 生成是异步任务体，等它落终态（GitLab 未配置很快 failed）
+        awaitPreRepairDone();
+
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM pre_repair WHERE ticket_uuid = 't1'", Integer.class));
+        assertEquals(TEST_USER, jdbc.queryForObject(
+                "SELECT created_by FROM pre_repair WHERE ticket_uuid = 't1'", String.class));
+        // GitLab 未配置（测试目录无 GitLab 配置）→ 状态 failed，但生成动作确实发生了
+        assertEquals("failed", jdbc.queryForObject(
+                "SELECT status FROM pre_repair WHERE ticket_uuid = 't1'", String.class));
+
+        // 幂等：再同步一次同一工单（增量再拉到 t2 时 t1 不重复生成）
+        service.startSync("manual", TEST_USER);
+        awaitSync(service);
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM pre_repair WHERE ticket_uuid = 't1'", Integer.class),
+                "已有预修复单记录的工单不得重复生成");
+    }
+
+    @Test
+    void 预修复单自动开关关闭时_同步后不产生生成记录() throws Exception {
+        TicketSyncService service = newService(fakeClient(new AtomicInteger(), new AtomicInteger()));
+        saveUserCookie(TEST_USER);
+
+        service.startSync("manual", TEST_USER);
+        awaitSync(service);
+
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM pre_repair", Integer.class),
+                "开关关闭（默认）不得产生任何自动生成记录");
     }
 }

@@ -109,6 +109,26 @@
             <div class="chart" id="chart-priority"></div>
         </div>
     </div>
+
+    <!-- 解决时长（issue 25）：口径 = 创建 → 最后一次转入已解决类状态；待确认/待发布不计入 -->
+    <h2 style="margin-top: 24px;">解决时长</h2>
+    <div class="dash-charts" id="duration">
+        <div class="chart-card span-2">
+            <div class="stat-cards" style="margin: 0;">
+                <div class="stat-tile"><div class="stat-label">中位数<span class="stat-help" data-tip="口径 = 创建时间 → 最后一次转入「已解决类」状态（已解决 / 已发布 / 已完成 / 已废弃）的时间。&#10;「待确认 / 待发布」不计入；无流转记录的已解决工单（约 12%）无法计算，不进样本。">?</span></div><div class="stat-value" id="st-dur-median">—</div></div>
+                <div class="stat-tile"><div class="stat-label">平均值</div><div class="stat-value" id="st-dur-avg">—</div></div>
+                <div class="stat-tile"><div class="stat-label">样本数（已解决工单）</div><div class="stat-value" id="st-dur-count">—</div></div>
+            </div>
+        </div>
+        <div class="chart-card">
+            <div class="chart-title">按产品线 · 中位解决时长<span class="chart-tip">（一单多线在各线重复计入）</span></div>
+            <div class="chart" id="chart-dur-product"></div>
+        </div>
+        <div class="chart-card">
+            <div class="chart-title">按负责人 · 中位解决时长</div>
+            <div class="chart" id="chart-dur-assignee"></div>
+        </div>
+    </div>
 </main>
 </div>
 

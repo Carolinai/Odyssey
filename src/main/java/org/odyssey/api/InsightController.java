@@ -113,6 +113,34 @@ public class InsightController {
     }
 
     /**
+     * 存量纯图工单重跑（spec §6.3）：对已解决纯图工单（描述只有 [image] 占位）重新提炼，
+     * 即使已有经验也覆盖落库——一期纯文本口径提炼的质量不足，二期直接看图。每次一批，可重复点。
+     */
+    @PostMapping("/rerun-images")
+    public Map<String, Object> rerunImages(HttpServletRequest request) {
+        String user = authService.currentUser(request);
+        Map<String, Object> result = new LinkedHashMap<>();
+
+        UserConfig cfg = userConfigStore.get(user);
+        if (isBlank(cfg.getAiBaseUrl()) || isBlank(cfg.getAiApiKey()) || isBlank(cfg.getAiModel())) {
+            result.put("started", false);
+            result.put("need_ai_config", true);
+            result.put("message", "您还没有配置 AI：请到「个人中心 → 工单助手配置」填写 AI Base URL、API Key 与模型名");
+            return result;
+        }
+
+        long taskId = taskExecutor.submit("insight_batch", null, user,
+                ctx -> insightService.rerunImages(ctx, user, null));
+
+        auditService.record(user, authService.currentUserName(request), "工单助手", "提炼",
+                "解决经验", "经验库", "手动重跑纯图工单经验提炼（看图覆盖）");
+
+        result.put("started", true);
+        result.put("task_id", taskId);
+        return result;
+    }
+
+    /**
      * 终止经验提炼：正在跑的任务协作式停止（当前这张跑完、下一张不再开始，结果正常收尾）；
      * 还在排队的任务直接标记失败（不执行）。没有进行中的提炼时返回提示。
      */

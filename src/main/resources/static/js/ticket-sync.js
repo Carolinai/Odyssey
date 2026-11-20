@@ -7,6 +7,7 @@ const logsBox = document.getElementById('sync-logs');
 const runBtn = document.getElementById('sync-run');
 const insightAuto = document.getElementById('insight-auto');
 const insightRerun = document.getElementById('insight-rerun');
+const insightRerunImages = document.getElementById('insight-rerun-images');
 const autoSyncEnabled = document.getElementById('auto-sync-enabled');
 const autoSyncInterval = document.getElementById('auto-sync-interval');
 const autoSyncUnit = document.getElementById('auto-sync-unit');
@@ -198,11 +199,11 @@ insightAuto.addEventListener('change', async () => {
     }
 });
 
-// 重新提炼：触发一批经验提炼任务并轮询进度（每次一批 200 张，跑完可再点继续）
-insightRerun.addEventListener('click', async () => {
+// 提炼任务触发与进度轮询（「重新提炼」与「重跑纯图经验」共用，每次一批 200 张，跑完可再点继续）
+async function triggerInsight(button, url, doneMsg) {
     let resp;
     try {
-        resp = await api('/api/tickets/insights/extract', { method: 'POST' });
+        resp = await api(url, { method: 'POST' });
     } catch (e) {
         alert('触发失败：' + e.message);
         return;
@@ -211,7 +212,7 @@ insightRerun.addEventListener('click', async () => {
         alert(resp.message || '无法触发');
         return;
     }
-    insightRerun.disabled = true;
+    button.disabled = true;
     const taskId = resp.task_id;
     const poll = async () => {
         let t;
@@ -224,17 +225,24 @@ insightRerun.addEventListener('click', async () => {
         if (t.status === 'running' || t.status === 'pending') {
             setTimeout(poll, 3000);
         } else if (t.status === 'done') {
-            insightRerun.disabled = false;
+            button.disabled = false;
             refreshPendingHint();
-            toast('经验提炼批次完成');
+            toast(doneMsg);
         } else {
-            insightRerun.disabled = false;
+            button.disabled = false;
             alert('经验提炼失败：' + (t.error || '未知原因'));
         }
     };
     toast('经验提炼已开始');
     poll();
-});
+}
+
+insightRerun.addEventListener('click', () =>
+    triggerInsight(insightRerun, '/api/tickets/insights/extract', '经验提炼批次完成'));
+
+// 重跑纯图经验：对已解决纯图工单（描述只有截图占位）看图重新提炼，覆盖一期纯文本口径的旧经验
+insightRerunImages.addEventListener('click', () =>
+    triggerInsight(insightRerunImages, '/api/tickets/insights/rerun-images', '纯图经验重跑批次完成'));
 
 // 待提炼数量提示（按钮 title：还剩多少张待提炼）
 async function refreshPendingHint() {

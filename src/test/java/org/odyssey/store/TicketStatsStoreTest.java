@@ -15,6 +15,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 看板统计聚合测试：真实 SQLite + 固定夹具，覆盖卡片/趋势/分布/下钻与筛选组合。
@@ -307,6 +308,15 @@ class TicketStatsStoreTest {
     }
 
     @Test
+    void reportTickets每行带uuid_截图分析批量查附件依赖() {
+        // AI 报告的截图分析按行内 uuid 批量拉 ONES 附件；SELECT 漏 uuid 列会导致全部按 null 查询
+        List<Map<String, Object>> rows = stats.reportTickets(filter(null, null, null, null, null), 10);
+        for (Map<String, Object> r : rows) {
+            assertTrue(r.get("uuid") != null, "报告行必须带 uuid，实际行：" + r.get("number"));
+        }
+    }
+
+    @Test
     void drillCombinedWithGlobalFilter() {
         // 全局筛 done + 下钻产品线 QMS：t1/t3
         Map<String, Object> m = stats.drill(filter("QMS", null, "done", null, null),
@@ -326,5 +336,96 @@ class TicketStatsStoreTest {
                 () -> stats.drill(filter(null, null, null, null, null), "customer", " ", 1, 20));
         assertThrows(IllegalArgumentException.class,
                 () -> stats.drill(filter(null, null, null, null, null), "month_created", "2024-13", 1, 20));
+    }
+
+    // ---------- 解决时长（issue 25） ----------
+
+    /** 回填口径 = ticket_history 最后一次转入「已解决类」状态的时间（不含待确认/待发布） */
+    @Test
+    void 解决时长回填与增量重算() {
+        org.odyssey.store.TicketStore store = new org.odyssey.store.TicketStore(jdbc);
+        store.refreshResolvedAt(null); // 全表回填（启动时由 initializer 调用）
+
+        // t1 两次转入已解决（3-25 ghost、4-02 u3）→ 取最晚
+        assertEquals(at("2024-04-02T09:00:00"),
+                ((Number) jdbc.queryForMap("SELECT resolved_at FROM ticket WHERE uuid='t1'").get("resolved_at")).longValue());
+        // t3 done 但无流转历史 → 不算（约 12% 的历史缺失场景）
+        assertNull(jdbc.queryForMap("SELECT resolved_at FROM ticket WHERE uuid='t3'").get("resolved_at"));
+        // t7 仅转入过「已打回待确认」→ 不计入解决时间（口径：待确认/待发布不算）
+        assertNull(jdbc.queryForMap("SELECT resolved_at FROM ticket WHERE uuid='t7'").get("resolved_at"));
+
+        // 增量重算：只重算指定工单
+        jdbc.update("UPDATE ticket SET resolved_at = NULL WHERE uuid = 't1'");
+        store.refreshResolvedAt(java.util.Collections.singletonList("t1"));
+        assertEquals(at("2024-04-02T09:00:00"),
+                ((Number) jdbc.queryForMap("SELECT resolved_at FROM ticket WHERE uuid='t1'").get("resolved_at")).longValue());
+    }
+
+    /** 补两张已解决工单样本：t8（1 天，DMS/李四）、t9（3 天，QMS/李四），使中位数 ≠ 平均值 */
+    private void insertDurationSamples() {
+        insertTicket("t8", 108, "样本A", "done", "已解决", "中", "u2", "李四", "甘李",
+                at("2024-05-01T00:00:00"));
+        jdbc.update("INSERT INTO ticket_product(ticket_uuid, product_name) VALUES ('t8','DMS')");
+        jdbc.update("INSERT INTO ticket_history(ticket_uuid, send_time, operator_uuid, field_name, old_value, new_value)"
+                + " VALUES ('t8', ?, 'u2', '状态', '待办', '已解决')", at("2024-05-02T00:00:00"));
+        insertTicket("t9", 109, "样本B", "done", "已解决", "中", "u2", "李四", "甘李",
+                at("2024-06-01T00:00:00"));
+        jdbc.update("INSERT INTO ticket_product(ticket_uuid, product_name) VALUES ('t9','QMS')");
+        jdbc.update("INSERT INTO ticket_history(ticket_uuid, send_time, operator_uuid, field_name, old_value, new_value)"
+                + " VALUES ('t9', ?, 'u2', '状态', '待办', '已解决')", at("2024-06-04T00:00:00"));
+        new org.odyssey.store.TicketStore(jdbc).refreshResolvedAt(null);
+    }
+
+    @Test
+    void 解决时长统计_总体中位数平均与产品线负责人分组() {
+        // 样本时长：t1=17天23小时、t5=1小时、t8=1天、t9=3天（t3 done 无历史不进样本）
+        insertDurationSamples();
+
+        Map<String, Object> d = stats.durationStats(filter(null, null, null, null, null));
+        assertEquals(4L, num(d.get("count")));
+        // 中位数 = (1天 + 3天) / 2 = 2 天
+        assertEquals(2 * 86_400_000L, ((Number) d.get("median_ms")).longValue());
+        // 平均 = (1小时 + 1天 + 3天 + 17天23小时) / 4
+        long sum = 3_660_000L + 86_400_000L + 3 * 86_400_000L
+                + (17L * 86_400_000L + 23L * 3_600_000L);
+        assertEquals(sum / 4, ((Number) d.get("avg_ms")).longValue());
+
+        // 按产品线（一单多线重复计入；count 降序）：QMS 2 单 median=(17天23h+3天)/2=10天11.5小时、DMS 1 单
+        List<Map<String, Object>> byProduct = (List<Map<String, Object>>) d.get("by_product");
+        assertEquals(2, byProduct.size());
+        assertEquals("QMS", byProduct.get(0).get("name"));
+        assertEquals(2L, num(byProduct.get(0).get("count")));
+        assertEquals((17L * 86_400_000L + 23L * 3_600_000L + 3 * 86_400_000L) / 2,
+                ((Number) byProduct.get(0).get("median_ms")).longValue());
+        assertEquals("DMS", byProduct.get(1).get("name"));
+
+        // 按负责人：李四 2 单（median=2天）、张三 2 单（median=(17天23h+1小时)/2）；同 count 按中位数升序
+        List<Map<String, Object>> byAssignee = (List<Map<String, Object>>) d.get("by_assignee");
+        assertEquals(2, byAssignee.size());
+        assertEquals("李四", byAssignee.get(0).get("name"));
+        assertEquals(2 * 86_400_000L, ((Number) byAssignee.get(0).get("median_ms")).longValue());
+        assertEquals("张三", byAssignee.get(1).get("name"));
+        assertEquals((17L * 86_400_000L + 23L * 3_600_000L + 3_660_000L) / 2,
+                ((Number) byAssignee.get(1).get("median_ms")).longValue());
+        // 下钻用的 uuid 随行返回
+        assertEquals("u1", byAssignee.get(1).get("uuid"));
+
+        // 筛选联动：产品线 QMS → 样本只有 t1/t9
+        Map<String, Object> dq = stats.durationStats(filter("QMS", null, null, null, null));
+        assertEquals(2L, num(dq.get("count")));
+    }
+
+    @Test
+    void 下钻resolvedOnly限定已解决行并带resolved_at() {
+        insertDurationSamples();
+        // 不限定：产品线 QMS 下钻有 t1/t3/t4/t9（4 张）
+        assertEquals(4L, num(stats.drill(filter(null, null, null, null, null),
+                "product", "QMS", 1, 20).get("total")));
+        // resolved_only：只统计有解决时间的行（t1/t9）
+        Map<String, Object> m = stats.drill(filter(null, null, null, null, null),
+                "product", "QMS", 1, 20, true);
+        assertEquals(2L, num(m.get("total")));
+        Map<?, ?> row = (Map<?, ?>) ((List<?>) m.get("rows")).get(0);
+        assertTrue(row.get("resolved_at") != null, "下钻行应带 resolved_at 供前端展示时长");
     }
 }

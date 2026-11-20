@@ -84,6 +84,38 @@ Write-Output '注册完成'</pre>
         </div>
     </div>
 
+    <div class="form-section">
+        <h2>GitLab（预修复单）</h2>
+        <p class="page-hint">
+            预修复单的分支对比通过 GitLab API 完成（不克隆代码）。Base URL 如 <code>http://gitlab2.mingdutech</code>；
+            Token 使用 Personal Access Token（需 read_api 权限）。<br>
+            留空时预修复单自动降级为「手动粘贴 commit」模式；生产服务器若解析不了 GitLab 域名，可直接填 IP。
+        </p>
+        <div class="form-row" style="align-items:center;">
+            <label style="display:flex;align-items:center;gap:8px;">
+                <input type="checkbox" id="prepair-auto">
+                同步完成后对新工单自动生成预修复单（默认关）
+            </label>
+        </div>
+        <p class="page-hint">开启后每次工单同步成功，自动对本次<strong>新增</strong>的工单逐条生成预修复单（串行后台任务，单条失败不影响后续；已有记录的工单不重复生成）。</p>
+        <div class="form-row">
+            <input id="gitlab-base-url" style="width:420px" placeholder="GitLab Base URL，如：http://gitlab2.mingdutech">
+        </div>
+        <div class="form-row">
+            <input id="gitlab-api-token" type="password" style="width:420px" placeholder="API Token（Personal Access Token，read_api 权限）">
+        </div>
+        <p class="page-hint">
+            仓库映射：环境数据的 project 名 → GitLab 仓库路径（搜索匹配不到或不准时按此直查），<br>
+            如 <code>qdt → mdzy-qdt/mdzy-qdt-service-qdtms</code>。左列须与环境数据的 project 名完全一致。
+        </p>
+        <div id="gitlab-mapping-list"></div>
+        <div class="section-actions">
+            <button id="add-gitlab-mapping" class="icon-btn" type="button">+ 添加映射</button>
+            <button id="gitlab-test" class="btn" type="button">测试连通</button>
+            <span id="gitlab-test-result" class="page-hint"></span>
+        </div>
+    </div>
+
     <p class="page-hint">
         工单助手相关配置（ONES Cookie、AI 等）属于<strong>个人配置</strong>，已移至<a href="/personal.html">个人中心</a>；工单定时同步的开关与频率在<a href="/ticket-sync.html">工单同步页</a>设置。
     </p>

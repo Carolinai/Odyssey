@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>mock 预修复单</title>
+<link rel="stylesheet" href="../src/main/resources/static/css/style.css">
+<style>body { padding: 24px 32px; background: #f0f2f5; }</style>
+</head>
+<body>
+<h1 style="font-size:32px;">预修复单</h1>
+<div class="form-section">
+    <h2>生成预修复单</h2>
+    <div class="prepair-gen-row">
+        <div class="dash-field">
+            <span class="dash-field-label">工单号</span>
+            <input type="number" id="g-number" placeholder="如 378800" style="width:140px">
+            <button class="btn" type="button">查找</button>
+        </div>
+        <div class="dash-field">
+            <span class="dash-field-label">基准分支</span>
+            <input value="dev" placeholder="与客户分支对比的基准分支" style="width:200px">
+        </div>
+        <button class="btn btn-primary" type="button">生成</button>
+    </div>
+</div>
+<div class="form-section">
+    <h2>预修复单列表</h2>
+    <table class="data-table"><thead><tr>
+        <th>工单</th><th>客户</th><th>对比方式</th><th>状态</th><th>时间</th><th></th>
+        </tr></thead><tbody>
+        <tr><td><strong>#381103</strong>　【正大天晴】移动端修改密码提示"修改用户密码的所需的参数缺失"，导致无法改密登录</td>
+            <td>正大天晴</td><td>GitLab</td><td><span class="st-done">完成</span></td><td>2026-11-17 11:05</td>
+            <td><button class="icon-btn">查看</button></td></tr>
+        <tr><td><strong>#380933</strong>　【正大天晴】上周更包后，在在线填写-记录申请模块创建的记录申请不产生待打印任务了</td>
+            <td>正大天晴</td><td>GitLab</td><td><span class="st-failed">失败</span></td><td>2026-11-16 11:49</td>
+            <td><button class="icon-btn">查看</button></td></tr>
+        <tr><td><strong>#379880</strong>　【测试客户】一个非常非常非常长的工单标题用来测试省略号截断效果到底如何展示的内容</td>
+            <td>测试客户</td><td><span class="dash-page-hint">粘贴</span></td><td><span class="progress">生成中…</span></td><td>2026-11-15 09:30</td>
+            <td><button class="icon-btn">查看</button></td></tr>
+    </tbody></table>
+</div>
+</body>
+</html>

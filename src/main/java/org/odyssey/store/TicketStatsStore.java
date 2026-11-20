@@ -7,6 +7,7 @@ import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -347,6 +348,12 @@ public class TicketStatsStore {
      * product / module / customer / status / assignee / resolver / priority / month_created / month_resolved
      */
     public Map<String, Object> drill(Filter f, String dim, String value, int page, int size) {
+        return drill(f, dim, value, page, size, false);
+    }
+
+    /** resolvedOnly=true 时限定有解决时间的行（解决时长图表下钻用，issue 25） */
+    public Map<String, Object> drill(Filter f, String dim, String value, int page, int size,
+                                     boolean resolvedOnly) {
         Where w = new Where();
         f.apply(this, w);
         if (value == null || value.trim().isEmpty()) {
@@ -420,7 +427,8 @@ public class TicketStatsStore {
         List<Object> args = new ArrayList<>(joinArgs);
         args.addAll(w.args);
         args.addAll(dimArgs);
-        String baseFrom = " FROM ticket t" + resolverJoin + " WHERE 1=1" + w.sql + dimWhere;
+        String baseFrom = " FROM ticket t" + resolverJoin + " WHERE 1=1" + w.sql + dimWhere
+                + (resolvedOnly ? " AND t.resolved_at IS NOT NULL" : "");
         Long total = jdbc.queryForObject("SELECT COUNT(*)" + baseFrom, Long.class, args.toArray());
 
         int offset = (page - 1) * size;
@@ -429,7 +437,7 @@ public class TicketStatsStore {
         listArgs.add(offset);
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT t.uuid, t.number, t.name, t.customer_name, t.status_category, t.status_name,"
-                        + " t.priority, t.assign_name, t.create_time, ru.name resolver_name,"
+                        + " t.priority, t.assign_name, t.create_time, t.resolved_at, ru.name resolver_name,"
                         + " (SELECT GROUP_CONCAT(tp.product_name, ' / ') FROM ticket_product tp"
                         + "   WHERE tp.ticket_uuid = t.uuid) products"
                         + baseFrom
@@ -456,12 +464,110 @@ public class TicketStatsStore {
         List<Object> args = new ArrayList<>(w.args);
         args.add(limit); // 筛选参数在前，LIMIT 在最后
         return jdbc.queryForList(
-                "SELECT t.number, t.name, t.description_text, t.customer_name, t.status_name,"
+                "SELECT t.uuid, t.number, t.name, t.description_text, t.customer_name, t.status_name,"
                         + " t.priority, t.assign_name, t.create_time,"
                         + " (SELECT GROUP_CONCAT(tp.product_name, ' / ') FROM ticket_product tp"
                         + "   WHERE tp.ticket_uuid = t.uuid) products"
                         + " FROM ticket t WHERE 1=1" + w.sql
                         + " ORDER BY t.create_time DESC, t.number DESC LIMIT ?", args.toArray());
+    }
+
+    // ---------- 解决时长统计（issue 25） ----------
+
+    /**
+     * 解决时长统计：口径 = create_time → resolved_at（最后一次转入「已解决类」状态的时间，
+     * 待确认/待发布在落库时已排除）。样本 = resolved_at 非空的工单；done 但流转历史缺失的
+     * 工单（约 12%）无法计算，不进样本。
+     * 返回总体中位数/平均值 + 按产品线、按负责人的中位数分组（一单多产品线在各线重复计入；
+     * 组内 count 降序、同 count 按中位数升序，各取前 15/20 组）。
+     */
+    public Map<String, Object> durationStats(Filter f) {
+        Where w = new Where();
+        f.apply(this, w);
+        List<Map<String, Object>> base = jdbc.queryForList(
+                "SELECT t.uuid, t.assign_uuid, t.assign_name, t.create_time, t.resolved_at"
+                        + " FROM ticket t WHERE t.resolved_at IS NOT NULL" + w.sql, w.args.toArray());
+
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("count", base.size());
+        List<Long> all = new ArrayList<>();
+        for (Map<String, Object> r : base) {
+            all.add(durationOf(r));
+        }
+        m.put("median_ms", all.isEmpty() ? null : medianOf(all));
+        m.put("avg_ms", all.isEmpty() ? null : sumOf(all) / all.size());
+
+        // 按产品线：主表保持 t 别名（筛选条件与下钻 SQL 均以 t 引用），产品线用 p 避免冲突
+        List<Map<String, Object>> prodRows = jdbc.queryForList(
+                "SELECT p.product_name, t.create_time, t.resolved_at"
+                        + " FROM ticket t JOIN ticket_product p ON p.ticket_uuid = t.uuid"
+                        + " WHERE t.resolved_at IS NOT NULL" + w.sql, w.args.toArray());
+        Map<String, List<Long>> byProd = new LinkedHashMap<>();
+        for (Map<String, Object> r : prodRows) {
+            byProd.computeIfAbsent(String.valueOf(r.get("product_name")), k -> new ArrayList<>())
+                    .add(durationOf(r));
+        }
+        m.put("by_product", topGroups(byProd, 15, null));
+
+        // 按负责人：下钻用 assign_uuid，展示用姓名
+        Map<String, List<Long>> byAssign = new LinkedHashMap<>();
+        Map<String, String> assignNames = new HashMap<>();
+        for (Map<String, Object> r : base) {
+            String uuid = String.valueOf(r.get("assign_uuid"));
+            byAssign.computeIfAbsent(uuid, k -> new ArrayList<>()).add(durationOf(r));
+            assignNames.putIfAbsent(uuid, String.valueOf(r.get("assign_name")));
+        }
+        m.put("by_assignee", topGroups(byAssign, 20, assignNames));
+        return m;
+    }
+
+    /** 单样本解决时长（毫秒） */
+    private static long durationOf(Map<String, Object> r) {
+        return ((Number) r.get("resolved_at")).longValue()
+                - ((Number) r.get("create_time")).longValue();
+    }
+
+    /** 中位数：偶数个样本取中间两值平均 */
+    private static long medianOf(List<Long> v) {
+        List<Long> s = new ArrayList<>(v);
+        java.util.Collections.sort(s);
+        int n = s.size();
+        return n % 2 == 1 ? s.get(n / 2) : (s.get(n / 2 - 1) + s.get(n / 2)) / 2;
+    }
+
+    private static long sumOf(List<Long> v) {
+        long sum = 0;
+        for (Long x : v) {
+            sum += x;
+        }
+        return sum;
+    }
+
+    /** 分组转展示列表：count 降序、同 count 按中位数升序，截前 limit 组；meta 为 null 时键用 name */
+    private List<Map<String, Object>> topGroups(Map<String, List<Long>> groups, int limit,
+                                                Map<String, String> meta) {
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (Map.Entry<String, List<Long>> e : groups.entrySet()) {
+            Map<String, Object> g = new LinkedHashMap<>();
+            if (meta == null) {
+                g.put("name", e.getKey());
+            } else {
+                g.put("uuid", e.getKey());
+                g.put("name", meta.get(e.getKey()));
+            }
+            g.put("count", e.getValue().size());
+            g.put("median_ms", medianOf(e.getValue()));
+            list.add(g);
+        }
+        list.sort((a, b) -> {
+            int c = ((Number) b.get("count")).intValue() - ((Number) a.get("count")).intValue();
+            if (c != 0) {
+                return c;
+            }
+            return Long.compare(((Number) a.get("median_ms")).longValue(),
+                    ((Number) b.get("median_ms")).longValue());
+        });
+        return list.size() > limit ? new ArrayList<>(list.subList(0, limit)) : list;
     }
 
     // ---------- 内部工具 ----------

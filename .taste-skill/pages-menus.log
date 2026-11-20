@@ -1,0 +1,30 @@
+TASTESKILL · INSPECT   http://localhost:8787/menus.html
+
+MEASURED (first viewport listed)
+  hero headline   "菜单管理"  1 words · 1 line(s) · 32px (2.2vw) · Microsoft YaHei 700 · tracking 0em · leading 1.2
+  @768px          1 line(s) · 32px
+  @390px          1 line(s) · 32px
+  typefaces       Microsoft YaHei 68%, Arial 32%
+  sizes in use    11 / 12 / 13 / 14 / 15 / 18 / 32 px   body 13px / 1.7
+  colour          page #f5f6f8 · sections #ffffff · button #2980b9
+  page            1 screens · 70 words · 0 images · hero media none
+  headings        1 · longest 1 line(s) · median - words
+
+FAIL — fix every one of these
+  [contrast] @1440px (+768, 390)  Unreadable text: "恢复默认" 1.1:1 (#ffffff on #f0f0f0)
+      → Raise contrast to at least 4.5:1 for text, 3:1 for large display.
+
+WARN — fix, or be able to defend
+  [app-title-size] @390px  The h1 is 32px ("菜单管理").
+      → An app screen is not a landing page: the title is 18-32px (20-24px on a phone).
+
+LOOK AT THE RENDER — open these with your image viewer / Read tool before saying anything about quality:
+  desktop 1440px  .taste-skill/pages/menus/desktop-fold.jpg
+                  .taste-skill/pages/menus/desktop-page-01.jpg
+  tablet 768px    .taste-skill/pages/menus/tablet-fold.jpg
+                  .taste-skill/pages/menus/tablet-page-01.jpg
+  mobile 390px    .taste-skill/pages/menus/mobile-fold.jpg
+                  .taste-skill/pages/menus/mobile-page-01.jpg
+
+report: .taste-skill/pages/menus/report.json
+RESULT: 1 FAIL, 1 WARN — not done.

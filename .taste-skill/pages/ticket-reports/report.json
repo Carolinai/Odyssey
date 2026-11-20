@@ -1,0 +1,1454 @@
+{
+ "url": "http://localhost:8787/ticket-reports.html",
+ "at": "2026-11-17T07:19:21.315Z",
+ "allow": [],
+ "viewports": [
+  {
+   "width": 1440,
+   "height": 900,
+   "load": "load",
+   "screens": 1,
+   "filled": [
+    0.46
+   ],
+   "motion": {
+    "elements": 0,
+    "css": 0,
+    "transitions": 0,
+    "scripted": 0,
+    "videos": 0,
+    "playingVideos": 0
+   },
+   "metrics": {
+    "viewport": {
+     "w": 1440,
+     "h": 900
+    },
+    "page": {
+     "height": 900,
+     "screens": 1,
+     "words": 168,
+     "img": 0,
+     "video": 0,
+     "canvas": 0,
+     "svg": 14,
+     "sections": 0,
+     "horizontalOverflow": 0,
+     "overflowCulprits": [],
+     "uiFragments": 0,
+     "uiAbuse": false,
+     "realPictures": 0,
+     "videoCount": 0,
+     "uiPictures": 0,
+     "pictureSamples": [],
+     "blendText": 0,
+     "sideScrollers": 0,
+     "brokenImages": [],
+     "emoji": [],
+     "videosNoPoster": 0
+    },
+    "hero": {
+     "text": "AI 工单分析报告",
+     "words": 2,
+     "chars": 9,
+     "lines": 1,
+     "size": 32,
+     "vw": 2.2,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "h1": {
+     "text": "AI 工单分析报告",
+     "words": 2,
+     "lines": 1,
+     "size": 32,
+     "font": "Microsoft YaHei"
+    },
+    "headings": [
+     {
+      "text": "AI 工单分析报告",
+      "words": 2,
+      "chars": 9,
+      "lines": 1,
+      "size": 32,
+      "vw": 2.2,
+      "font": "Microsoft YaHei",
+      "weight": 700,
+      "tracking": 0,
+      "leading": 1.2,
+      "upper": true,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "center",
+      "widthRatio": 0.73,
+      "top": 45,
+      "tag": "h1",
+      "kind": "heading"
+     }
+    ],
+    "headingSummary": {
+     "count": 1,
+     "maxLines": 1,
+     "over2Lines": 0,
+     "statements": 0,
+     "centered": 0,
+     "medianWords": null,
+     "mixedFontHeadings": 0
+    },
+    "type": {
+     "families": [
+      {
+       "family": "Microsoft YaHei",
+       "share": 0.96,
+       "mono": false
+      },
+      {
+       "family": "Arial",
+       "share": 0.04,
+       "mono": false
+      }
+     ],
+     "familyCount": 2,
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      18,
+      32
+     ],
+     "sizeCount": 8,
+     "notLoaded": [],
+     "body": {
+      "font": "Microsoft YaHei",
+      "size": 13,
+      "leading": 1.7,
+      "weight": 400,
+      "tracking": 0,
+      "contrast": 3.3
+     },
+     "measureChars": 162,
+     "max": {
+      "size": 32,
+      "vw": 2.2,
+      "font": "Microsoft YaHei",
+      "text": "AI 工单分析报告"
+     },
+     "monoShare": 0,
+     "monoProseShare": 0,
+     "monoFamilies": [],
+     "monoSamples": [],
+     "microLabels": 0,
+     "microLabelShare": 0,
+     "microSamples": [],
+     "upperShare": 0.04,
+     "centerShare": 0.04,
+     "smallText": 0
+    },
+    "eyebrows": [],
+    "numbered": [],
+    "color": {
+     "bodyBg": "#f5f6f8",
+     "bodyBgHsl": {
+      "h": 220,
+      "s": 0.18,
+      "l": 0.97
+     },
+     "dark": false,
+     "sectionBgs": [],
+     "textColors": [
+      {
+       "color": "#888888",
+       "share": 0.41
+      },
+      {
+       "color": "#555555",
+       "share": 0.15
+      },
+      {
+       "color": "#333333",
+       "share": 0.13
+      },
+      {
+       "color": "#d5dbe1",
+       "share": 0.13
+      },
+      {
+       "color": "#ffffff",
+       "share": 0.05
+      }
+     ],
+     "button": {
+      "bg": "#2980b9",
+      "hsl": {
+       "h": 204,
+       "s": 0.64,
+       "l": 0.44
+      },
+      "fg": "#ffffff"
+     },
+     "lowContrast": [
+      {
+       "text": "留空默认近六个月",
+       "ratio": 2.8,
+       "need": 4.5,
+       "size": 12,
+       "fg": "#999999",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "按筛选范围用 AI 生成工单分析报告（工单情况总结、维度分析、优化建议、相似工单",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "你个人的",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "聚类模型",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "doubao-seed-2.1-lite",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "AI 报告",
+       "ratio": 4.3,
+       "need": 4.5,
+       "size": 14,
+       "fg": "#ffffff",
+       "bg": "#2980b9"
+      }
+     ]
+    },
+    "buttons": {
+     "count": 4,
+     "inHero": 4,
+     "radius": 6,
+     "height": 38,
+     "withShadow": 0,
+     "withGradient": 0,
+     "mono": 0,
+     "upper": 0,
+     "heroLabels": [
+      "AI 报告",
+      "分析报告",
+      "定时摘要",
+      "生成报告"
+     ]
+    },
+    "surfaces": {
+     "shadowStatic": 0,
+     "shadowOverlay": 0,
+     "shadowSamples": [],
+     "gradients": 0,
+     "scrims": 0,
+     "gradientSamples": [],
+     "gradientText": 0,
+     "hairlines": 2,
+     "hairlineSamples": [
+      "h2 1050px",
+      "h2 1050px"
+     ],
+     "outlinedBoxes": 2,
+     "dashed": 0,
+     "blurred": 0,
+     "roundedBoxes": 2,
+     "boxRadius": 6,
+     "squareMedia": 0,
+     "roundedMedia": 0,
+     "mediaRadius": 0,
+     "textShadow": 0,
+     "cardRows": []
+    },
+    "heroMedia": [],
+    "nav": null,
+    "fontsLoaded": []
+   },
+   "layout": {
+    "viewport": {
+     "w": 1440,
+     "h": 900
+    },
+    "pageH": 900,
+    "margins": {
+     "left": 20,
+     "right": 191
+    },
+    "sections": [
+     {
+      "sel": "div.form-section",
+      "tag": "div",
+      "top": 242,
+      "height": 212,
+      "words": 15,
+      "media": 0,
+      "middle": 0,
+      "heading": {
+       "text": "生成新报告",
+       "size": 15,
+       "tag": "h2"
+      },
+      "left": 299,
+      "right": 132,
+      "textLeft": 299,
+      "textRight": 315,
+      "fullBleed": false,
+      "footer": false,
+      "hero": true,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "div.form-section",
+      "tag": "div",
+      "top": 470,
+      "height": 149,
+      "words": 15,
+      "media": 0,
+      "middle": 167,
+      "heading": {
+       "text": "历史报告",
+       "size": 15,
+       "tag": "h2"
+      },
+      "left": 299,
+      "right": 191,
+      "textLeft": 299,
+      "textRight": 199,
+      "fullBleed": false,
+      "footer": true,
+      "hero": false,
+      "continues": false,
+      "pinned": false
+     }
+    ],
+    "gaps": [],
+    "h1s": [
+     {
+      "text": "AI 工单分析报告",
+      "size": 32,
+      "top": 45,
+      "firstScreen": true
+     }
+    ],
+    "edgeText": [],
+    "edges": [
+     {
+      "x": 299,
+      "n": 2
+     },
+     {
+      "x": 278,
+      "n": 1
+     }
+    ],
+    "leftBlocks": 3,
+    "bodySize": 13,
+    "stage": false,
+    "explains": false,
+    "slivers": [],
+    "voidShare": 0.29,
+    "voidBox": {
+     "x": 180,
+     "y": 600,
+     "w": 1260,
+     "h": 300
+    }
+   },
+   "app": {
+    "viewport": {
+     "w": 1440,
+     "h": 900
+    },
+    "dark": false,
+    "ground": "#f5f6f8",
+    "sidebar": {
+     "w": 168,
+     "tag": "aside",
+     "links": 17,
+     "share": 0.12
+    },
+    "topbar": null,
+    "canvas": {
+     "left": 110,
+     "right": 131
+    },
+    "hero": {
+     "text": "AI 工单分析报告",
+     "words": 2,
+     "chars": 9,
+     "lines": 1,
+     "size": 32,
+     "vw": 2.2,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "charts": 0,
+    "layout": {
+     "panels": 3,
+     "firstScreen": 3,
+     "ragged": [],
+     "voids": []
+    },
+    "tiles": 0,
+    "panels": {
+     "count": 3,
+     "radii": [
+      [
+       6,
+       2
+      ],
+      [
+       0,
+       1
+      ]
+     ],
+     "heavyBorders": 0,
+     "borderSamples": [],
+     "heavyShadows": 0,
+     "softShadows": 0,
+     "shadowSamples": [],
+     "glass": 0
+    },
+    "chips": {
+     "count": 0,
+     "hues": 0,
+     "samples": []
+    },
+    "numbers": {
+     "cells": 0,
+     "leftAligned": 0,
+     "figures": 0,
+     "tabularShare": null,
+     "kpiMax": null
+    },
+    "rows": {
+     "count": 1,
+     "median": 44
+    },
+    "chartHues": 0,
+    "placeholders": [],
+    "type": {
+     "under13": 0.04,
+     "tiny": 0,
+     "tinySamples": [],
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      18,
+      32
+     ]
+    },
+    "title": {
+     "text": "AI 工单分析报告",
+     "size": 32,
+     "top": 45
+    },
+    "colourShare": 0.012
+   },
+   "consoleErrors": []
+  },
+  {
+   "width": 768,
+   "height": 1024,
+   "load": "load",
+   "screens": 1,
+   "filled": [
+    0.52
+   ],
+   "motion": {
+    "elements": 0,
+    "css": 0,
+    "transitions": 0,
+    "scripted": 0,
+    "videos": 0,
+    "playingVideos": 0
+   },
+   "metrics": {
+    "viewport": {
+     "w": 768,
+     "h": 1024
+    },
+    "page": {
+     "height": 1024,
+     "screens": 1,
+     "words": 168,
+     "img": 0,
+     "video": 0,
+     "canvas": 0,
+     "svg": 14,
+     "sections": 0,
+     "horizontalOverflow": 4,
+     "overflowCulprits": [
+      "th (+4px)",
+      "td (+4px)"
+     ],
+     "uiFragments": 0,
+     "uiAbuse": false,
+     "realPictures": 0,
+     "videoCount": 0,
+     "uiPictures": 0,
+     "pictureSamples": [],
+     "blendText": 0,
+     "sideScrollers": 0,
+     "brokenImages": [],
+     "emoji": [],
+     "videosNoPoster": 0
+    },
+    "hero": {
+     "text": "AI 工单分析报告",
+     "words": 2,
+     "chars": 9,
+     "lines": 1,
+     "size": 32,
+     "vw": 4.2,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "h1": {
+     "text": "AI 工单分析报告",
+     "words": 2,
+     "lines": 1,
+     "size": 32,
+     "font": "Microsoft YaHei"
+    },
+    "headings": [
+     {
+      "text": "AI 工单分析报告",
+      "words": 2,
+      "chars": 9,
+      "lines": 1,
+      "size": 32,
+      "vw": 4.2,
+      "font": "Microsoft YaHei",
+      "weight": 700,
+      "tracking": 0,
+      "leading": 1.2,
+      "upper": true,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "right",
+      "widthRatio": 0.72,
+      "top": 45,
+      "tag": "h1",
+      "kind": "heading"
+     }
+    ],
+    "headingSummary": {
+     "count": 1,
+     "maxLines": 1,
+     "over2Lines": 0,
+     "statements": 0,
+     "centered": 0,
+     "medianWords": null,
+     "mixedFontHeadings": 0
+    },
+    "type": {
+     "families": [
+      {
+       "family": "Microsoft YaHei",
+       "share": 0.96,
+       "mono": false
+      },
+      {
+       "family": "Arial",
+       "share": 0.04,
+       "mono": false
+      }
+     ],
+     "familyCount": 2,
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      18,
+      32
+     ],
+     "sizeCount": 8,
+     "notLoaded": [],
+     "body": {
+      "font": "Microsoft YaHei",
+      "size": 13,
+      "leading": 1.7,
+      "weight": 400,
+      "tracking": 0,
+      "contrast": 3.3
+     },
+     "measureChars": 85,
+     "max": {
+      "size": 32,
+      "vw": 4.2,
+      "font": "Microsoft YaHei",
+      "text": "AI 工单分析报告"
+     },
+     "monoShare": 0,
+     "monoProseShare": 0,
+     "monoFamilies": [],
+     "monoSamples": [],
+     "microLabels": 0,
+     "microLabelShare": 0,
+     "microSamples": [],
+     "upperShare": 0.04,
+     "centerShare": 0.04,
+     "smallText": 0
+    },
+    "eyebrows": [],
+    "numbered": [],
+    "color": {
+     "bodyBg": "#f5f6f8",
+     "bodyBgHsl": {
+      "h": 220,
+      "s": 0.18,
+      "l": 0.97
+     },
+     "dark": false,
+     "sectionBgs": [],
+     "textColors": [
+      {
+       "color": "#888888",
+       "share": 0.41
+      },
+      {
+       "color": "#555555",
+       "share": 0.15
+      },
+      {
+       "color": "#333333",
+       "share": 0.13
+      },
+      {
+       "color": "#d5dbe1",
+       "share": 0.13
+      },
+      {
+       "color": "#ffffff",
+       "share": 0.05
+      }
+     ],
+     "button": {
+      "bg": "#2980b9",
+      "hsl": {
+       "h": 204,
+       "s": 0.64,
+       "l": 0.44
+      },
+      "fg": "#ffffff"
+     },
+     "lowContrast": [
+      {
+       "text": "留空默认近六个月",
+       "ratio": 2.8,
+       "need": 4.5,
+       "size": 12,
+       "fg": "#999999",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "按筛选范围用 AI 生成工单分析报告（工单情况总结、维度分析、优化建议、相似工单",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "你个人的",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "聚类模型",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "doubao-seed-2.1-lite",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "AI 报告",
+       "ratio": 4.3,
+       "need": 4.5,
+       "size": 14,
+       "fg": "#ffffff",
+       "bg": "#2980b9"
+      }
+     ]
+    },
+    "buttons": {
+     "count": 4,
+     "inHero": 4,
+     "radius": 6,
+     "height": 38,
+     "withShadow": 0,
+     "withGradient": 0,
+     "mono": 0,
+     "upper": 0,
+     "heroLabels": [
+      "AI 报告",
+      "分析报告",
+      "定时摘要",
+      "生成报告"
+     ]
+    },
+    "surfaces": {
+     "shadowStatic": 0,
+     "shadowOverlay": 0,
+     "shadowSamples": [],
+     "gradients": 0,
+     "scrims": 0,
+     "gradientSamples": [],
+     "gradientText": 0,
+     "hairlines": 2,
+     "hairlineSamples": [
+      "h2 550px",
+      "h2 550px"
+     ],
+     "outlinedBoxes": 2,
+     "dashed": 0,
+     "blurred": 0,
+     "roundedBoxes": 2,
+     "boxRadius": 6,
+     "squareMedia": 0,
+     "roundedMedia": 0,
+     "mediaRadius": 0,
+     "textShadow": 0,
+     "cardRows": []
+    },
+    "heroMedia": [],
+    "nav": null,
+    "fontsLoaded": []
+   },
+   "layout": {
+    "viewport": {
+     "w": 768,
+     "h": 1024
+    },
+    "pageH": 1024,
+    "margins": {
+     "left": 20,
+     "right": 14
+    },
+    "sections": [
+     {
+      "sel": "p.page-hint",
+      "tag": "p",
+      "top": 109,
+      "height": 133,
+      "words": 26,
+      "media": 0,
+      "middle": 0,
+      "heading": null,
+      "left": 192,
+      "right": 30,
+      "textLeft": 192,
+      "textRight": 30,
+      "fullBleed": false,
+      "footer": false,
+      "hero": true,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "div#pane-analysis",
+      "tag": "div",
+      "top": 308,
+      "height": 392,
+      "words": 30,
+      "media": 0,
+      "middle": 0,
+      "heading": {
+       "text": "生成新报告",
+       "size": 15,
+       "tag": "h2"
+      },
+      "left": 213,
+      "right": 6,
+      "textLeft": 213,
+      "textRight": 14,
+      "fullBleed": false,
+      "footer": true,
+      "hero": true,
+      "continues": false,
+      "pinned": false
+     }
+    ],
+    "gaps": [],
+    "h1s": [
+     {
+      "text": "AI 工单分析报告",
+      "size": 32,
+      "top": 45,
+      "firstScreen": true
+     }
+    ],
+    "edgeText": [],
+    "edges": [
+     {
+      "x": 213,
+      "n": 2
+     },
+     {
+      "x": 192,
+      "n": 1
+     }
+    ],
+    "leftBlocks": 3,
+    "bodySize": 13,
+    "stage": false,
+    "explains": false,
+    "slivers": [],
+    "voidShare": 0,
+    "voidBox": null
+   },
+   "app": {
+    "viewport": {
+     "w": 768,
+     "h": 1024
+    },
+    "dark": false,
+    "ground": "#f5f6f8",
+    "sidebar": {
+     "w": 168,
+     "tag": "aside",
+     "links": 17,
+     "share": 0.22
+    },
+    "topbar": null,
+    "canvas": {
+     "left": 24,
+     "right": -4
+    },
+    "hero": {
+     "text": "AI 工单分析报告",
+     "words": 2,
+     "chars": 9,
+     "lines": 1,
+     "size": 32,
+     "vw": 4.2,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "charts": 0,
+    "layout": {
+     "panels": 3,
+     "firstScreen": 3,
+     "ragged": [],
+     "voids": []
+    },
+    "tiles": 0,
+    "panels": {
+     "count": 3,
+     "radii": [
+      [
+       6,
+       2
+      ],
+      [
+       0,
+       1
+      ]
+     ],
+     "heavyBorders": 0,
+     "borderSamples": [],
+     "heavyShadows": 0,
+     "softShadows": 0,
+     "shadowSamples": [],
+     "glass": 0
+    },
+    "chips": {
+     "count": 0,
+     "hues": 0,
+     "samples": []
+    },
+    "numbers": {
+     "cells": 0,
+     "leftAligned": 0,
+     "figures": 0,
+     "tabularShare": null,
+     "kpiMax": null
+    },
+    "rows": {
+     "count": 1,
+     "median": 44
+    },
+    "chartHues": 0,
+    "placeholders": [],
+    "type": {
+     "under13": 0.04,
+     "tiny": 0,
+     "tinySamples": [],
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      18,
+      32
+     ]
+    },
+    "title": {
+     "text": "AI 工单分析报告",
+     "size": 32,
+     "top": 45
+    },
+    "colourShare": 0.019
+   },
+   "consoleErrors": []
+  },
+  {
+   "width": 390,
+   "height": 844,
+   "load": "load",
+   "screens": 2,
+   "filled": [
+    0.27,
+    0.27
+   ],
+   "motion": {
+    "elements": 0,
+    "css": 0,
+    "transitions": 0,
+    "scripted": 0,
+    "videos": 0,
+    "playingVideos": 0
+   },
+   "metrics": {
+    "viewport": {
+     "w": 772,
+     "h": 1671
+    },
+    "page": {
+     "height": 1671,
+     "screens": 1,
+     "words": 168,
+     "img": 0,
+     "video": 0,
+     "canvas": 0,
+     "svg": 14,
+     "sections": 0,
+     "horizontalOverflow": 0,
+     "overflowCulprits": [],
+     "uiFragments": 0,
+     "uiAbuse": false,
+     "realPictures": 0,
+     "videoCount": 0,
+     "uiPictures": 0,
+     "pictureSamples": [],
+     "blendText": 0,
+     "sideScrollers": 0,
+     "brokenImages": [],
+     "emoji": [],
+     "videosNoPoster": 0
+    },
+    "hero": {
+     "text": "AI 工单分析报告",
+     "words": 2,
+     "chars": 9,
+     "lines": 2,
+     "size": 32,
+     "vw": 4.1,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "h1": {
+     "text": "AI 工单分析报告",
+     "words": 2,
+     "lines": 2,
+     "size": 32,
+     "font": "Microsoft YaHei"
+    },
+    "headings": [
+     {
+      "text": "AI 工单分析报告",
+      "words": 2,
+      "chars": 9,
+      "lines": 2,
+      "size": 32,
+      "vw": 4.1,
+      "font": "Microsoft YaHei",
+      "weight": 700,
+      "tracking": 0,
+      "leading": 1.2,
+      "upper": true,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "left",
+      "widthRatio": 0.23,
+      "top": 45,
+      "tag": "h1",
+      "kind": "heading"
+     }
+    ],
+    "headingSummary": {
+     "count": 1,
+     "maxLines": 2,
+     "over2Lines": 0,
+     "statements": 0,
+     "centered": 0,
+     "medianWords": null,
+     "mixedFontHeadings": 0
+    },
+    "type": {
+     "families": [
+      {
+       "family": "Microsoft YaHei",
+       "share": 0.96,
+       "mono": false
+      },
+      {
+       "family": "Arial",
+       "share": 0.04,
+       "mono": false
+      }
+     ],
+     "familyCount": 2,
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      18,
+      32
+     ],
+     "sizeCount": 8,
+     "notLoaded": [],
+     "body": {
+      "font": "Microsoft YaHei",
+      "size": 13,
+      "leading": 1.7,
+      "weight": 400,
+      "tracking": 0,
+      "contrast": 3.3
+     },
+     "measureChars": 27,
+     "max": {
+      "size": 32,
+      "vw": 4.1,
+      "font": "Microsoft YaHei",
+      "text": "AI 工单分析报告"
+     },
+     "monoShare": 0,
+     "monoProseShare": 0,
+     "monoFamilies": [],
+     "monoSamples": [],
+     "microLabels": 0,
+     "microLabelShare": 0,
+     "microSamples": [],
+     "upperShare": 0.04,
+     "centerShare": 0.04,
+     "smallText": 0
+    },
+    "eyebrows": [],
+    "numbered": [],
+    "color": {
+     "bodyBg": "#f5f6f8",
+     "bodyBgHsl": {
+      "h": 220,
+      "s": 0.18,
+      "l": 0.97
+     },
+     "dark": false,
+     "sectionBgs": [],
+     "textColors": [
+      {
+       "color": "#888888",
+       "share": 0.41
+      },
+      {
+       "color": "#555555",
+       "share": 0.15
+      },
+      {
+       "color": "#333333",
+       "share": 0.13
+      },
+      {
+       "color": "#d5dbe1",
+       "share": 0.13
+      },
+      {
+       "color": "#ffffff",
+       "share": 0.05
+      }
+     ],
+     "button": {
+      "bg": "#2980b9",
+      "hsl": {
+       "h": 204,
+       "s": 0.64,
+       "l": 0.44
+      },
+      "fg": "#ffffff"
+     },
+     "lowContrast": [
+      {
+       "text": "留空默认近六个月",
+       "ratio": 2.8,
+       "need": 4.5,
+       "size": 12,
+       "fg": "#999999",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "按筛选范围用 AI 生成工单分析报告（工单情况总结、维度分析、优化建议、相似工单",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "你个人的",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "聚类模型",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "doubao-seed-2.1-lite",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "AI 报告",
+       "ratio": 4.3,
+       "need": 4.5,
+       "size": 14,
+       "fg": "#ffffff",
+       "bg": "#2980b9"
+      }
+     ]
+    },
+    "buttons": {
+     "count": 4,
+     "inHero": 4,
+     "radius": 6,
+     "height": 38,
+     "withShadow": 0,
+     "withGradient": 0,
+     "mono": 0,
+     "upper": 0,
+     "heroLabels": [
+      "AI 报告",
+      "分析报告",
+      "定时摘要",
+      "生成报告"
+     ]
+    },
+    "surfaces": {
+     "shadowStatic": 0,
+     "shadowOverlay": 0,
+     "shadowSamples": [],
+     "gradients": 0,
+     "scrims": 0,
+     "gradientSamples": [],
+     "gradientText": 0,
+     "hairlines": 0,
+     "hairlineSamples": [],
+     "outlinedBoxes": 2,
+     "dashed": 0,
+     "blurred": 0,
+     "roundedBoxes": 2,
+     "boxRadius": 6,
+     "squareMedia": 0,
+     "roundedMedia": 0,
+     "mediaRadius": 0,
+     "textShadow": 0,
+     "cardRows": []
+    },
+    "heroMedia": [],
+    "nav": null,
+    "fontsLoaded": []
+   },
+   "layout": {
+    "viewport": {
+     "w": 772,
+     "h": 1671
+    },
+    "pageH": 1671,
+    "margins": {
+     "left": 20,
+     "right": 18
+    },
+    "sections": [],
+    "gaps": [],
+    "h1s": [
+     {
+      "text": "AI 工单分析报告",
+      "size": 32,
+      "top": 45,
+      "firstScreen": true
+     }
+    ],
+    "edgeText": [],
+    "edges": [
+     {
+      "x": 213,
+      "n": 2
+     },
+     {
+      "x": 192,
+      "n": 1
+     }
+    ],
+    "leftBlocks": 3,
+    "bodySize": 13,
+    "stage": false,
+    "explains": false,
+    "slivers": [],
+    "voidShare": 0,
+    "voidBox": null
+   },
+   "app": {
+    "viewport": {
+     "w": 772,
+     "h": 1671
+    },
+    "dark": false,
+    "ground": "#f5f6f8",
+    "sidebar": null,
+    "topbar": null,
+    "canvas": {
+     "left": 20,
+     "right": 10
+    },
+    "hero": {
+     "text": "AI 工单分析报告",
+     "words": 2,
+     "chars": 9,
+     "lines": 2,
+     "size": 32,
+     "vw": 4.1,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "charts": 0,
+    "layout": {
+     "panels": 3,
+     "firstScreen": 3,
+     "ragged": [],
+     "voids": []
+    },
+    "tiles": 0,
+    "panels": {
+     "count": 3,
+     "radii": [
+      [
+       6,
+       2
+      ],
+      [
+       0,
+       1
+      ]
+     ],
+     "heavyBorders": 0,
+     "borderSamples": [],
+     "heavyShadows": 0,
+     "softShadows": 0,
+     "shadowSamples": [],
+     "glass": 0
+    },
+    "chips": {
+     "count": 0,
+     "hues": 0,
+     "samples": []
+    },
+    "numbers": {
+     "cells": 0,
+     "leftAligned": 0,
+     "figures": 0,
+     "tabularShare": null,
+     "kpiMax": null
+    },
+    "rows": {
+     "count": 1,
+     "median": 44
+    },
+    "chartHues": 0,
+    "placeholders": [],
+    "type": {
+     "under13": 0.04,
+     "tiny": 0,
+     "tinySamples": [],
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      18,
+      32
+     ]
+    },
+    "title": {
+     "text": "AI 工单分析报告",
+     "size": 32,
+     "top": 45
+    },
+    "colourShare": 0.032
+   },
+   "consoleErrors": []
+  }
+ ],
+ "findings": [
+  {
+   "level": "WARN",
+   "id": "contrast",
+   "width": 1440,
+   "message": "Low-contrast text: \"留空默认近六个月\" 2.8:1 needs 4.5:1; \"按筛选范围用 AI 生成工单分析报告（工单情况总结、维度分析、优化建议、相似工单\" 3.3:1 needs 4.5:1; \"你个人的\" 3.3:1 needs 4.5:1; \"聚类模型\" 3.3:1 needs 4.5:1",
+   "fix": "Darken or lighten the text colour.",
+   "alsoAt": [
+    768,
+    390
+   ]
+  },
+  {
+   "level": "WARN",
+   "id": "hero-void",
+   "width": 1440,
+   "message": "29% of the first screen is one empty block (1260×300px at 180,600).",
+   "fix": "Place the void on purpose or fill it: move the picture, the film or one fact into it, grow the headline to meet it, or shrink the screen to its content. A void reads as placed only when something closes it on the far side and it is the screen's one rest."
+  },
+  {
+   "level": "FAIL",
+   "id": "overflow",
+   "width": 768,
+   "message": "Page scrolls sideways by 4px at 768px. Widest offenders: th (+4px), td (+4px).",
+   "fix": "Constrain the element that is wider than the viewport (max-width: 100%, or overflow: clip on its section)."
+  },
+  {
+   "level": "WARN",
+   "id": "app-title-size",
+   "width": 390,
+   "message": "The h1 is 32px (\"AI 工单分析报告\").",
+   "fix": "An app screen is not a landing page: the title is 18-32px (20-24px on a phone)."
+  }
+ ],
+ "images": [
+  {
+   "viewport": "desktop",
+   "width": 1440,
+   "fold": "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\pages\\ticket-reports\\desktop-fold.jpg",
+   "pages": [
+    "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\pages\\ticket-reports\\desktop-page-01.jpg"
+   ],
+   "film": []
+  },
+  {
+   "viewport": "tablet",
+   "width": 768,
+   "fold": "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\pages\\ticket-reports\\tablet-fold.jpg",
+   "pages": [
+    "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\pages\\ticket-reports\\tablet-page-01.jpg"
+   ],
+   "film": []
+  },
+  {
+   "viewport": "mobile",
+   "width": 390,
+   "fold": "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\pages\\ticket-reports\\mobile-fold.jpg",
+   "pages": [
+    "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\pages\\ticket-reports\\mobile-page-01.jpg"
+   ],
+   "film": []
+  }
+ ]
+}

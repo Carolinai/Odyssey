@@ -49,7 +49,9 @@ const textFields = [
     { id: 'ucfg-ones-cookie', key: 'ones_cookie' },
     { id: 'ucfg-ai-base-url', key: 'ai_base_url' },
     { id: 'ucfg-ai-api-key',  key: 'ai_api_key' },
-    { id: 'ucfg-ai-model',    key: 'ai_model' }
+    { id: 'ucfg-ai-model',    key: 'ai_model' },
+    { id: 'ucfg-ai-summary-model', key: 'ai_summary_model' },
+    { id: 'ucfg-ai-cluster-model', key: 'ai_cluster_model' }
 ];
 
 // AI 调用参数（数字项，可留空走服务端默认值）

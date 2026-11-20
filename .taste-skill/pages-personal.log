@@ -1,0 +1,34 @@
+TASTESKILL · INSPECT   http://localhost:8787/personal.html
+
+MEASURED (first viewport listed)
+  hero headline   "个人中心"  1 words · 1 line(s) · 32px (2.2vw) · Microsoft YaHei 700 · tracking 0em · leading 1.2
+  @768px          1 line(s) · 32px
+  @390px          1 line(s) · 32px
+  typefaces       Microsoft YaHei 97%, Arial 3%
+  sizes in use    11 / 12 / 13 / 14 / 15 / 16 / 18 / 32 px   body 13px / 1.7
+  colour          page #f5f6f8 · sections #ffffff · button #eef1f4
+  page            1.5 screens · 122 words · 0 images · hero media none
+  headings        1 · longest 1 line(s) · median - words
+
+FAIL — fix every one of these
+  [edge-text] @390px  2 text block(s) sit within 12px of the screen edge: "毫秒（批量任务两次调用的最小间隔，限速防打爆网关，0 为不限" (3px from the right); "毫秒（单次请求读超时）" (3px from the right)
+      → Keep text inside the page margin (16–20px). Only display type deliberately bled past the edge may touch it.
+  [sidebar-phone] @390px  The sidebar still takes 31% of the width on a 390px phone.
+      → On a phone the navigation folds into a top bar with a menu button or a bottom bar of four or five destinations; the screen's content gets the full width.
+
+WARN — fix, or be able to defend
+  [contrast] @1440px (+768, 390)  Low-contrast text: "系统不建立独立账号，你的用户身份即 Jenkins 账号；后续各项业务权限均基于" 3.3:1 needs 4.5:1; "用户名称" 3.5:1 needs 4.5:1; "身份来源" 3.5:1 needs 4.5:1; "凭据保存" 3.5:1 needs 4.5:1
+      → Darken or lighten the text colour.
+  [app-title-size] @390px  The h1 is 32px ("个人中心").
+      → An app screen is not a landing page: the title is 18-32px (20-24px on a phone).
+
+LOOK AT THE RENDER — open these with your image viewer / Read tool before saying anything about quality:
+  desktop 1440px  .taste-skill/pages/personal/desktop-fold.jpg
+                  .taste-skill/pages/personal/desktop-page-01.jpg
+  tablet 768px    .taste-skill/pages/personal/tablet-fold.jpg
+                  .taste-skill/pages/personal/tablet-page-01.jpg
+  mobile 390px    .taste-skill/pages/personal/mobile-fold.jpg
+                  .taste-skill/pages/personal/mobile-page-01.jpg
+
+report: .taste-skill/pages/personal/report.json
+RESULT: 2 FAIL, 2 WARN — not done.

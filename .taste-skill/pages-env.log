@@ -1,0 +1,36 @@
+TASTESKILL · INSPECT   http://localhost:8787/env.html
+
+MEASURED (first viewport listed)
+  hero headline   "新建客户"  1 words · 1 line(s) · 32px (2.2vw) · Microsoft YaHei 700 · tracking 0em · leading 1.2
+  @768px          1 line(s) · 32px
+  @390px          1 line(s) · 32px
+  typefaces       Microsoft YaHei 66%, Arial 34%
+  sizes in use    11 / 12 / 13 / 14 / 15 / 16 / 18 / 19 / 32 px
+  colour          page #f5f6f8 · sections #ffffff · button #eef1f4
+  page            2.8 screens · 111 words · 0 images · hero media none
+  headings        1 · longest 1 line(s) · median - words
+
+FAIL — fix every one of these
+  [emoji] @1440px (+768, 390)  Emoji in the page: 👁
+      → Remove. Use words or real imagery.
+  [overflow] @768px  Page scrolls sideways by 92px at 768px. Widest offenders: button.icon-btn (+24px), button.icon-btn (+57px), button.icon-btn (+44px).
+      → Constrain the element that is wider than the viewport (max-width: 100%, or overflow: clip on its section).
+
+WARN — fix, or be able to defend
+  [contrast] @1440px (+768, 390)  Low-contrast text: "保存客户后才能上传文件" 2.8:1 needs 4.5:1; "仅本客户的操作留痕；全量日志见「审计日志」页。" 3.5:1 needs 4.5:1; "基本信息" 3.9:1 needs 4.5:1; "客户列表" 4.3:1 needs 4.5:1
+      → Darken or lighten the text colour.
+  [heavy-borders] @1440px (+768)  3 panel borders are dark against their ground: #ccd3da on #fafbfc (1.46:1) | #ccd3da on #fafbfc (1.46:1) | #ccd3da on #fafbfc (1.46:1)
+      → A panel border is a whisper: about 1.1–1.3:1 against its ground on a light screen (#e5e7eb–#ededed on white), and about 1.2–1.5:1 on a dark one (#1a1a1a on #000, #2e2e2e on #111). Darker lines turn the screen into a grid of boxes; keep the stronger line for controls.
+  [app-title-size] @390px  The h1 is 32px ("新建客户").
+      → An app screen is not a landing page: the title is 18-32px (20-24px on a phone).
+
+LOOK AT THE RENDER — open these with your image viewer / Read tool before saying anything about quality:
+  desktop 1440px  .taste-skill/pages/env/desktop-fold.jpg
+                  .taste-skill/pages/env/desktop-page-01.jpg
+  tablet 768px    .taste-skill/pages/env/tablet-fold.jpg
+                  .taste-skill/pages/env/tablet-page-01.jpg
+  mobile 390px    .taste-skill/pages/env/mobile-fold.jpg
+                  .taste-skill/pages/env/mobile-page-01.jpg
+
+report: .taste-skill/pages/env/report.json
+RESULT: 2 FAIL, 3 WARN — not done.

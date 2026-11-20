@@ -14,7 +14,7 @@
 <main class="container">
     <h1>菜单管理</h1>
     <p class="page-hint">
-        内置菜单可改名、改地址、排序、显示/隐藏，也可以添加指向任意页面的自定义菜单。<br>
+        内置菜单可改名、改地址、排序、显示/隐藏，也可以添加指向任意页面的自定义菜单；分组（如「工单」「系统」）可改名、排序、增删，组内子菜单独立排序。<br>
         修改保存在<strong>本浏览器</strong>中，只对当前使用者生效；未自定义时使用全局默认菜单。
     </p>
 
@@ -22,6 +22,7 @@
         <h2>菜单项</h2>
         <div id="menu-list"></div>
         <div class="section-actions">
+            <button id="add-group" class="icon-btn" type="button">+ 添加分组</button>
             <button id="add-menu" class="icon-btn" type="button">+ 添加自定义菜单</button>
         </div>
     </div>

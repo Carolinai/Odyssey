@@ -1,0 +1,34 @@
+TASTESKILL · INSPECT   http://localhost:8787/ticket-insights.html
+
+MEASURED (first viewport listed)
+  hero headline   "解决经验库"  1 words · 1 line(s) · 32px (2.2vw) · Microsoft YaHei 700 · tracking 0em · leading 1.2
+  @768px          1 line(s) · 32px
+  @390px          1 line(s) · 32px
+  typefaces       Microsoft YaHei 96%, Arial 4%
+  sizes in use    11 / 12 / 13 / 14 / 15 / 16 / 18 / 32 px   body 13px / 1.7
+  colour          page #f5f6f8 · sections #ffffff · button #f0f0f0
+  page            1.5 screens · 267 words · 0 images · hero media none
+  headings        1 · longest 1 line(s) · median - words
+
+FAIL — fix every one of these
+  [contrast] @1440px (+768, 390)  Unreadable text: "提炼经验" 1.1:1 (#ffffff on #f0f0f0)
+      → Raise contrast to at least 4.5:1 for text, 3:1 for large display.
+  [overflow] @768px  Page scrolls sideways by 581px at 768px. Widest offenders: th (+199px), th (+271px), th (+330px).
+      → Constrain the element that is wider than the viewport (max-width: 100%, or overflow: clip on its section).
+
+WARN — fix, or be able to defend
+  [default-link] @1440px (+768, 390)  Browser-default blue/purple link colour is showing.
+      → Style every link: inherit the text colour and mark it with weight, underline offset, or the accent.
+  [app-title-size] @390px  The h1 is 32px ("解决经验库").
+      → An app screen is not a landing page: the title is 18-32px (20-24px on a phone).
+
+LOOK AT THE RENDER — open these with your image viewer / Read tool before saying anything about quality:
+  desktop 1440px  .taste-skill/pages/ticket-insights/desktop-fold.jpg
+                  .taste-skill/pages/ticket-insights/desktop-page-01.jpg
+  tablet 768px    .taste-skill/pages/ticket-insights/tablet-fold.jpg
+                  .taste-skill/pages/ticket-insights/tablet-page-01.jpg
+  mobile 390px    .taste-skill/pages/ticket-insights/mobile-fold.jpg
+                  .taste-skill/pages/ticket-insights/mobile-page-01.jpg
+
+report: .taste-skill/pages/ticket-insights/report.json
+RESULT: 2 FAIL, 2 WARN — not done.

@@ -1,0 +1,1552 @@
+{
+ "url": "http://localhost:8787/personal.html",
+ "at": "2026-11-17T07:20:26.512Z",
+ "allow": [],
+ "viewports": [
+  {
+   "width": 1440,
+   "height": 900,
+   "load": "load",
+   "screens": 2,
+   "filled": [
+    0.71,
+    0.84
+   ],
+   "motion": {
+    "elements": 0,
+    "css": 0,
+    "transitions": 0,
+    "scripted": 0,
+    "videos": 0,
+    "playingVideos": 0
+   },
+   "metrics": {
+    "viewport": {
+     "w": 1440,
+     "h": 900
+    },
+    "page": {
+     "height": 1314,
+     "screens": 1.5,
+     "words": 122,
+     "img": 0,
+     "video": 0,
+     "canvas": 0,
+     "svg": 14,
+     "sections": 0,
+     "horizontalOverflow": 0,
+     "overflowCulprits": [],
+     "uiFragments": 0,
+     "uiAbuse": false,
+     "realPictures": 0,
+     "videoCount": 0,
+     "uiPictures": 0,
+     "pictureSamples": [],
+     "blendText": 0,
+     "sideScrollers": 0,
+     "brokenImages": [],
+     "emoji": [],
+     "videosNoPoster": 0
+    },
+    "hero": {
+     "text": "个人中心",
+     "words": 1,
+     "chars": 4,
+     "lines": 1,
+     "size": 32,
+     "vw": 2.2,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "h1": {
+     "text": "个人中心",
+     "words": 1,
+     "lines": 1,
+     "size": 32,
+     "font": "Microsoft YaHei"
+    },
+    "headings": [
+     {
+      "text": "个人中心",
+      "words": 1,
+      "chars": 4,
+      "lines": 1,
+      "size": 32,
+      "vw": 2.2,
+      "font": "Microsoft YaHei",
+      "weight": 700,
+      "tracking": 0,
+      "leading": 1.2,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "center",
+      "widthRatio": 0.73,
+      "top": 45,
+      "tag": "h1",
+      "kind": "heading"
+     }
+    ],
+    "headingSummary": {
+     "count": 1,
+     "maxLines": 1,
+     "over2Lines": 0,
+     "statements": 0,
+     "centered": 0,
+     "medianWords": null,
+     "mixedFontHeadings": 0
+    },
+    "type": {
+     "families": [
+      {
+       "family": "Microsoft YaHei",
+       "share": 0.97,
+       "mono": false
+      },
+      {
+       "family": "Arial",
+       "share": 0.03,
+       "mono": false
+      }
+     ],
+     "familyCount": 2,
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      18,
+      32
+     ],
+     "sizeCount": 8,
+     "notLoaded": [],
+     "body": {
+      "font": "Microsoft YaHei",
+      "size": 13,
+      "leading": 1.7,
+      "weight": 400,
+      "tracking": 0,
+      "contrast": 3.5
+     },
+     "measureChars": 155,
+     "max": {
+      "size": 32,
+      "vw": 2.2,
+      "font": "Microsoft YaHei",
+      "text": "个人中心"
+     },
+     "monoShare": 0,
+     "monoProseShare": 0,
+     "monoFamilies": [],
+     "monoSamples": [],
+     "microLabels": 0,
+     "microLabelShare": 0,
+     "microSamples": [],
+     "upperShare": 0.24,
+     "centerShare": 0.03,
+     "smallText": 0
+    },
+    "eyebrows": [],
+    "numbered": [],
+    "color": {
+     "bodyBg": "#f5f6f8",
+     "bodyBgHsl": {
+      "h": 220,
+      "s": 0.18,
+      "l": 0.97
+     },
+     "dark": false,
+     "sectionBgs": [
+      {
+       "color": "#ffffff",
+       "top": 345,
+       "hsl": {
+        "h": 0,
+        "s": 0,
+        "l": 1
+       }
+      }
+     ],
+     "textColors": [
+      {
+       "color": "#888888",
+       "share": 0.62
+      },
+      {
+       "color": "#555555",
+       "share": 0.18
+      },
+      {
+       "color": "#333333",
+       "share": 0.09
+      },
+      {
+       "color": "#d5dbe1",
+       "share": 0.07
+      },
+      {
+       "color": "#000000",
+       "share": 0.02
+      }
+     ],
+     "button": {
+      "bg": "#eef1f4",
+      "hsl": {
+       "h": 210,
+       "s": 0.21,
+       "l": 0.95
+      },
+      "fg": "#000000"
+     },
+     "lowContrast": [
+      {
+       "text": "系统不建立独立账号，你的用户身份即 Jenkins 账号；后续各项业务权限均基于",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "用户名称",
+       "ratio": 3.5,
+       "need": 4.5,
+       "size": 14,
+       "fg": "#888888",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "身份来源",
+       "ratio": 3.5,
+       "need": 4.5,
+       "size": 14,
+       "fg": "#888888",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "凭据保存",
+       "ratio": 3.5,
+       "need": 4.5,
+       "size": 14,
+       "fg": "#888888",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "以下配置属于：工单同步使用你的 ONES 账号身份拉取数据，AI 能力使用你自己",
+       "ratio": 3.5,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "从已登录 ONES 的浏览器获取（F12 → 网络 → 任意请求 → 请求头里的",
+       "ratio": 3.5,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#ffffff"
+      }
+     ]
+    },
+    "buttons": {
+     "count": 2,
+     "inHero": 0,
+     "radius": 4,
+     "height": 29,
+     "withShadow": 0,
+     "withGradient": 0,
+     "mono": 0,
+     "upper": 0,
+     "heroLabels": []
+    },
+    "surfaces": {
+     "shadowStatic": 0,
+     "shadowOverlay": 1,
+     "shadowSamples": [],
+     "gradients": 0,
+     "scrims": 0,
+     "gradientSamples": [],
+     "gradientText": 0,
+     "hairlines": 6,
+     "hairlineSamples": [
+      "div.profile-row 1010px",
+      "div.profile-row 1010px",
+      "div.profile-row 1010px",
+      "h2 1050px",
+      "h2 1050px"
+     ],
+     "outlinedBoxes": 3,
+     "dashed": 0,
+     "blurred": 1,
+     "roundedBoxes": 3,
+     "boxRadius": 6,
+     "squareMedia": 0,
+     "roundedMedia": 0,
+     "mediaRadius": 0,
+     "textShadow": 0,
+     "cardRows": [
+      {
+       "count": 3,
+       "iconTopped": false,
+       "rounded": true,
+       "top": 144
+      }
+     ]
+    },
+    "heroMedia": [],
+    "nav": null,
+    "fontsLoaded": []
+   },
+   "layout": {
+    "viewport": {
+     "w": 1440,
+     "h": 900
+    },
+    "pageH": 1314,
+    "margins": {
+     "left": 27,
+     "right": 131
+    },
+    "sections": [
+     {
+      "sel": "div.form-section",
+      "tag": "div",
+      "top": 144,
+      "height": 185,
+      "words": 11,
+      "media": 0,
+      "middle": 48,
+      "heading": null,
+      "left": 299,
+      "right": 743,
+      "textLeft": 299,
+      "textRight": 743,
+      "fullBleed": false,
+      "footer": false,
+      "hero": true,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "div.form-section",
+      "tag": "div",
+      "top": 345,
+      "height": 706,
+      "words": 93,
+      "media": 0,
+      "middle": 0,
+      "heading": {
+       "text": "工单助手配置（个人）",
+       "size": 15,
+       "tag": "h2"
+      },
+      "left": 299,
+      "right": 131,
+      "textLeft": 299,
+      "textRight": 139,
+      "fullBleed": false,
+      "footer": false,
+      "hero": true,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "div.form-section",
+      "tag": "div",
+      "top": 1067,
+      "height": 207,
+      "words": 18,
+      "media": 0,
+      "middle": 0,
+      "heading": {
+       "text": "本机连接（隧道）",
+       "size": 15,
+       "tag": "h2"
+      },
+      "left": 299,
+      "right": 161,
+      "textLeft": 299,
+      "textRight": 161,
+      "fullBleed": false,
+      "footer": true,
+      "hero": false,
+      "continues": false,
+      "pinned": false
+     }
+    ],
+    "gaps": [],
+    "h1s": [
+     {
+      "text": "个人中心",
+      "size": 32,
+      "top": 45,
+      "firstScreen": true
+     }
+    ],
+    "edgeText": [],
+    "edges": [
+     {
+      "x": 299,
+      "n": 2
+     },
+     {
+      "x": 278,
+      "n": 1
+     }
+    ],
+    "leftBlocks": 3,
+    "bodySize": 13,
+    "stage": false,
+    "explains": false,
+    "slivers": [],
+    "voidShare": 0.11,
+    "voidBox": {
+     "x": 840,
+     "y": 120,
+     "w": 600,
+     "h": 240
+    }
+   },
+   "app": {
+    "viewport": {
+     "w": 1440,
+     "h": 900
+    },
+    "dark": false,
+    "ground": "#f5f6f8",
+    "sidebar": {
+     "w": 168,
+     "tag": "aside",
+     "links": 17,
+     "share": 0.12
+    },
+    "topbar": null,
+    "canvas": {
+     "left": 110,
+     "right": 131
+    },
+    "hero": {
+     "text": "个人中心",
+     "words": 1,
+     "chars": 4,
+     "lines": 1,
+     "size": 32,
+     "vw": 2.2,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "charts": 0,
+    "layout": {
+     "panels": 4,
+     "firstScreen": 3,
+     "ragged": [],
+     "voids": []
+    },
+    "tiles": 0,
+    "panels": {
+     "count": 4,
+     "radii": [
+      [
+       6,
+       3
+      ],
+      [
+       0,
+       1
+      ]
+     ],
+     "heavyBorders": 0,
+     "borderSamples": [],
+     "heavyShadows": 0,
+     "softShadows": 0,
+     "shadowSamples": [],
+     "glass": 0
+    },
+    "chips": {
+     "count": 0,
+     "hues": 0,
+     "samples": []
+    },
+    "numbers": {
+     "cells": 0,
+     "leftAligned": 0,
+     "figures": 0,
+     "tabularShare": null,
+     "kpiMax": null
+    },
+    "rows": null,
+    "chartHues": 0,
+    "placeholders": [],
+    "type": {
+     "under13": 0.01,
+     "tiny": 0,
+     "tinySamples": [],
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      18,
+      32
+     ]
+    },
+    "title": {
+     "text": "个人中心",
+     "size": 32,
+     "top": 45
+    },
+    "colourShare": 0.002
+   },
+   "consoleErrors": []
+  },
+  {
+   "width": 768,
+   "height": 1024,
+   "load": "load",
+   "screens": 2,
+   "filled": [
+    0.83,
+    0.92
+   ],
+   "motion": {
+    "elements": 0,
+    "css": 0,
+    "transitions": 0,
+    "scripted": 0,
+    "videos": 0,
+    "playingVideos": 0
+   },
+   "metrics": {
+    "viewport": {
+     "w": 768,
+     "h": 1024
+    },
+    "page": {
+     "height": 1469,
+     "screens": 1.4,
+     "words": 122,
+     "img": 0,
+     "video": 0,
+     "canvas": 0,
+     "svg": 14,
+     "sections": 0,
+     "horizontalOverflow": 0,
+     "overflowCulprits": [],
+     "uiFragments": 0,
+     "uiAbuse": false,
+     "realPictures": 0,
+     "videoCount": 0,
+     "uiPictures": 0,
+     "pictureSamples": [],
+     "blendText": 0,
+     "sideScrollers": 0,
+     "brokenImages": [],
+     "emoji": [],
+     "videosNoPoster": 0
+    },
+    "hero": {
+     "text": "个人中心",
+     "words": 1,
+     "chars": 4,
+     "lines": 1,
+     "size": 32,
+     "vw": 4.2,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "h1": {
+     "text": "个人中心",
+     "words": 1,
+     "lines": 1,
+     "size": 32,
+     "font": "Microsoft YaHei"
+    },
+    "headings": [
+     {
+      "text": "个人中心",
+      "words": 1,
+      "chars": 4,
+      "lines": 1,
+      "size": 32,
+      "vw": 4.2,
+      "font": "Microsoft YaHei",
+      "weight": 700,
+      "tracking": 0,
+      "leading": 1.2,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "right",
+      "widthRatio": 0.72,
+      "top": 45,
+      "tag": "h1",
+      "kind": "heading"
+     }
+    ],
+    "headingSummary": {
+     "count": 1,
+     "maxLines": 1,
+     "over2Lines": 0,
+     "statements": 0,
+     "centered": 0,
+     "medianWords": null,
+     "mixedFontHeadings": 0
+    },
+    "type": {
+     "families": [
+      {
+       "family": "Microsoft YaHei",
+       "share": 0.97,
+       "mono": false
+      },
+      {
+       "family": "Arial",
+       "share": 0.03,
+       "mono": false
+      }
+     ],
+     "familyCount": 2,
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      18,
+      32
+     ],
+     "sizeCount": 8,
+     "notLoaded": [],
+     "body": {
+      "font": "Microsoft YaHei",
+      "size": 13,
+      "leading": 1.7,
+      "weight": 400,
+      "tracking": 0,
+      "contrast": 3.5
+     },
+     "measureChars": 78,
+     "max": {
+      "size": 32,
+      "vw": 4.2,
+      "font": "Microsoft YaHei",
+      "text": "个人中心"
+     },
+     "monoShare": 0,
+     "monoProseShare": 0,
+     "monoFamilies": [],
+     "monoSamples": [],
+     "microLabels": 0,
+     "microLabelShare": 0,
+     "microSamples": [],
+     "upperShare": 0.24,
+     "centerShare": 0.03,
+     "smallText": 0
+    },
+    "eyebrows": [],
+    "numbered": [],
+    "color": {
+     "bodyBg": "#f5f6f8",
+     "bodyBgHsl": {
+      "h": 220,
+      "s": 0.18,
+      "l": 0.97
+     },
+     "dark": false,
+     "sectionBgs": [
+      {
+       "color": "#ffffff",
+       "top": 345,
+       "hsl": {
+        "h": 0,
+        "s": 0,
+        "l": 1
+       }
+      }
+     ],
+     "textColors": [
+      {
+       "color": "#888888",
+       "share": 0.62
+      },
+      {
+       "color": "#555555",
+       "share": 0.18
+      },
+      {
+       "color": "#333333",
+       "share": 0.09
+      },
+      {
+       "color": "#d5dbe1",
+       "share": 0.07
+      },
+      {
+       "color": "#000000",
+       "share": 0.02
+      }
+     ],
+     "button": {
+      "bg": "#eef1f4",
+      "hsl": {
+       "h": 210,
+       "s": 0.21,
+       "l": 0.95
+      },
+      "fg": "#000000"
+     },
+     "lowContrast": [
+      {
+       "text": "系统不建立独立账号，你的用户身份即 Jenkins 账号；后续各项业务权限均基于",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "用户名称",
+       "ratio": 3.5,
+       "need": 4.5,
+       "size": 14,
+       "fg": "#888888",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "身份来源",
+       "ratio": 3.5,
+       "need": 4.5,
+       "size": 14,
+       "fg": "#888888",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "凭据保存",
+       "ratio": 3.5,
+       "need": 4.5,
+       "size": 14,
+       "fg": "#888888",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "以下配置属于：工单同步使用你的 ONES 账号身份拉取数据，AI 能力使用你自己",
+       "ratio": 3.5,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "从已登录 ONES 的浏览器获取（F12 → 网络 → 任意请求 → 请求头里的",
+       "ratio": 3.5,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#ffffff"
+      }
+     ]
+    },
+    "buttons": {
+     "count": 2,
+     "inHero": 0,
+     "radius": 4,
+     "height": 29,
+     "withShadow": 0,
+     "withGradient": 0,
+     "mono": 0,
+     "upper": 0,
+     "heroLabels": []
+    },
+    "surfaces": {
+     "shadowStatic": 0,
+     "shadowOverlay": 1,
+     "shadowSamples": [],
+     "gradients": 0,
+     "scrims": 0,
+     "gradientSamples": [],
+     "gradientText": 0,
+     "hairlines": 6,
+     "hairlineSamples": [
+      "div.profile-row 510px",
+      "div.profile-row 510px",
+      "div.profile-row 510px",
+      "h2 550px",
+      "h2 550px"
+     ],
+     "outlinedBoxes": 3,
+     "dashed": 0,
+     "blurred": 1,
+     "roundedBoxes": 3,
+     "boxRadius": 6,
+     "squareMedia": 0,
+     "roundedMedia": 0,
+     "mediaRadius": 0,
+     "textShadow": 0,
+     "cardRows": [
+      {
+       "count": 3,
+       "iconTopped": false,
+       "rounded": true,
+       "top": 144
+      }
+     ]
+    },
+    "heroMedia": [],
+    "nav": null,
+    "fontsLoaded": []
+   },
+   "layout": {
+    "viewport": {
+     "w": 768,
+     "h": 1024
+    },
+    "pageH": 1469,
+    "margins": {
+     "left": 27,
+     "right": 45
+    },
+    "sections": [
+     {
+      "sel": "div.form-section",
+      "tag": "div",
+      "top": 144,
+      "height": 185,
+      "words": 11,
+      "media": 0,
+      "middle": 48,
+      "heading": null,
+      "left": 213,
+      "right": 157,
+      "textLeft": 213,
+      "textRight": 157,
+      "fullBleed": false,
+      "footer": false,
+      "hero": true,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "div.form-section",
+      "tag": "div",
+      "top": 345,
+      "height": 839,
+      "words": 93,
+      "media": 0,
+      "middle": 0,
+      "heading": {
+       "text": "工单助手配置（个人）",
+       "size": 15,
+       "tag": "h2"
+      },
+      "left": 213,
+      "right": 45,
+      "textLeft": 213,
+      "textRight": 46,
+      "fullBleed": false,
+      "footer": false,
+      "hero": true,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "div.form-section",
+      "tag": "div",
+      "top": 1200,
+      "height": 229,
+      "words": 18,
+      "media": 0,
+      "middle": 0,
+      "heading": {
+       "text": "本机连接（隧道）",
+       "size": 15,
+       "tag": "h2"
+      },
+      "left": 213,
+      "right": 47,
+      "textLeft": 213,
+      "textRight": 47,
+      "fullBleed": false,
+      "footer": true,
+      "hero": false,
+      "continues": false,
+      "pinned": false
+     }
+    ],
+    "gaps": [],
+    "h1s": [
+     {
+      "text": "个人中心",
+      "size": 32,
+      "top": 45,
+      "firstScreen": true
+     }
+    ],
+    "edgeText": [],
+    "edges": [
+     {
+      "x": 213,
+      "n": 2
+     },
+     {
+      "x": 192,
+      "n": 1
+     }
+    ],
+    "leftBlocks": 3,
+    "bodySize": 13,
+    "stage": false,
+    "explains": false,
+    "slivers": [],
+    "voidShare": 0,
+    "voidBox": null
+   },
+   "app": {
+    "viewport": {
+     "w": 768,
+     "h": 1024
+    },
+    "dark": false,
+    "ground": "#f5f6f8",
+    "sidebar": {
+     "w": 168,
+     "tag": "aside",
+     "links": 17,
+     "share": 0.22
+    },
+    "topbar": null,
+    "canvas": {
+     "left": 24,
+     "right": 32
+    },
+    "hero": {
+     "text": "个人中心",
+     "words": 1,
+     "chars": 4,
+     "lines": 1,
+     "size": 32,
+     "vw": 4.2,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "charts": 0,
+    "layout": {
+     "panels": 4,
+     "firstScreen": 3,
+     "ragged": [],
+     "voids": []
+    },
+    "tiles": 0,
+    "panels": {
+     "count": 4,
+     "radii": [
+      [
+       6,
+       3
+      ],
+      [
+       0,
+       1
+      ]
+     ],
+     "heavyBorders": 0,
+     "borderSamples": [],
+     "heavyShadows": 0,
+     "softShadows": 0,
+     "shadowSamples": [],
+     "glass": 0
+    },
+    "chips": {
+     "count": 0,
+     "hues": 0,
+     "samples": []
+    },
+    "numbers": {
+     "cells": 0,
+     "leftAligned": 0,
+     "figures": 0,
+     "tabularShare": null,
+     "kpiMax": null
+    },
+    "rows": null,
+    "chartHues": 0,
+    "placeholders": [],
+    "type": {
+     "under13": 0.01,
+     "tiny": 0,
+     "tinySamples": [],
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      18,
+      32
+     ]
+    },
+    "title": {
+     "text": "个人中心",
+     "size": 32,
+     "top": 45
+    },
+    "colourShare": 0.004
+   },
+   "consoleErrors": []
+  },
+  {
+   "width": 390,
+   "height": 844,
+   "load": "load",
+   "screens": 5,
+   "filled": [
+    0.53,
+    0.63,
+    0.64,
+    0.6,
+    0.6
+   ],
+   "motion": {
+    "elements": 0,
+    "css": 0,
+    "transitions": 0,
+    "scripted": 0,
+    "videos": 0,
+    "playingVideos": 0
+   },
+   "metrics": {
+    "viewport": {
+     "w": 544,
+     "h": 1178
+    },
+    "page": {
+     "height": 3661,
+     "screens": 3.1,
+     "words": 122,
+     "img": 0,
+     "video": 0,
+     "canvas": 0,
+     "svg": 14,
+     "sections": 0,
+     "horizontalOverflow": 0,
+     "overflowCulprits": [],
+     "uiFragments": 0,
+     "uiAbuse": false,
+     "realPictures": 0,
+     "videoCount": 0,
+     "uiPictures": 0,
+     "pictureSamples": [],
+     "blendText": 0,
+     "sideScrollers": 0,
+     "brokenImages": [],
+     "emoji": [],
+     "videosNoPoster": 0
+    },
+    "hero": {
+     "text": "个人中心",
+     "words": 1,
+     "chars": 4,
+     "lines": 1,
+     "size": 32,
+     "vw": 5.9,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "h1": {
+     "text": "个人中心",
+     "words": 1,
+     "lines": 1,
+     "size": 32,
+     "font": "Microsoft YaHei"
+    },
+    "headings": [
+     {
+      "text": "个人中心",
+      "words": 1,
+      "chars": 4,
+      "lines": 1,
+      "size": 32,
+      "vw": 5.9,
+      "font": "Microsoft YaHei",
+      "weight": 700,
+      "tracking": 0,
+      "leading": 1.2,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "center",
+      "widthRatio": 0.32,
+      "top": 45,
+      "tag": "h1",
+      "kind": "heading"
+     }
+    ],
+    "headingSummary": {
+     "count": 1,
+     "maxLines": 1,
+     "over2Lines": 0,
+     "statements": 0,
+     "centered": 0,
+     "medianWords": null,
+     "mixedFontHeadings": 0
+    },
+    "type": {
+     "families": [
+      {
+       "family": "Microsoft YaHei",
+       "share": 0.97,
+       "mono": false
+      },
+      {
+       "family": "Arial",
+       "share": 0.03,
+       "mono": false
+      }
+     ],
+     "familyCount": 2,
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      18,
+      32
+     ],
+     "sizeCount": 8,
+     "notLoaded": [],
+     "body": {
+      "font": "Microsoft YaHei",
+      "size": 13,
+      "leading": 1.7,
+      "weight": 400,
+      "tracking": 0,
+      "contrast": 3.5
+     },
+     "measureChars": 20,
+     "max": {
+      "size": 32,
+      "vw": 5.9,
+      "font": "Microsoft YaHei",
+      "text": "个人中心"
+     },
+     "monoShare": 0,
+     "monoProseShare": 0,
+     "monoFamilies": [],
+     "monoSamples": [],
+     "microLabels": 0,
+     "microLabelShare": 0,
+     "microSamples": [],
+     "upperShare": 0.24,
+     "centerShare": 0.03,
+     "smallText": 0
+    },
+    "eyebrows": [],
+    "numbered": [],
+    "color": {
+     "bodyBg": "#f5f6f8",
+     "bodyBgHsl": {
+      "h": 220,
+      "s": 0.18,
+      "l": 0.97
+     },
+     "dark": false,
+     "sectionBgs": [
+      {
+       "color": "#ffffff",
+       "top": 715,
+       "hsl": {
+        "h": 0,
+        "s": 0,
+        "l": 1
+       }
+      }
+     ],
+     "textColors": [
+      {
+       "color": "#888888",
+       "share": 0.62
+      },
+      {
+       "color": "#555555",
+       "share": 0.18
+      },
+      {
+       "color": "#333333",
+       "share": 0.09
+      },
+      {
+       "color": "#d5dbe1",
+       "share": 0.07
+      },
+      {
+       "color": "#000000",
+       "share": 0.02
+      }
+     ],
+     "button": {
+      "bg": "#eef1f4",
+      "hsl": {
+       "h": 210,
+       "s": 0.21,
+       "l": 0.95
+      },
+      "fg": "#000000"
+     },
+     "lowContrast": [
+      {
+       "text": "系统不建立独立账号，你的用户身份即 Jenkins 账号；后续各项业务权限均基于",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "用户名称",
+       "ratio": 3.5,
+       "need": 4.5,
+       "size": 14,
+       "fg": "#888888",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "身份来源",
+       "ratio": 3.5,
+       "need": 4.5,
+       "size": 14,
+       "fg": "#888888",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "凭据保存",
+       "ratio": 3.5,
+       "need": 4.5,
+       "size": 14,
+       "fg": "#888888",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "以下配置属于：工单同步使用你的 ONES 账号身份拉取数据，AI 能力使用你自己",
+       "ratio": 3.5,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "从已登录 ONES 的浏览器获取（F12 → 网络 → 任意请求 → 请求头里的",
+       "ratio": 3.5,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#ffffff"
+      }
+     ]
+    },
+    "buttons": {
+     "count": 2,
+     "inHero": 0,
+     "radius": 4,
+     "height": 29,
+     "withShadow": 0,
+     "withGradient": 0,
+     "mono": 0,
+     "upper": 0,
+     "heroLabels": []
+    },
+    "surfaces": {
+     "shadowStatic": 0,
+     "shadowOverlay": 1,
+     "shadowSamples": [],
+     "gradients": 0,
+     "scrims": 0,
+     "gradientSamples": [],
+     "gradientText": 0,
+     "hairlines": 1,
+     "hairlineSamples": [
+      "div.action-bar 376px"
+     ],
+     "outlinedBoxes": 3,
+     "dashed": 0,
+     "blurred": 1,
+     "roundedBoxes": 3,
+     "boxRadius": 6,
+     "squareMedia": 0,
+     "roundedMedia": 0,
+     "mediaRadius": 0,
+     "textShadow": 0,
+     "cardRows": [
+      {
+       "count": 3,
+       "iconTopped": false,
+       "rounded": true,
+       "top": 210
+      }
+     ]
+    },
+    "heroMedia": [],
+    "nav": null,
+    "fontsLoaded": []
+   },
+   "layout": {
+    "viewport": {
+     "w": 544,
+     "h": 1178
+    },
+    "pageH": 3661,
+    "margins": {
+     "left": 27,
+     "right": 3
+    },
+    "sections": [],
+    "gaps": [],
+    "h1s": [
+     {
+      "text": "个人中心",
+      "size": 32,
+      "top": 45,
+      "firstScreen": true
+     }
+    ],
+    "edgeText": [
+     {
+      "text": "毫秒（批量任务两次调用的最小间隔，限速防打爆网关，0 为不限）",
+      "side": "right",
+      "px": 3
+     },
+     {
+      "text": "毫秒（单次请求读超时）",
+      "side": "right",
+      "px": 3
+     }
+    ],
+    "edges": [
+     {
+      "x": 213,
+      "n": 2
+     },
+     {
+      "x": 192,
+      "n": 1
+     }
+    ],
+    "leftBlocks": 3,
+    "bodySize": 13,
+    "stage": false,
+    "explains": false,
+    "slivers": [],
+    "voidShare": 0,
+    "voidBox": null
+   },
+   "app": {
+    "viewport": {
+     "w": 544,
+     "h": 1178
+    },
+    "dark": false,
+    "ground": "#f5f6f8",
+    "sidebar": {
+     "w": 168,
+     "tag": "aside",
+     "links": 17,
+     "share": 0.31
+    },
+    "topbar": null,
+    "canvas": {
+     "left": 24,
+     "right": 0
+    },
+    "hero": {
+     "text": "个人中心",
+     "words": 1,
+     "chars": 4,
+     "lines": 1,
+     "size": 32,
+     "vw": 5.9,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "charts": 0,
+    "layout": {
+     "panels": 4,
+     "firstScreen": 3,
+     "ragged": [],
+     "voids": []
+    },
+    "tiles": 0,
+    "panels": {
+     "count": 4,
+     "radii": [
+      [
+       6,
+       3
+      ],
+      [
+       0,
+       1
+      ]
+     ],
+     "heavyBorders": 0,
+     "borderSamples": [],
+     "heavyShadows": 0,
+     "softShadows": 0,
+     "shadowSamples": [],
+     "glass": 0
+    },
+    "chips": {
+     "count": 0,
+     "hues": 0,
+     "samples": []
+    },
+    "numbers": {
+     "cells": 0,
+     "leftAligned": 0,
+     "figures": 0,
+     "tabularShare": null,
+     "kpiMax": null
+    },
+    "rows": null,
+    "chartHues": 0,
+    "placeholders": [],
+    "type": {
+     "under13": 0.01,
+     "tiny": 0,
+     "tinySamples": [],
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      18,
+      32
+     ]
+    },
+    "title": {
+     "text": "个人中心",
+     "size": 32,
+     "top": 45
+    },
+    "colourShare": 0.002
+   },
+   "consoleErrors": []
+  }
+ ],
+ "findings": [
+  {
+   "level": "WARN",
+   "id": "contrast",
+   "width": 1440,
+   "message": "Low-contrast text: \"系统不建立独立账号，你的用户身份即 Jenkins 账号；后续各项业务权限均基于\" 3.3:1 needs 4.5:1; \"用户名称\" 3.5:1 needs 4.5:1; \"身份来源\" 3.5:1 needs 4.5:1; \"凭据保存\" 3.5:1 needs 4.5:1",
+   "fix": "Darken or lighten the text colour.",
+   "alsoAt": [
+    768,
+    390
+   ]
+  },
+  {
+   "level": "FAIL",
+   "id": "edge-text",
+   "width": 390,
+   "message": "2 text block(s) sit within 12px of the screen edge: \"毫秒（批量任务两次调用的最小间隔，限速防打爆网关，0 为不限\" (3px from the right); \"毫秒（单次请求读超时）\" (3px from the right)",
+   "fix": "Keep text inside the page margin (16–20px). Only display type deliberately bled past the edge may touch it."
+  },
+  {
+   "level": "FAIL",
+   "id": "sidebar-phone",
+   "width": 390,
+   "message": "The sidebar still takes 31% of the width on a 390px phone.",
+   "fix": "On a phone the navigation folds into a top bar with a menu button or a bottom bar of four or five destinations; the screen's content gets the full width."
+  },
+  {
+   "level": "WARN",
+   "id": "app-title-size",
+   "width": 390,
+   "message": "The h1 is 32px (\"个人中心\").",
+   "fix": "An app screen is not a landing page: the title is 18-32px (20-24px on a phone)."
+  }
+ ],
+ "images": [
+  {
+   "viewport": "desktop",
+   "width": 1440,
+   "fold": "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\pages\\personal\\desktop-fold.jpg",
+   "pages": [
+    "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\pages\\personal\\desktop-page-01.jpg"
+   ],
+   "film": []
+  },
+  {
+   "viewport": "tablet",
+   "width": 768,
+   "fold": "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\pages\\personal\\tablet-fold.jpg",
+   "pages": [
+    "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\pages\\personal\\tablet-page-01.jpg"
+   ],
+   "film": []
+  },
+  {
+   "viewport": "mobile",
+   "width": 390,
+   "fold": "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\pages\\personal\\mobile-fold.jpg",
+   "pages": [
+    "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\pages\\personal\\mobile-page-01.jpg"
+   ],
+   "film": []
+  }
+ ]
+}

@@ -25,6 +25,12 @@ public class UserConfig {
     /** AI 模型名，如 glm-5.3-flash */
     private String aiModel;
 
+    /** 摘要专用模型（可选）：仅定时/手动工单摘要用它覆盖请求体 model；留空回落 aiModel */
+    private String aiSummaryModel;
+
+    /** 聚类专用模型（可选）：仅报告相似工单簇批次/归并用它覆盖请求体 model；留空回落 aiModel */
+    private String aiClusterModel;
+
     /** AI 调用间隔（毫秒），批量任务限速防打爆网关；null 视为默认 1000 */
     private Integer aiCallIntervalMs;
 
@@ -67,6 +73,22 @@ public class UserConfig {
 
     public void setAiModel(String aiModel) {
         this.aiModel = aiModel;
+    }
+
+    public String getAiSummaryModel() {
+        return aiSummaryModel;
+    }
+
+    public void setAiSummaryModel(String aiSummaryModel) {
+        this.aiSummaryModel = aiSummaryModel;
+    }
+
+    public String getAiClusterModel() {
+        return aiClusterModel;
+    }
+
+    public void setAiClusterModel(String aiClusterModel) {
+        this.aiClusterModel = aiClusterModel;
     }
 
     public Integer getAiCallIntervalMs() {

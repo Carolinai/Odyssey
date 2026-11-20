@@ -1,5 +1,7 @@
 package org.odyssey.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -8,11 +10,14 @@ import org.junit.jupiter.api.io.TempDir;
 import org.odyssey.model.UserConfig;
 import org.odyssey.store.UserConfigStore;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -32,6 +37,8 @@ class AiGatewayClientTest {
     private UserConfigStore configStore;
     private AiGatewayClient client;
     private final AtomicInteger hits = new AtomicInteger();
+    /** 假网关捕获的最近一次请求体（JSON），供断言请求构造 */
+    private String lastBody;
 
     /** 测试用的触发用户（AI 配置按其个人配置解析） */
     private static final String TEST_USER = "tester";
@@ -59,6 +66,15 @@ class AiGatewayClientTest {
         AtomicInteger idx = new AtomicInteger();
         server.createContext("/v1/messages", exchange -> {
             hits.incrementAndGet();
+            try (InputStream in = exchange.getRequestBody();
+                 ByteArrayOutputStream buf = new ByteArrayOutputStream()) {
+                byte[] chunk = new byte[4096];
+                int n;
+                while ((n = in.read(chunk)) > 0) {
+                    buf.write(chunk, 0, n);
+                }
+                lastBody = new String(buf.toByteArray(), StandardCharsets.UTF_8);
+            }
             String[] parts = entries[Math.min(idx.getAndIncrement(), entries.length - 1)].split(":", 2);
             int status = Integer.parseInt(parts[0]);
             byte[] body = parts[1].getBytes(StandardCharsets.UTF_8);
@@ -91,6 +107,27 @@ class AiGatewayClientTest {
         startGateway(0, "200:" + reply("你好，世界", "end_turn"));
         assertEquals("你好，世界", client.chat(TEST_USER, "sys", "问题", 1024));
         assertEquals(1, hits.get());
+    }
+
+    @Test
+    void thinkingBudgetSentInRequestBody() throws IOException {
+        // 指定思考预算：请求体应带 thinking={type:enabled, budget_tokens}（glm 思考不限流会吃满输出预算）
+        startGateway(0, "200:" + reply("带预算回答", "end_turn"));
+        String out = client.chat(TEST_USER, "sys", "问题",
+                java.util.Collections.emptyList(), 4096, 1024);
+        assertEquals("带预算回答", out);
+        JsonNode body = new ObjectMapper().readTree(lastBody);
+        assertEquals("enabled", body.path("thinking").path("type").asText());
+        assertEquals(1024, body.path("thinking").path("budget_tokens").asInt());
+    }
+
+    @Test
+    void thinkingBudgetBelowMinimumIsIgnored() throws IOException {
+        // 预算 < 1024（网关最小值）时不传 thinking 参数，保持默认行为
+        startGateway(0, "200:" + reply("默认回答", "end_turn"));
+        client.chat(TEST_USER, "sys", "问题", java.util.Collections.emptyList(), 4096, 512);
+        JsonNode body = new ObjectMapper().readTree(lastBody);
+        assertTrue(body.path("thinking").isMissingNode(), "低于最小预算不应发 thinking 参数");
     }
 
     @Test
@@ -133,5 +170,33 @@ class AiGatewayClientTest {
         client.chat(TEST_USER, null, "c", 16);
         long elapsed = System.currentTimeMillis() - start;
         assertTrue(elapsed >= 600, "三次调用应至少间隔 2×300ms，实际 " + elapsed + "ms");
+    }
+
+    @Test
+    void chatWithImagesSendsImageBlocksBeforeText() throws IOException {
+        // 多模态调用：content 应为块数组，image 块（base64）在前、text 块在后（Anthropic 协议格式）
+        startGateway(0, "200:" + reply("图里是报错截图", "end_turn"));
+        AiGatewayClient.AiImage img = new AiGatewayClient.AiImage("image/png", "aGVsbG8=");
+        String out = client.chat(TEST_USER, "sys", "看图回答", List.of(img), 512);
+
+        assertEquals("图里是报错截图", out);
+        JsonNode body = new ObjectMapper().readTree(lastBody);
+        JsonNode content = body.path("messages").get(0).path("content");
+        assertTrue(content.isArray(), "带图时 content 必须是块数组");
+        assertEquals("image", content.get(0).path("type").asText());
+        assertEquals("base64", content.get(0).path("source").path("type").asText());
+        assertEquals("image/png", content.get(0).path("source").path("media_type").asText());
+        assertEquals("aGVsbG8=", content.get(0).path("source").path("data").asText());
+        assertEquals("text", content.get(1).path("type").asText());
+        assertEquals("看图回答", content.get(1).path("text").asText());
+    }
+
+    @Test
+    void chatWithoutImagesKeepsPlainStringContent() throws IOException {
+        // 不带图的老路径：content 保持纯字符串，行为不变
+        startGateway(0, "200:" + reply("ok", "end_turn"));
+        client.chat(TEST_USER, null, "问题", 64);
+        JsonNode body = new ObjectMapper().readTree(lastBody);
+        assertTrue(body.path("messages").get(0).path("content").isTextual(), "不带图时 content 应为字符串");
     }
 }

@@ -35,6 +35,7 @@ public class DataDirectoryInitializer implements ApplicationRunner {
         createIfMissing(root.resolve("data"));
         createIfMissing(root.resolve("keys"));
         createIfMissing(root.resolve("data").resolve("images")); // 模块截图存储目录
+        createIfMissing(root.resolve("data").resolve("ticket-images")); // 工单图片缓存目录
         store.backfillMissingTimestamps();
         store.cleanupRemoteTypeOnlySunlogin();
         log.info("数据目录就绪：{}", root);

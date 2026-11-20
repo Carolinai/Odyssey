@@ -61,6 +61,8 @@ public class UserConfigStore {
         cfg.setAiBaseUrl(normalize(cfg.getAiBaseUrl()));
         cfg.setAiApiKey(normalize(cfg.getAiApiKey()));
         cfg.setAiModel(normalize(cfg.getAiModel()));
+        cfg.setAiSummaryModel(normalize(cfg.getAiSummaryModel()));
+        cfg.setAiClusterModel(normalize(cfg.getAiClusterModel()));
         try {
             Files.createDirectories(dir);
             // 临时文件 + 原子移动，避免写一半被读到脏数据

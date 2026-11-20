@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Odyssey - 工单问答</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/style.css">
+    <style>
+        /* 问答页专用布局：左侧会话列表 + 右侧对话区（类 ChatGPT，独占剩余宽度与全高） */
+        .qa-wrap { flex: 1; display: flex; height: 100vh; overflow: hidden; }
+        .qa-side {
+            flex: 0 0 230px;
+            border-right: 1px solid #e3e8ef;
+            background: #f7f9fb;
+            display: flex;
+            flex-direction: column;
+            padding: 12px 10px;
+            gap: 10px;
+        }
+        .qa-side-title { font-size: 13px; color: #888; padding: 0 4px; }
+        .qa-session-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+        .qa-session-item {
+            display: flex; align-items: center; gap: 6px;
+            padding: 8px 10px; border-radius: 6px; cursor: pointer;
+            font-size: 13px; color: #333; border: 1px solid transparent;
+        }
+        .qa-session-item:hover { background: #eef3f8; }
+        .qa-session-item.active { background: #e2eef8; border-color: #bcd8ec; color: #1b5e8f; font-weight: 600; }
+        .qa-session-title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .qa-session-del {
+            border: none; background: none; color: #bbb; cursor: pointer;
+            font-size: 14px; padding: 0 2px; visibility: hidden; flex-shrink: 0;
+        }
+        .qa-session-item:hover .qa-session-del { visibility: visible; }
+        .qa-session-del:hover { color: #c0392b; }
+        .qa-session-del:disabled { visibility: hidden; }
+        .qa-empty-side { color: #767f8a; font-size: 12px; padding: 12px 6px; text-align: center; }
+
+        .qa-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+        .qa-messages {
+            flex: 1; overflow-y: auto; padding: 24px 32px;
+            display: flex; flex-direction: column; gap: 16px;
+        }
+        .qa-empty { align-items: center; justify-content: center; text-align: center; color: #999; }
+        .qa-empty h2 { color: #555; margin-bottom: 8px; }
+        .qa-empty p { font-size: 13px; line-height: 1.8; max-width: 460px; }
+        .qa-bubble { max-width: 780px; }
+        .qa-bubble .qa-role {
+            font-size: 12px; color: #888; margin-bottom: 4px;
+            display: flex; align-items: center; gap: 6px;
+        }
+        .qa-bubble-assistant { align-self: flex-start; }
+        .qa-bubble-user { align-self: flex-end; }
+        .qa-bubble-user .qa-role { justify-content: flex-end; }
+        .qa-content {
+            padding: 10px 14px; border-radius: 10px; font-size: 14px; line-height: 1.75;
+            overflow-wrap: break-word;
+        }
+        .qa-bubble-user .qa-content { background: #2980b9; color: #fff; white-space: pre-wrap; }
+        .qa-bubble-assistant .qa-content { background: #f2f5f9; border: 1px solid #e3e8ef; }
+        .qa-bubble-assistant .qa-content p { margin: 4px 0; }
+        .qa-bubble-assistant .qa-content ul { margin: 4px 0; padding-left: 20px; }
+        .qa-bubble-assistant .qa-content h2, .qa-bubble-assistant .qa-content h3,
+        .qa-bubble-assistant .qa-content h4, .qa-bubble-assistant .qa-content h5 { margin: 10px 0 4px; }
+        .qa-bubble-assistant .qa-content blockquote {
+            border-left: 3px solid #b5c8dc; margin: 4px 0; padding: 2px 10px; color: #667;
+        }
+        .qa-refs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+        .qa-ref-chip {
+            display: inline-block; font-size: 12px; color: #1b5e8f; background: #e2eef8;
+            border: 1px solid #bcd8ec; border-radius: 12px; padding: 2px 10px;
+            cursor: pointer; text-decoration: none;
+        }
+        .qa-ref-chip:hover { background: #d1e5f5; }
+        .qa-input-wrap {
+            display: flex; gap: 10px; padding: 12px 32px 8px;
+            border-top: 1px solid #e3e8ef; background: #fff;
+        }
+        .qa-input-wrap textarea {
+            flex: 1; resize: none; border: 1px solid #ccd6e0; border-radius: 8px;
+            padding: 10px 12px; font-size: 14px; font-family: inherit; min-height: 44px;
+            max-height: 160px;
+        }
+        .qa-input-wrap textarea:focus { outline: none; border-color: #2980b9; }
+        .qa-input-wrap .btn { align-self: flex-end; min-width: 76px; }
+        .qa-input-wrap .btn:disabled { opacity: .5; cursor: default; }
+        .qa-foot-hint { color: #767f8a; font-size: 12px; text-align: center; padding: 0 32px 10px; background: #fff; margin: 0; }
+        .qa-sending { color: #2980b9; font-size: 13px; padding: 4px 0; }
+    </style>
+</head>
+<body data-page="ticket-qa">
+<div class="layout">
+<aside class="sidebar" id="sidebar"></aside>
+
+<div class="qa-wrap">
+    <!-- 左侧会话列表 -->
+    <div class="qa-side">
+        <button id="qa-new" class="btn btn-primary" type="button" style="width:100%;">+ 新建会话</button>
+        <div class="qa-side-title">历史会话</div>
+        <div id="qa-session-list" class="qa-session-list"></div>
+    </div>
+
+    <!-- 右侧对话区 -->
+    <div class="qa-main">
+        <div id="qa-messages" class="qa-messages qa-empty">
+            <div>
+                <h2>工单问答</h2>
+                <p>
+                    用自然语言向工单库提问：提到工单号（如 #380933）、客户名、产品线或描述关键词，
+                    助手会先检索工单、评论、流转记录与解决经验，再据此回答并附上引用的工单。<br>
+                    AI 回答可能不准确，请以工单实际数据为准。
+                </p>
+            </div>
+        </div>
+        <div class="qa-input-wrap">
+            <textarea id="qa-input" rows="2"
+                      placeholder="输入问题，如：#380933 是什么问题？ / 张三公司最近有什么工单？ / QMS 产品线未解决的有哪些？"></textarea>
+            <button id="qa-send" class="btn btn-primary" type="button">发送</button>
+        </div>
+        <p class="qa-foot-hint">
+            回答基于工单库检索生成（AI 配置使用你个人的设置，见<a href="/personal.html">个人中心</a>）；引用的工单芯片可点击跳转 ONES
+        </p>
+    </div>
+</div>
+</div>
+
+<script src="/js/common.js"></script>
+<script src="/js/qa.js"></script>
+</body>
+</html>

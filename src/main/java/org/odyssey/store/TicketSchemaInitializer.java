@@ -32,7 +32,34 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
         for (String ddl : DDL) {
             jdbc.execute(ddl);
         }
+        migrate();
         log.info("工单助手 SQLite 表结构就绪");
+    }
+
+    /** 存量库迁移（SQLite 无 ADD COLUMN IF NOT EXISTS，先探测再补） */
+    private void migrate() {
+        // ai_report 增加 type 列（issue 22）：存量报告默认 analysis（一期手动报告）
+        try {
+            jdbc.queryForList("SELECT type FROM ai_report LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE ai_report ADD COLUMN type TEXT NOT NULL DEFAULT 'analysis'");
+            log.info("ai_report 表已迁移：新增 type 列（存量报告视为 analysis）");
+        }
+        // ticket 增加 resolved_at 列（issue 25）：存量已解决工单全量回填（幂等，口径见 TicketStore）
+        boolean added = false;
+        try {
+            jdbc.queryForList("SELECT resolved_at FROM ticket LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE ticket ADD COLUMN resolved_at INTEGER");
+            added = true;
+            log.info("ticket 表已迁移：新增 resolved_at 列");
+        }
+        // 每次启动全量重算一次（幂等，万级数据毫秒级）：历史数据/口径变化时保持 resolved_at 正确
+        new TicketStore(jdbc).refreshResolvedAt(null);
+        if (added) {
+            log.info("ticket.resolved_at 存量回填完成：{} 行已解决",
+                    jdbc.queryForObject("SELECT COUNT(*) FROM ticket WHERE resolved_at IS NOT NULL", Integer.class));
+        }
     }
 
     /** 排在所有其他 ApplicationRunner 之前：先建表，后跑依赖表的启动逻辑 */
@@ -124,10 +151,11 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
             "CREATE INDEX IF NOT EXISTS idx_insight_customer_name ON insight(customer_name)",
             "CREATE INDEX IF NOT EXISTS idx_insight_product_name ON insight(product_name)",
 
-            // AI 分析报告
+            // AI 分析报告（type：analysis = 一期手动报告，summary = 定时摘要，spec-phase2 §5）
             "CREATE TABLE IF NOT EXISTS ai_report (" +
                     "id INTEGER PRIMARY KEY AUTOINCREMENT," +
                     "params_json TEXT," +       // 生成参数（时间范围/产品线/客户等）
+                    "type TEXT NOT NULL DEFAULT 'analysis'," +
                     "status TEXT," +            // pending / running / done / failed
                     "content_md TEXT," +
                     "error TEXT," +             // 失败原因
@@ -161,6 +189,23 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
                     "uuid TEXT PRIMARY KEY," +
                     "name TEXT)",
 
+            // 预修复单（spec-phase2 §3.5：代码分析/分支对比/排查指令文档）
+            "CREATE TABLE IF NOT EXISTS pre_repair (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                    "ticket_uuid TEXT NOT NULL," +
+                    "ticket_number INTEGER," +
+                    "status TEXT NOT NULL," +           // pending / running / done / failed
+                    "base_branch TEXT," +               // 对比基准分支（默认 /dev）
+                    "compare_mode TEXT," +              // api / paste（GitLab 不可达时的降级）
+                    "paste_commits TEXT," +             // 降级模式手动粘贴的 commit 列表
+                    "content_md TEXT," +                // AI 产物正文
+                    "error TEXT," +
+                    "created_by TEXT," +
+                    "created_at INTEGER," +
+                    "finished_at INTEGER)",
+            "CREATE INDEX IF NOT EXISTS idx_pre_repair_ticket ON pre_repair(ticket_uuid)",
+            "CREATE INDEX IF NOT EXISTS idx_pre_repair_status ON pre_repair(status)",
+
             // 后台任务（AI 报告 / 经验提炼等长任务的执行与进度，spec D12：手动触发 + 页面轮询）
             "CREATE TABLE IF NOT EXISTS task (" +
                     "id INTEGER PRIMARY KEY AUTOINCREMENT," +
@@ -174,6 +219,25 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
                     "created_at INTEGER," +
                     "finished_at INTEGER)",
             "CREATE INDEX IF NOT EXISTS idx_task_status ON task(status)",
-            "CREATE INDEX IF NOT EXISTS idx_task_created_at ON task(created_at)"
+            "CREATE INDEX IF NOT EXISTS idx_task_created_at ON task(created_at)",
+
+            // 工单问答会话（spec-phase2 §4.3；会话按创建者隔离，updated_at 供列表排序）
+            "CREATE TABLE IF NOT EXISTS chat_session (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                    "title TEXT," +
+                    "created_by TEXT," +
+                    "created_at INTEGER," +
+                    "updated_at INTEGER)",
+            "CREATE INDEX IF NOT EXISTS idx_chat_session_updated ON chat_session(updated_at)",
+
+            // 工单问答消息（多轮持久化；refs_json 为引用工单 uuid 列表 JSON）
+            "CREATE TABLE IF NOT EXISTS chat_message (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                    "session_id INTEGER NOT NULL," +
+                    "role TEXT NOT NULL," +             // user / assistant
+                    "content_md TEXT," +
+                    "refs_json TEXT," +
+                    "created_at INTEGER)",
+            "CREATE INDEX IF NOT EXISTS idx_chat_message_session ON chat_message(session_id)"
     };
 }

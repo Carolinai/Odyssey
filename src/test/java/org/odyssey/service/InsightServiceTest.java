@@ -20,6 +20,8 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,12 +42,15 @@ class InsightServiceTest {
 
     private static final String TEST_USER = "tester";
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final byte[] PNG = {1, 2, 3, 4, 5};
 
     private HttpServer server;
     private JdbcTemplate jdbc;
     private InsightStore store;
     private InsightService service;
     private TaskExecutor.TaskContext ctx;
+    /** 假网关收到的全部请求体（多模态块断言用；批量提炼按时间倒序，含图工单未必是最后一个） */
+    private final java.util.Queue<String> bodies = new java.util.concurrent.ConcurrentLinkedQueue<>();
     private final AtomicInteger hits = new AtomicInteger();
 
     @BeforeEach
@@ -55,8 +60,10 @@ class InsightServiceTest {
         jdbc = new JdbcTemplate(ds);
         new TicketSchemaInitializer(jdbc).run(null);
         store = new InsightStore(jdbc);
-        service = new InsightService(store, new AiGatewayClient(new UserConfigStore(tempDir)),
-                new UserConfigStore(tempDir));
+        FakeOnes ones = new FakeOnes();
+        UserConfigStore configStore = new UserConfigStore(tempDir);
+        service = new InsightService(store, new AiGatewayClient(configStore), configStore,
+                new TicketImageStore(tempDir, ones), ones);
         TaskExecutor taskExecutor = new TaskExecutor(new TaskStore(jdbc));
         ctx = taskExecutor.new TaskContext(1);
         insertTickets();
@@ -89,12 +96,21 @@ class InsightServiceTest {
         jdbc.update("INSERT INTO ticket_product(ticket_uuid, product_name) VALUES (?, ?)", uuid, product);
     }
 
-    /** 起假网关并保存个人 AI 配置（entries 同 AiGatewayClientTest） */
+    /** 起假网关并保存个人 AI 配置（默认带 ONES Cookie；entries 同 AiGatewayClientTest） */
     private void startGateway(String... entries) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         AtomicInteger idx = new AtomicInteger();
         server.createContext("/v1/messages", exchange -> {
             hits.incrementAndGet();
+            try (java.io.InputStream in = exchange.getRequestBody();
+                 java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream()) {
+                byte[] chunk = new byte[4096];
+                int n;
+                while ((n = in.read(chunk)) > 0) {
+                    buf.write(chunk, 0, n);
+                }
+                bodies.add(buf.toString("UTF-8"));
+            }
             String[] parts = entries[Math.min(idx.getAndIncrement(), entries.length - 1)].split(":", 2);
             byte[] body = parts[1].getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(Integer.parseInt(parts[0]), body.length);
@@ -104,6 +120,19 @@ class InsightServiceTest {
         });
         server.start();
 
+        UserConfigStore configStore = new UserConfigStore(tempDir);
+        UserConfig c = new UserConfig();
+        c.setAiBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/");
+        c.setAiApiKey("test-key");
+        c.setAiModel("glm-test");
+        c.setAiCallIntervalMs(0);
+        c.setAiMaxRetries(1);
+        c.setOnesCookie("ones-uid=x");
+        configStore.save(TEST_USER, c);
+    }
+
+    /** 保存不带 ONES Cookie 的 AI 配置（Cookie 缺失降级测试用） */
+    private void saveConfigWithoutCookie() throws IOException {
         UserConfigStore configStore = new UserConfigStore(tempDir);
         UserConfig c = new UserConfig();
         c.setAiBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/");
@@ -181,5 +210,79 @@ class InsightServiceTest {
         assertEquals(0, hits.get());
         // 待提炼队列原封不动，下次正常跑
         assertEquals(2, store.pendingTickets(10).size());
+    }
+
+    /** 假 ONES 客户端：附件列表恒返回一张 PNG（同 PreRepairServiceTest 模式） */
+    static class FakeOnes extends OnesClient {
+        @Override
+        public java.util.List<OnesClient.OnesAttachment> fetchTaskAttachments(String cookie, String taskUuid) {
+            OnesClient.OnesAttachment a = new OnesClient.OnesAttachment();
+            a.setUuid("att1");
+            a.setName("image.png");
+            a.setSize(PNG.length);
+            return Collections.singletonList(a);
+        }
+
+        @Override
+        public OnesClient.OnesAttachment fetchAttachment(String cookie, String attachmentUuid) {
+            OnesClient.OnesAttachment a = new OnesClient.OnesAttachment();
+            a.setUuid(attachmentUuid);
+            a.setName("image.png");
+            a.setMime("image/png");
+            a.setUrl("http://ones.example/file");
+            return a;
+        }
+
+        @Override
+        public byte[] downloadFile(String cookie, String url) {
+            return PNG;
+        }
+    }
+
+    @Test
+    void 描述含图工单随文本吃图走多模态() throws Exception {
+        // 描述有文字 + [image] 占位：截图随文本一起喂 AI（不只纯图工单）
+        startGateway("200:" + reply("## 解决方式\n看图说话"));
+        insertTicket("t4", 104, "页面白屏", "打开后页面白屏 [image]", "甘李", "QMS");
+
+        int ok = service.run(ctx, TEST_USER, null, null);
+        assertEquals(3, ok);   // t2/t3/t4（t1 已有经验跳过）
+
+        assertTrue(bodies.stream().anyMatch(b -> b.contains("\"type\":\"image\"")),
+                "描述含图时请求应含 image 块");
+        assertTrue(bodies.stream().anyMatch(b -> b.contains(Base64.getEncoder().encodeToString(PNG))),
+                "image 块应含截图 base64");
+        assertTrue(bodies.stream().anyMatch(b -> b.contains("页面白屏")), "文本语料仍应包含");
+    }
+
+    @Test
+    void Cookie缺失时图片降级纯文本不失败() throws Exception {
+        startGateway("200:" + reply("## 解决方式\n方式"));
+        saveConfigWithoutCookie();
+        insertTicket("t5", 105, "白屏", "[image]", "甘李", "QMS");
+
+        int ok = service.run(ctx, TEST_USER, null, null);
+        assertEquals(3, ok);   // 纯文本照常提炼，不因 Cookie 缺失失败
+
+        assertTrue(bodies.stream().noneMatch(b -> b.contains("\"type\":\"image\"")),
+                "Cookie 缺失不应发 image 块");
+    }
+
+    @Test
+    void 重跑纯图工单覆盖已有经验() throws Exception {
+        // 存量纯图工单即使已有经验（一期纯文本口径）也重新提炼覆盖；非纯图工单不动
+        startGateway("200:" + reply("## 解决方式\n看图重新提炼"));
+        insertTicket("t6", 106, "界面异常", "[image]", "澳斯康", "TMS");
+        store.upsert("t6", "澳斯康", "TMS", "旧经验（以截图为主）", "glm-test");
+
+        int ok = service.rerunImages(ctx, TEST_USER, null);
+        assertEquals(1, ok);
+        assertEquals(1, hits.get(), "只重跑 t6 一张（其他纯图工单不存在）");
+
+        String content = jdbc.queryForObject(
+                "SELECT content_md FROM insight WHERE ticket_uuid = 't6'", String.class);
+        assertTrue(content.contains("看图重新提炼"), "经验应被重跑覆盖");
+        assertTrue(bodies.stream().anyMatch(b -> b.contains("\"type\":\"image\"")),
+                "重跑应带截图走多模态");
     }
 }

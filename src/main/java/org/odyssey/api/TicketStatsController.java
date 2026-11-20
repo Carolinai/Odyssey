@@ -51,6 +51,7 @@ public class TicketStatsController {
         m.put("customers", store.byCustomer(f, clamp(customer_top, 1, 50, 10)));
         m.put("assignees", store.byAssignee(f, 20));
         m.put("priorities", store.byPriority(f));
+        m.put("duration", store.durationStats(f));
         return m;
     }
 
@@ -75,11 +76,12 @@ public class TicketStatsController {
                                      @RequestParam String dim,
                                      @RequestParam String value,
                                      @RequestParam(defaultValue = "1") int page,
-                                     @RequestParam(defaultValue = "20") int size) {
+                                     @RequestParam(defaultValue = "20") int size,
+                                     @RequestParam(defaultValue = "false") boolean resolved_only) {
         TicketStatsStore.Filter f = TicketStatsStore.Filter.of(
                 from, to, product, customer, status_category, status_name, assignee, resolver, watcher);
         return store.drill(f, dim, value, clamp(page, 1, Integer.MAX_VALUE, 1),
-                clamp(size, 1, 100, 20));
+                clamp(size, 1, 100, 20), resolved_only);
     }
 
     private static int clamp(int v, int min, int max, int def) {

@@ -57,34 +57,104 @@ function toast(message) {
 
 // ---------- 全站左侧菜单 ----------
 // 全局默认菜单（内置）；个人自定义存 localStorage，存在即整体覆盖默认。
-// 内置项带 key（供菜单管理识别与当前页高亮），自定义项只有 label/url
+// 支持两级：组节点带 children（key 以 group- 开头，供图标与展开状态识别），
+// 子项结构与旧版平铺项一致（内置项带 key，自定义项只有 label/url）
 const DEFAULT_MENUS = [
     { key: 'envs', label: '客户列表', url: '/' },
     { key: 'jenkins', label: 'Jenkins 视图', url: '/jenkins.html' },
-    { key: 'ticket-dashboard', label: '工单看板', url: '/ticket-dashboard.html' },
-    { key: 'ticket-reports', label: 'AI 报告', url: '/ticket-reports.html' },
-    { key: 'ticket-insights', label: '经验库', url: '/ticket-insights.html' },
-    { key: 'ticket-sync', label: '工单同步', url: '/ticket-sync.html' },
-    { key: 'audit', label: '审计日志', url: '/audit.html' },
-    { key: 'feedback', label: '建议反馈', url: '/feedback.html' },
+    { key: 'group-ticket', label: '工单', children: [
+        { key: 'ticket-dashboard', label: '工单看板', url: '/ticket-dashboard.html' },
+        { key: 'ticket-reports', label: 'AI 报告', url: '/ticket-reports.html' },
+        { key: 'ticket-prepair', label: '预修复单', url: '/ticket-prepair.html' },
+        { key: 'ticket-qa', label: '工单问答', url: '/ticket-qa.html' },
+        { key: 'ticket-insights', label: '经验库', url: '/ticket-insights.html' },
+        { key: 'ticket-sync', label: '工单同步', url: '/ticket-sync.html' }
+    ] },
     { key: 'decrypt', label: 'RSA 工具', url: '/decrypt.html' },
-    { key: 'config', label: '全局配置', url: '/config.html' },
-    { key: 'menus', label: '菜单管理', url: '/menus.html' }
+    { key: 'feedback', label: '建议反馈', url: '/feedback.html' },
+    { key: 'group-system', label: '系统', children: [
+        { key: 'config', label: '全局配置', url: '/config.html' },
+        { key: 'menus', label: '菜单管理', url: '/menus.html' },
+        { key: 'audit', label: '审计日志', url: '/audit.html' }
+    ] }
 ];
 
 const MENU_STORE_KEY = 'odyssey.menus.custom';
+/** 内置菜单版本：结构调整或新增内置菜单项时 +1，落后的个人存档会自动迁移/补入 */
+const MENU_VERSION = 3;
+
+// v2→v3 迁移：把平铺的个人存档按内置组归拢成两级结构。
+// 保留用户对子项的改名/排序/显隐（原对象引用直接搬入）；
+// 组插在第一个被收集子项原来的位置；未匹配任何组的项保持原位；
+// 组内一个子项都没匹配到时不生成该组（用户已全部删除则尊重其选择）
+function migrateToGroups(items) {
+    const inserts = [];       // {at: 插入下标, node: 组节点}
+    const consumed = new Set();
+    DEFAULT_MENUS.forEach(g => {
+        if (!g.children) return;
+        const keys = new Set(), urls = new Set();
+        g.children.forEach(c => { keys.add(c.key); urls.add(c.url); });
+        const first = items.findIndex(m => m && (keys.has(m.key) || urls.has(m.url)));
+        if (first === -1) return;
+        const children = [];
+        items.forEach((m, i) => {
+            if (m && (keys.has(m.key) || urls.has(m.url))) { children.push(m); consumed.add(i); }
+        });
+        inserts.push({ at: first, node: { key: g.key, label: g.label, children: children, visible: true } });
+    });
+    const out = [];
+    items.forEach((m, i) => {
+        const ins = inserts.find(x => x.at === i);
+        if (ins) out.push(ins.node);
+        if (!consumed.has(i)) out.push(m);
+    });
+    return out;
+}
 
 /** 读取个人菜单覆盖；未自定义或数据不合法时返回 null */
 function loadMenuOverride() {
     try {
-        const items = JSON.parse(localStorage.getItem(MENU_STORE_KEY));
-        if (!Array.isArray(items) || items.length === 0) return null;
+        const raw = JSON.parse(localStorage.getItem(MENU_STORE_KEY));
+        // 兼容两种存档格式：旧版为纯数组（视为 v1），新版为 {version, items}
+        let items, version;
+        if (Array.isArray(raw)) {
+            items = raw;
+            version = 1;
+        } else if (raw && Array.isArray(raw.items)) {
+            items = raw.items;
+            version = raw.version || 1;
+        }
+        if (!items || items.length === 0) return null;
+        // 过滤 null/非对象项（手工编辑或历史脏数据），避免后续渲染抛错致侧栏整体失效
+        items = items.filter(m => m && typeof m === 'object');
         // 内置菜单地址变更时同步旧的个人覆盖（仅纠正未被用户改过的默认地址）
         items.forEach(m => {
             if (m && m.key === 'jenkins' && m.url === '/index.html?view=jenkins') {
                 m.url = '/jenkins.html';
             }
         });
+        // 存档落后于内置版本时，补入个人覆盖中缺少的新增内置项（保留用户原有排序与自定义项）。
+        // 注意：只有当前版本确实新增了平铺项才补（v2→v3 仅加组结构、无新增项，跳过补新，
+        // 否则会把用户此前主动删除的内置项翻回来）；将来 v4+ 若新增项或新增组，需配套迁移逻辑
+        if (version >= 3 && version < MENU_VERSION) {
+            const hasKey = new Set(), hasUrl = new Set();
+            items.forEach(m => {
+                if (m && m.key) hasKey.add(m.key);
+                if (m && m.url) hasUrl.add(m.url);
+            });
+            DEFAULT_MENUS.forEach(d => {
+                if (d.children) return; // 组节点不直接补入：应由专门迁移逻辑按需生成
+                if (!hasKey.has(d.key) && !hasUrl.has(d.url)) {
+                    items.push(JSON.parse(JSON.stringify(d)));
+                }
+            });
+            saveMenuOverride(items); // 以当前版本重新存档，之后用户删项不会被翻回
+        }
+        // v2（纯平铺）→ v3：按内置组归拢成两级结构（不补新项，尊重用户已删项）
+        if (version < 3) {
+            items = migrateToGroups(items);
+            saveMenuOverride(items);
+        }
         return items;
     } catch (e) {
         return null;
@@ -92,7 +162,7 @@ function loadMenuOverride() {
 }
 
 function saveMenuOverride(items) {
-    localStorage.setItem(MENU_STORE_KEY, JSON.stringify(items));
+    localStorage.setItem(MENU_STORE_KEY, JSON.stringify({ version: MENU_VERSION, items: items }));
 }
 
 function clearMenuOverride() {
@@ -114,6 +184,10 @@ const MENU_ICONS = {
     'ticket-sync': '<path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
     'ticket-dashboard': '<line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="8"/><line x1="18" y1="20" x2="18" y2="4"/>',
     'ticket-reports': '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 10 8 9"/>',
+    'ticket-prepair': '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+    'ticket-qa': '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+    'group-ticket': '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/>',
+    'group-system': '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
     'ticket-insights': '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
     feedback: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="13" y2="12"/>',
     custom: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'
@@ -146,6 +220,90 @@ function brandLogoSvg() {
     return svg;
 }
 
+// 组展开状态：按组 key 记忆，默认收起；存 localStorage
+const MENU_GROUP_STATE_KEY = 'odyssey.sidebar.groups';
+function loadMenuGroupState() {
+    try {
+        const raw = JSON.parse(localStorage.getItem(MENU_GROUP_STATE_KEY));
+        return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    } catch (e) { return {}; }
+}
+function saveMenuGroupState(state) {
+    try { localStorage.setItem(MENU_GROUP_STATE_KEY, JSON.stringify(state)); } catch (e) { /* 忽略存储失败 */ }
+}
+
+// 平铺菜单链接（组子项与顶层项共用）；item 为菜单项，parent 为所属组（有值时加子项缩进样式）
+function buildMenuLink(item, parent) {
+    const page = document.body.dataset.page || '';
+    const link = document.createElement('a');
+    link.className = 'menu-link';
+    if (parent) link.classList.add('menu-sub-link');
+    link.href = item.url;
+    link.title = item.label || item.url; // 收起状态下悬停可看全名
+    link.appendChild(menuIconSvg(item.key));
+    const text = document.createElement('span');
+    text.className = 'menu-text';
+    text.textContent = item.label;
+    link.appendChild(text);
+    // 当前页高亮：内置项按 key，自定义项按地址（带查询串与不带都试）
+    const hit = item.key ? item.key === page
+        : (item.url === location.pathname + location.search || item.url === location.pathname);
+    if (hit) link.classList.add('active');
+    return link;
+}
+
+// 分组节点：组头按钮（图标+名称+子项数+箭头）+ 子项容器；默认收起，当前页在组内时强制展开
+function buildMenuGroup(menu, page) {
+    const children = (menu.children || []).filter(c => c.visible !== false);
+    const wrap = document.createElement('div');
+    wrap.className = 'menu-group';
+    if (children.length === 0) return wrap; // 子项全部隐藏/为空：整组不渲染
+
+    const state = loadMenuGroupState();
+    // 当前页是否属于本组：内置子项按 key，自定义子项按地址
+    const pageInGroup = children.some(c => c.key ? c.key === page
+        : (c.url === location.pathname + location.search || c.url === location.pathname));
+    const open = pageInGroup || state[menu.key] === true;
+
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'menu-link menu-group-head';
+    if (pageInGroup) head.classList.add('group-active');
+    head.title = menu.label;
+    head.appendChild(menuIconSvg(menu.key));
+    const text = document.createElement('span');
+    text.className = 'menu-text';
+    text.textContent = menu.label;
+    head.appendChild(text);
+    const count = document.createElement('span');
+    count.className = 'menu-count menu-text';
+    count.textContent = children.length;
+    head.appendChild(count);
+    const chev = document.createElement('span');
+    chev.className = 'menu-chev';
+    chev.textContent = '▸';
+    head.appendChild(chev);
+    head.addEventListener('click', () => {
+        const next = !wrap.classList.contains('open');
+        const s = loadMenuGroupState();
+        s[menu.key] = next;
+        saveMenuGroupState(s);
+        wrap.classList.toggle('open', next);
+    });
+
+    const itemsBox = document.createElement('div');
+    itemsBox.className = 'menu-group-items';
+    children.forEach(c => {
+        const link = buildMenuLink(c, menu);
+        itemsBox.appendChild(link);
+    });
+
+    wrap.appendChild(head);
+    wrap.appendChild(itemsBox);
+    if (open) wrap.classList.add('open');
+    return wrap;
+}
+
 // 渲染左侧菜单栏。各页面布局为 <div class="layout"><aside id="sidebar"> + <main class="container">；
 // body 的 data-page 标注当前页（内置菜单 key），用于高亮；自定义项按地址匹配。
 // 支持收起：品牌只留 logo、菜单只留图标，状态记忆在本浏览器
@@ -174,21 +332,9 @@ function renderSidebar() {
     side.appendChild(brand);
 
     currentMenus().forEach(menu => {
-        const link = document.createElement('a');
-        link.className = 'menu-link';
-        link.href = menu.url;
-        link.title = menu.label || menu.url; // 收起状态下悬停可看全名
-        link.appendChild(menuIconSvg(menu.key));
-        const text = document.createElement('span');
-        text.className = 'menu-text';
-        text.textContent = menu.label;
-        link.appendChild(text);
-        if (menu.key ? menu.key === page
-                : (menu.url === location.pathname + location.search
-                    || menu.url === location.pathname)) {
-            link.classList.add('active');
-        }
-        side.appendChild(link);
+        if (menu.children) { side.appendChild(buildMenuGroup(menu, page)); return; }
+        // 顶层平铺项：parent 传 null，不加子项缩进样式；高亮逻辑在 buildMenuLink 内
+        side.appendChild(buildMenuLink(menu, null));
     });
 
     // 底部收起/展开切换

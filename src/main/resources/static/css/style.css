@@ -48,6 +48,29 @@ body.sidebar-collapsed .side-brand a { justify-content: center; }
 }
 .menu-link:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
 .menu-link.active { background: #2980b9; color: #fff; }
+
+/* 侧栏两级菜单：分组头与子项 */
+.menu-group-head {
+    width: 100%;
+    background: none; border: none;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+/* 组头弱高亮：当前页在本组内（子项另有强高亮） */
+.menu-group-head.group-active { background: rgba(41, 128, 185, 0.35); color: #fff; }
+.menu-count { font-size: 11px; color: #8fa3b8; margin-left: auto; }
+.menu-chev { font-size: 10px; color: #8fa3b8; transition: transform .15s; }
+.menu-group.open .menu-chev { transform: rotate(90deg); }
+.menu-group.open .menu-count { display: none; } /* 展开后子项数冗余，让位给箭头 */
+.menu-group-items { display: none; flex-direction: column; gap: 2px; }
+.menu-group.open .menu-group-items { display: flex; }
+.menu-sub-link { padding-left: 36px; font-size: 13px; }
+/* 收起态：子项数与箭头随文字一起隐藏，组头只剩图标 */
+body.sidebar-collapsed .menu-count,
+body.sidebar-collapsed .menu-chev { display: none; }
+body.sidebar-collapsed .menu-group-head { justify-content: center; padding: 9px 4px; }
+
 /* 收起态：菜单只显示图标，品牌只显示 logo */
 .menu-svg { width: 16px; height: 16px; flex-shrink: 0; }
 body.sidebar-collapsed .menu-text { display: none; }
@@ -155,6 +178,20 @@ body.sidebar-collapsed .menu-link { justify-content: center; padding: 9px 4px; }
 .menu-editor-row .menu-name { flex: 0 0 160px; }
 .menu-editor-row input[type="checkbox"] { flex: 0 0 auto; }
 
+/* 菜单管理两级编辑：分组块与缩进的组内子项 */
+.menu-group-editor {
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    background: #fafbfc;
+}
+.menu-group-editor-head { background: #f0f3f6; border-radius: 4px; padding: 6px 8px; }
+.menu-group-editor-head .menu-name { flex: 0 0 160px; font-weight: bold; }
+.menu-group-url-ph { flex: 1 1 auto; } /* 占位：与子项行的链接输入框对齐 */
+.menu-group-editor-items { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; padding-left: 28px; }
+.menu-group-editor .icon-btn { margin-right: 6px; }
+
 body {
     margin: 0;
     font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
@@ -237,15 +274,17 @@ body {
     display: inline-block;
     padding: 8px 16px;
     font-size: 14px;
-    border: none;
+    border: 1px solid #ccd3da;
     border-radius: 6px;
     cursor: pointer;
     text-decoration: none;
-    color: #fff;
+    background: #eef1f4;
+    color: #4a5560;
     white-space: nowrap;
 }
-.btn-primary { background: #2980b9; }
-.btn-danger { background: #c0392b; }
+/* 不带变体的裸按钮（如「查找」「恢复默认」「测试连通」）默认浅底深字，避免白字发灰不可见 */
+.btn-primary { background: #2980b9; color: #fff; border-color: #2980b9; }
+.btn-danger { background: #c0392b; color: #fff; border-color: #c0392b; }
 .btn:hover { opacity: 0.9; }
 
 .env-list { list-style: none; margin: 0; padding: 0; }
@@ -783,7 +822,7 @@ body.sidebar-collapsed .user-card { padding: 6px 4px; }
 }
 .login-tip {
     margin: 8px 0 0;
-    color: #aaa;
+    color: #767f8a;
     font-size: 12px;
     line-height: 1.8;
     text-align: center;
@@ -915,8 +954,8 @@ body.sidebar-collapsed .user-card { padding: 6px 4px; }
 }
 .sync-table th { color: #666; font-weight: normal; background: #f7f9fa; }
 .sync-table td.err { color: #c0392b; white-space: normal; }
-.sync-table .st-done { color: #1e8449; }
-.sync-table .st-failed { color: #c0392b; }
+.sync-table .st-done, .data-table .st-done { color: #1e8449; }
+.sync-table .st-failed, .data-table .st-failed { color: #c0392b; }
 .sync-table .st-running { color: #2874a6; }
 
 /* ---------- 工单看板（ticket-dashboard） ---------- */
@@ -979,6 +1018,37 @@ body.sidebar-collapsed .user-card { padding: 6px 4px; }
 @media (max-width: 640px) {
     .dash-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* 预修复单页：生成表单单行工具条（字段定宽、不随容器拉伸） */
+.prepair-gen-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.prepair-gen-row > .btn {
+    height: 32px; padding: 0 16px;
+    display: inline-flex; align-items: center;
+}
+
+/* 数据表格（预修复单列表）：列宽固定分配、不换行、超长省略 */
+.data-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+.data-table th, .data-table td { padding: 9px 10px; text-align: left; border-bottom: 1px solid #e3e6ea; }
+.data-table th { background: #f6f8fa; color: #66707c; font-weight: 600; white-space: nowrap; }
+.data-table tbody tr:hover { background: #f8fafc; }
+.data-table td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.data-table .progress { color: #2874a6; }
+/* 固定列宽：「工单」列吃剩余宽度，其余定宽不换行 */
+.data-table th:nth-child(2) { width: 110px; }  /* 客户 */
+.data-table th:nth-child(3) { width: 150px; }  /* 主线分支 */
+.data-table th:nth-child(4) { width: 90px; }   /* 基准分支 */
+.data-table th:nth-child(5) { width: 76px; }   /* 状态 */
+.data-table th:nth-child(6) { width: 132px; }  /* 时间 */
+.data-table th:nth-child(7) { width: 64px; }   /* 操作 */
+
+/* 字段内嵌按钮（如预修复单「查找」）：与字段同高、浅底蓝字 */
+.dash-field .btn {
+    flex-shrink: 0;
+    border: none; border-left: 1px solid #e2e7ec;
+    background: #f6f8fa; color: #2a78d6; font-size: 13px;
+    padding: 0 12px; cursor: pointer;
+}
+.dash-field .btn:hover { background: #eef2f6; }
 
 /* ---------- 建议反馈（feedback） ---------- */
 
@@ -1124,3 +1194,8 @@ body.sidebar-collapsed .user-card { padding: 6px 4px; }
 .report-body hr { border: none; border-top: 1px solid #e3e6ea; margin: 14px 0; }
 .report-body code { background: #f2f4f6; padding: 1px 5px; border-radius: 3px; font-size: 12px; }
 .dash-field-hint { font-size: 12px; color: #999; margin-left: 8px; }
+
+/* 窄窗口兜底：宽表格/统计块在窄容器内横向滚动，不撑破页面（audit/env/insights/看板均有此问题） */
+@media (max-width: 1024px) {
+    .form-section { overflow-x: auto; }
+}

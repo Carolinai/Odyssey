@@ -20,8 +20,10 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 
 /**
  * ONES 平台只读数据访问客户端（工单助手用）。
@@ -91,6 +93,9 @@ public class OnesClient {
     /** 全线路失败后的重扫：轮数与轮间隔（覆盖 Wi-Fi 漫游导致的隧道断连窗口，实测最长约 60 秒） */
     private static final int SWEEP_MAX = 7;
     private static final long SWEEP_PAUSE_MS = 15_000;
+    /** GraphQL 抖动重试参数：空结果视为可疑，短暂等待后重查（fetchTaskAttachmentsBatch 用） */
+    private static final int SHAKE_RETRY_MAX = 4;
+    private static final long SHAKE_RETRY_PAUSE_MS = 3_000;
 
     public OnesClient() {
     }
@@ -120,6 +125,77 @@ public class OnesClient {
         return candidates;
     }
 
+    /** ONES 附件元数据（res/attachment 接口返回），url 为带签名的下载地址（有时效） */
+    public static class OnesAttachment {
+        private String uuid;
+        private String name;
+        private String mime;
+        private long size;
+        private String url;
+
+        public String getUuid() {
+            return uuid;
+        }
+
+        public void setUuid(String uuid) {
+            this.uuid = uuid;
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public void setName(String name) {
+            this.name = name;
+        }
+
+        public String getMime() {
+            return mime;
+        }
+
+        public void setMime(String mime) {
+            this.mime = mime;
+        }
+
+        public long getSize() {
+            return size;
+        }
+
+        public void setSize(long size) {
+            this.size = size;
+        }
+
+        public String getUrl() {
+            return url;
+        }
+
+        public void setUrl(String url) {
+            this.url = url;
+        }
+
+        /** mime → 缓存文件扩展名；未知类型统一 .bin */
+        public static String extOf(String mime) {
+            if (mime == null) {
+                return ".bin";
+            }
+            switch (mime) {
+                case "image/png":
+                    return ".png";
+                case "image/jpeg":
+                    return ".jpg";
+                case "image/gif":
+                    return ".gif";
+                default:
+                    return ".bin";
+            }
+        }
+    }
+
+    /** ONES 线路调用入口：基础地址轮换（工单/消息/附件元数据等 JSON 接口） */
+    private <T> T forAnyBase(HttpCall<T> call) throws IOException {
+        return forAnyEndpoint(candidateBaseUrls(), call);
+    }
+
     /**
      * 多线路调用：连接层失败（IOException）换下一条线路；鉴权失败与线路无关，立即抛出。
      *
@@ -127,7 +203,7 @@ public class OnesClient {
      * 隧道客户端电脑是 Wi-Fi，网卡漫游会周期性掐断 SSH 长连接，启动脚本约 15 秒后自动重连，
      * 这段断连窗口内的同步请求靠跨轮重试自愈，不必让整个同步失败。
      */
-    private <T> T forAnyBase(HttpCall<T> call) throws IOException {
+    private <T> T forAnyEndpoint(List<String> endpoints, HttpCall<T> call) throws IOException {
         IOException primary = null;   // 直连主线路的错误（根因，优先报告）
         IOException last = null;      // 最后一次失败（备用线路）
         for (int sweep = 1; sweep <= SWEEP_MAX; sweep++) {
@@ -140,7 +216,7 @@ public class OnesClient {
                     break;
                 }
             }
-            for (String base : candidateBaseUrls()) {
+            for (String base : endpoints) {
                 try {
                     T result = call.run(base);
                     lastGoodBase = base;
@@ -245,6 +321,82 @@ public class OnesClient {
         return parseMessages(taskUuid, node);
     }
 
+    /**
+     * 拉取附件元数据（含签名下载地址）。地址带 e= 过期时间与 token 签名，仅一次性使用：
+     * 下载需在拿到地址后立即进行（配合 {@link #downloadFile}）。
+     * 覆盖描述 HTML 里懒加载占位图（data:image/gif 1×1）的场景——按附件 uuid 也能取到真实地址。
+     */
+    public OnesAttachment fetchAttachment(String cookie, String attachmentUuid) throws IOException {
+        JsonNode node = forAnyBase(base -> getJson(cookie, base + "/api/project/team/"
+                + TEAM_UUID + "/res/attachment/" + attachmentUuid + "?action=download"));
+        return parseAttachment(node);
+    }
+
+    /**
+     * 拉取单条工单的附件列表（uuid/name/size），预修复单/经验提炼的描述截图分析用。
+     * 实测（2026-11-16）：filterGroup 只能单独用 uuid_in（与 project_in/issueType_in 组合时结果为空）；
+     * attachments 子字段返回 uuid/name/size，mime 与签名地址按 uuid 再走 {@link #fetchAttachment}。
+     * 不用 buckets(groupBy) 包装：该查询形态在 ONES 服务端不稳定（时好时返回空/HTTP 500），
+     * tasks 直查 attachments 稳定可用（同日实测对照）。
+     */
+    public List<OnesAttachment> fetchTaskAttachments(String cookie, String taskUuid) throws IOException {
+        String query = "query { tasks(filterGroup: [{uuid_in: [\"" + taskUuid + "\"]}], "
+                + "pagination: {limit: 1}) { uuid attachments { uuid name size } } }";
+        return parseTaskAttachments(postGraphQL(cookie, query));
+    }
+
+    /**
+     * 批量拉取多条工单的附件列表（报告截图分析用，uuid_in 一次传全部工单）：
+     * ONES GraphQL 对 uuid_in 过滤查询在服务端间歇抖动（同一查询实测时好时返回空/HTTP 500），
+     * 单查逐条发会放大抖动命中面，批量一次 + 空结果重试（间隔 {@value #SHAKE_RETRY_PAUSE_MS}ms，
+     * 最多 {@value #SHAKE_RETRY_MAX} 次）把成功窗口内的请求量降到最少。
+     * 返回按工单 uuid 分组的附件；抖动导致部分工单缺失时按缺失处理（调用方跳过该工单）。
+     */
+    public Map<String, List<OnesAttachment>> fetchTaskAttachmentsBatch(String cookie,
+                                                                       List<String> taskUuids) throws IOException {
+        StringJoiner in = new StringJoiner(",");
+        for (String uuid : taskUuids) {
+            in.add("\"" + uuid + "\"");
+        }
+        String query = "query { tasks(filterGroup: [{uuid_in: [" + in + "]}], "
+                + "pagination: {limit: " + taskUuids.size() + "}) { uuid attachments { uuid name size } } }";
+        Map<String, List<OnesAttachment>> result = parseTaskAttachmentsGrouped(postGraphQL(cookie, query));
+        for (int retry = 1; retry < SHAKE_RETRY_MAX && result.isEmpty(); retry++) {
+            try {
+                Thread.sleep(SHAKE_RETRY_PAUSE_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            result = parseTaskAttachmentsGrouped(postGraphQL(cookie, query));
+        }
+        return result;
+    }
+
+    /** 按 url 下载附件二进制（签名地址按线路改写后逐线路尝试：直连 → 中继 → 隧道） */
+    public byte[] downloadFile(String cookie, String signedUrl) throws IOException {
+        java.net.URI u = java.net.URI.create(signedUrl);
+        String hostPort = u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "");
+        String pathAndQuery = u.getRawPath()
+                + (u.getRawQuery() == null ? "" : "?" + u.getRawQuery());
+        List<String> endpoints = new ArrayList<>();
+        endpoints.add("http://" + hostPort + pathAndQuery);
+        endpoints.add("relay://" + hostPort + pathAndQuery);
+        for (int i = TUNNEL_SLOT_MIN; i <= TUNNEL_SLOT_MAX; i++) {
+            endpoints.add("http://127.0.0." + i + ":" + TUNNEL_PORT + pathAndQuery);
+        }
+        return forAnyEndpoint(endpoints, url -> {
+            HttpURLConnection conn = openConnection(url, cookie);
+            conn.setRequestMethod("GET");
+            int status = conn.getResponseCode();
+            byte[] bytes = readBytes(status >= 400 ? conn.getErrorStream() : conn.getInputStream());
+            if (status >= 400) {
+                throw new IOException("ONES 附件下载失败：HTTP " + status + "，" + abbreviate(new String(bytes, StandardCharsets.UTF_8)));
+            }
+            return bytes;
+        });
+    }
+
     /** 拉取团队全部用户（uuid → 姓名），供评论/流转历史的操作人解析 */
     public Map<String, String> fetchUserNames(String cookie) throws IOException {
         JsonNode data = postGraphQL(cookie, "query { users { uuid name } }");
@@ -334,8 +486,76 @@ public class OnesClient {
         return plain.isMissingNode() || plain.isNull() ? null : plain.asText();
     }
 
+    /** 附件元数据解析：res/attachment/{uuid}?action=download 响应（2026-11-13 实测） */
+    static OnesAttachment parseAttachment(JsonNode node) {
+        OnesAttachment a = new OnesAttachment();
+        a.setUuid(node.path("uuid").asText(null));
+        a.setName(node.path("name").asText(null));
+        a.setMime(node.path("mime").asText(null));
+        a.setSize(node.path("size").asLong(0));
+        a.setUrl(node.path("url").asText(null));
+        return a;
+    }
+
+    /**
+     * 工单附件列表解析：兼容两种响应结构——
+     * tasks 直查（当前 fetchTaskAttachments 使用的形态）与 buckets 包装（旧形态，保留兼容）。
+     */
+    static List<OnesAttachment> parseTaskAttachments(JsonNode data) {
+        JsonNode root = data.has("buckets") ? data : data.path("data");
+        // 归一化为工单列表：buckets 包装时工单在 buckets[].tasks[]，直查时在 tasks[]（数组或单对象）
+        List<JsonNode> taskList = new ArrayList<>();
+        if (root.has("buckets")) {
+            for (JsonNode bucket : root.path("buckets")) {
+                for (JsonNode task : bucket.path("tasks")) {
+                    taskList.add(task);
+                }
+            }
+        } else {
+            JsonNode tasks = root.path("tasks");
+            if (tasks.isArray()) {
+                for (JsonNode task : tasks) {
+                    taskList.add(task);
+                }
+            } else if (tasks.isObject()) {
+                taskList.add(tasks);
+            }
+        }
+        List<OnesAttachment> list = new ArrayList<>();
+        for (JsonNode task : taskList) {
+            for (JsonNode a : task.path("attachments")) {
+                OnesAttachment att = new OnesAttachment();
+                att.setUuid(a.path("uuid").asText(null));
+                att.setName(a.path("name").asText(null));
+                att.setSize(a.path("size").asLong(0));
+                list.add(att);
+            }
+        }
+        return list;
+    }
+
     static long microsToMillis(long micros) {
         return micros / 1000;
+    }
+
+    /**
+     * 批量工单附件解析：tasks 直查结构（data.tasks[]）按 task.uuid 分组；
+     * 响应无 tasks 或工单缺失（抖动）时不产生该 uuid 的条目。
+     */
+    static Map<String, List<OnesAttachment>> parseTaskAttachmentsGrouped(JsonNode data) {
+        Map<String, List<OnesAttachment>> map = new LinkedHashMap<>();
+        for (JsonNode task : data.path("data").path("tasks")) {
+            List<OnesAttachment> list = new ArrayList<>();
+            for (JsonNode a : task.path("attachments")) {
+                OnesAttachment att = new OnesAttachment();
+                att.setUuid(a.path("uuid").asText(null));
+                att.setName(a.path("name").asText(null));
+                att.setSize(a.path("size").asLong(0));
+                list.add(att);
+            }
+            map.put(task.path("uuid").asText(null), list);
+        }
+        return map;
     }
 
     // ---- HTTP ----
@@ -405,6 +625,21 @@ public class OnesClient {
         }
         in.close();
         return new String(buf.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    /** 读取二进制流（附件下载用） */
+    private static byte[] readBytes(InputStream in) throws IOException {
+        if (in == null) {
+            return new byte[0];
+        }
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        byte[] chunk = new byte[8192];
+        int n;
+        while ((n = in.read(chunk)) > 0) {
+            buf.write(chunk, 0, n);
+        }
+        in.close();
+        return buf.toByteArray();
     }
 
     private static String abbreviate(String s) {

@@ -1,6 +1,8 @@
 package org.odyssey.store;
 
 import org.odyssey.config.OdysseyProperties;
+import org.odyssey.service.OnesClient;
+import org.odyssey.service.TicketImageStore;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -39,6 +41,12 @@ public class StoreConfig {
     @Bean
     public UserConfigStore userConfigStore(Path dataRoot) {
         return new UserConfigStore(dataRoot);
+    }
+
+    /** 工单图片缓存（服务层包，与 ONES 客户端同处 org.odyssey.service） */
+    @Bean
+    public TicketImageStore ticketImageStore(Path dataRoot, OnesClient onesClient) {
+        return new TicketImageStore(dataRoot, onesClient);
     }
 
     @Bean

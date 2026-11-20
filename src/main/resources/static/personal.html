@@ -66,6 +66,24 @@
             <input id="ucfg-ai-model" type="text" placeholder="如 glm-5.3-flash">
         </div>
         <div class="form-row">
+            <label for="ucfg-ai-summary-model">摘要模型（可选）</label>
+            <input id="ucfg-ai-summary-model" type="text" placeholder="留空使用上面的 AI 模型名">
+        </div>
+        <p class="page-hint" style="margin-top: -6px;">
+            仅用于工单摘要（报告页「定时摘要」，每日 2:00 自动 + 手动立即生成）；留空则用「AI 模型名」。
+            若摘要失败且失败原因提示「输出预算被 thinking 消耗殆尽」（密集工单列表诱发部分模型无限思考），
+            请把该项填为 <strong>doubao-seed-2.1-lite</strong>（实测该场景可正常输出正文），不影响其他 AI 功能。
+        </p>
+        <div class="form-row">
+            <label for="ucfg-ai-cluster-model">聚类模型（可选）</label>
+            <input id="ucfg-ai-cluster-model" type="text" placeholder="留空使用上面的 AI 模型名">
+        </div>
+        <p class="page-hint" style="margin-top: -6px;">
+            仅用于 AI 报告的「相似工单簇」批次（聚类与二次归并）；留空则用「AI 模型名」。
+            若报告中相似工单簇章节持续为空（后端日志出现「AI 簇输出无 JSON 数组」，
+            与摘要同款思考失控问题），请把该项填为 <strong>doubao-seed-2.1-lite</strong>，不影响其他 AI 功能。
+        </p>
+        <div class="form-row">
             <label for="ucfg-ai-interval">AI 调用间隔</label>
             <input id="ucfg-ai-interval" type="number" min="0" step="100" style="flex: 0 0 140px;"
                    placeholder="默认 1000"> <span style="font-size: 13px; color: #555;">毫秒（批量任务两次调用的最小间隔，限速防打爆网关，0 为不限）</span>

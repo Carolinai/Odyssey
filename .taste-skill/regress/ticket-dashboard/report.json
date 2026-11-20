@@ -1,0 +1,859 @@
+{
+ "url": "http://localhost:8787/ticket-dashboard.html",
+ "at": "2026-11-17T08:51:42.501Z",
+ "allow": [],
+ "viewports": [
+  {
+   "width": 1440,
+   "height": 900,
+   "load": "load",
+   "screens": 4,
+   "filled": [
+    0.72,
+    0.83,
+    0.79,
+    0.74
+   ],
+   "motion": {
+    "elements": 1,
+    "css": 0,
+    "transitions": 1,
+    "scripted": 0,
+    "videos": 0,
+    "playingVideos": 0
+   },
+   "metrics": {
+    "viewport": {
+     "w": 1440,
+     "h": 900
+    },
+    "page": {
+     "height": 2962,
+     "screens": 3.3,
+     "words": 126,
+     "img": 0,
+     "video": 0,
+     "canvas": 8,
+     "svg": 14,
+     "sections": 0,
+     "horizontalOverflow": 0,
+     "overflowCulprits": [],
+     "uiFragments": 0,
+     "uiAbuse": false,
+     "realPictures": 0,
+     "videoCount": 0,
+     "uiPictures": 0,
+     "pictureSamples": [],
+     "blendText": 0,
+     "sideScrollers": 0,
+     "brokenImages": [],
+     "emoji": [],
+     "videosNoPoster": 0
+    },
+    "hero": {
+     "text": "工单看板",
+     "words": 1,
+     "chars": 4,
+     "lines": 1,
+     "size": 32,
+     "vw": 2.2,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "h1": {
+     "text": "工单看板",
+     "words": 1,
+     "lines": 1,
+     "size": 32,
+     "font": "Microsoft YaHei"
+    },
+    "headings": [
+     {
+      "text": "工单看板",
+      "words": 1,
+      "chars": 4,
+      "lines": 1,
+      "size": 32,
+      "vw": 2.2,
+      "font": "Microsoft YaHei",
+      "weight": 700,
+      "tracking": 0,
+      "leading": 1.2,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "center",
+      "widthRatio": 0.73,
+      "top": 45,
+      "tag": "h1",
+      "kind": "heading"
+     },
+     {
+      "text": "8888",
+      "words": 1,
+      "chars": 4,
+      "lines": 1,
+      "size": 28,
+      "vw": 1.9,
+      "font": "Microsoft YaHei",
+      "weight": 600,
+      "tracking": 0,
+      "leading": 1.1,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "left",
+      "widthRatio": 0.09,
+      "top": 364,
+      "tag": "div",
+      "kind": "heading"
+     },
+     {
+      "text": "792",
+      "words": 1,
+      "chars": 3,
+      "lines": 1,
+      "size": 28,
+      "vw": 1.9,
+      "font": "Microsoft YaHei",
+      "weight": 600,
+      "tracking": 0,
+      "leading": 1.1,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "left",
+      "widthRatio": 0.09,
+      "top": 364,
+      "tag": "div",
+      "kind": "heading"
+     },
+     {
+      "text": "528",
+      "words": 1,
+      "chars": 3,
+      "lines": 1,
+      "size": 28,
+      "vw": 1.9,
+      "font": "Microsoft YaHei",
+      "weight": 600,
+      "tracking": 0,
+      "leading": 1.1,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "center",
+      "widthRatio": 0.09,
+      "top": 364,
+      "tag": "div",
+      "kind": "heading"
+     },
+     {
+      "text": "1813",
+      "words": 1,
+      "chars": 4,
+      "lines": 1,
+      "size": 28,
+      "vw": 1.9,
+      "font": "Microsoft YaHei",
+      "weight": 600,
+      "tracking": 0,
+      "leading": 1.1,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "right",
+      "widthRatio": 0.09,
+      "top": 364,
+      "tag": "div",
+      "kind": "heading"
+     },
+     {
+      "text": "5755",
+      "words": 1,
+      "chars": 4,
+      "lines": 1,
+      "size": 28,
+      "vw": 1.9,
+      "font": "Microsoft YaHei",
+      "weight": 600,
+      "tracking": 0,
+      "leading": 1.1,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "right",
+      "widthRatio": 0.09,
+      "top": 364,
+      "tag": "div",
+      "kind": "heading"
+     },
+     {
+      "text": "64.8%",
+      "words": 1,
+      "chars": 5,
+      "lines": 1,
+      "size": 28,
+      "vw": 1.9,
+      "font": "Microsoft YaHei",
+      "weight": 600,
+      "tracking": 0,
+      "leading": 1.1,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "right",
+      "widthRatio": 0.09,
+      "top": 364,
+      "tag": "div",
+      "kind": "heading"
+     },
+     {
+      "text": "5.3 天",
+      "words": 2,
+      "chars": 5,
+      "lines": 1,
+      "size": 28,
+      "vw": 1.9,
+      "font": "Microsoft YaHei",
+      "weight": 600,
+      "tracking": 0,
+      "leading": 1.1,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "left",
+      "widthRatio": 0.08,
+      "top": 2269,
+      "tag": "div",
+      "kind": "heading"
+     },
+     {
+      "text": "31.8 天",
+      "words": 2,
+      "chars": 6,
+      "lines": 1,
+      "size": 28,
+      "vw": 1.9,
+      "font": "Microsoft YaHei",
+      "weight": 600,
+      "tracking": 0,
+      "leading": 1.1,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "left",
+      "widthRatio": 0.08,
+      "top": 2269,
+      "tag": "div",
+      "kind": "heading"
+     },
+     {
+      "text": "5092",
+      "words": 1,
+      "chars": 4,
+      "lines": 1,
+      "size": 28,
+      "vw": 1.9,
+      "font": "Microsoft YaHei",
+      "weight": 600,
+      "tracking": 0,
+      "leading": 1.1,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "center",
+      "widthRatio": 0.08,
+      "top": 2286,
+      "tag": "div",
+      "kind": "heading"
+     }
+    ],
+    "headingSummary": {
+     "count": 10,
+     "maxLines": 1,
+     "over2Lines": 0,
+     "statements": 0,
+     "centered": 0,
+     "medianWords": 1,
+     "mixedFontHeadings": 0
+    },
+    "type": {
+     "families": [
+      {
+       "family": "Microsoft YaHei",
+       "share": 0.94,
+       "mono": false
+      },
+      {
+       "family": "Arial",
+       "share": 0.06,
+       "mono": false
+      }
+     ],
+     "familyCount": 2,
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      16,
+      18,
+      24,
+      28,
+      32
+     ],
+     "sizeCount": 9,
+     "notLoaded": [],
+     "body": {
+      "font": "Microsoft YaHei",
+      "size": 12,
+      "leading": 1.6,
+      "weight": 400,
+      "tracking": 0,
+      "contrast": 2.8
+     },
+     "measureChars": 170,
+     "max": {
+      "size": 32,
+      "vw": 2.2,
+      "font": "Microsoft YaHei",
+      "text": "工单看板"
+     },
+     "monoShare": 0,
+     "monoProseShare": 0,
+     "monoFamilies": [],
+     "monoSamples": [],
+     "microLabels": 0,
+     "microLabelShare": 0,
+     "microSamples": [],
+     "upperShare": 0.22,
+     "centerShare": 0.06,
+     "smallText": 2
+    },
+    "eyebrows": [
+     {
+      "text": "工单总数",
+      "above": "8888",
+      "upper": false,
+      "tracked": false,
+      "mono": false,
+      "pill": false,
+      "size": 13,
+      "top": 341
+     },
+     {
+      "text": "待办",
+      "above": "792",
+      "upper": false,
+      "tracked": false,
+      "mono": false,
+      "pill": false,
+      "size": 13,
+      "top": 341
+     },
+     {
+      "text": "进行中",
+      "above": "528",
+      "upper": false,
+      "tracked": false,
+      "mono": false,
+      "pill": false,
+      "size": 13,
+      "top": 341
+     },
+     {
+      "text": "待确认 / 待发布",
+      "above": "1813",
+      "upper": false,
+      "tracked": false,
+      "mono": false,
+      "pill": false,
+      "size": 13,
+      "top": 341
+     },
+     {
+      "text": "已解决",
+      "above": "5755",
+      "upper": false,
+      "tracked": false,
+      "mono": false,
+      "pill": false,
+      "size": 13,
+      "top": 341
+     },
+     {
+      "text": "解决率",
+      "above": "64.8%",
+      "upper": false,
+      "tracked": false,
+      "mono": false,
+      "pill": false,
+      "size": 13,
+      "top": 341
+     },
+     {
+      "text": "中位数",
+      "above": "5.3 天",
+      "upper": false,
+      "tracked": false,
+      "mono": false,
+      "pill": false,
+      "size": 13,
+      "top": 2246
+     },
+     {
+      "text": "平均值",
+      "above": "31.8 天",
+      "upper": false,
+      "tracked": false,
+      "mono": false,
+      "pill": false,
+      "size": 13,
+      "top": 2246
+     },
+     {
+      "text": "样本数（已解决工单）",
+      "above": "5092",
+      "upper": false,
+      "tracked": false,
+      "mono": false,
+      "pill": false,
+      "size": 13,
+      "top": 2246
+     }
+    ],
+    "numbered": [],
+    "color": {
+     "bodyBg": "#f5f6f8",
+     "bodyBgHsl": {
+      "h": 220,
+      "s": 0.18,
+      "l": 0.97
+     },
+     "dark": false,
+     "sectionBgs": [
+      {
+       "color": "#ffffff",
+       "top": 426,
+       "hsl": {
+        "h": 0,
+        "s": 0,
+        "l": 1
+       }
+      }
+     ],
+     "textColors": [
+      {
+       "color": "#999999",
+       "share": 0.24
+      },
+      {
+       "color": "#333333",
+       "share": 0.2
+      },
+      {
+       "color": "#888888",
+       "share": 0.16
+      },
+      {
+       "color": "#d5dbe1",
+       "share": 0.11
+      },
+      {
+       "color": "#777777",
+       "share": 0.07
+      }
+     ],
+     "button": {
+      "bg": "#2980b9",
+      "hsl": {
+       "h": 204,
+       "s": 0.64,
+       "l": 0.44
+      },
+      "fg": "#ffffff"
+     },
+     "lowContrast": [
+      {
+       "text": "：按工单创建时间（UTC+8）逐月计数。 ：按流转历史中最后一次转入已解决类状态",
+       "ratio": 2.8,
+       "need": 4.5,
+       "size": 12,
+       "fg": "#999999",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "（随状态筛选联动）",
+       "ratio": 2.8,
+       "need": 4.5,
+       "size": 12,
+       "fg": "#999999",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "（一单多线在各线重复计入）",
+       "ratio": 2.8,
+       "need": 4.5,
+       "size": 12,
+       "fg": "#999999",
+       "bg": "#ffffff"
+      },
+      {
+       "text": "基于已同步工单数据的统计分析（每天凌晨自动增量同步）。点击图表中的条目可下钻查看",
+       "ratio": 3.3,
+       "need": 4.5,
+       "size": 13,
+       "fg": "#888888",
+       "bg": "#f5f6f8"
+      },
+      {
+       "text": "工单看板",
+       "ratio": 4.3,
+       "need": 4.5,
+       "size": 14,
+       "fg": "#ffffff",
+       "bg": "#2980b9"
+      },
+      {
+       "text": "chouhp",
+       "ratio": 4.3,
+       "need": 4.5,
+       "size": 11,
+       "fg": "#95a5a6",
+       "bg": "#2c3e50"
+      }
+     ]
+    },
+    "buttons": {
+     "count": 2,
+     "inHero": 2,
+     "radius": 6,
+     "height": 37,
+     "withShadow": 0,
+     "withGradient": 0,
+     "mono": 0,
+     "upper": 0,
+     "heroLabels": [
+      "工单看板",
+      "重置条件"
+     ]
+    },
+    "surfaces": {
+     "shadowStatic": 0,
+     "shadowOverlay": 0,
+     "shadowSamples": [],
+     "gradients": 0,
+     "scrims": 0,
+     "gradientSamples": [],
+     "gradientText": 0,
+     "hairlines": 0,
+     "hairlineSamples": [],
+     "outlinedBoxes": 19,
+     "dashed": 0,
+     "blurred": 0,
+     "roundedBoxes": 19,
+     "boxRadius": 6,
+     "squareMedia": 8,
+     "roundedMedia": 0,
+     "mediaRadius": 0,
+     "textShadow": 0,
+     "cardRows": []
+    },
+    "heroMedia": [
+     {
+      "type": "canvas",
+      "ratio": 0.24
+     }
+    ],
+    "nav": null,
+    "fontsLoaded": []
+   },
+   "layout": {
+    "viewport": {
+     "w": 1440,
+     "h": 900
+    },
+    "pageH": 2962,
+    "margins": {
+     "left": 27,
+     "right": 127
+    },
+    "sections": [
+     {
+      "sel": "div.dash-filter.form-section",
+      "tag": "div",
+      "top": 166,
+      "height": 144,
+      "words": 16,
+      "media": 0,
+      "middle": 24,
+      "heading": null,
+      "left": 300,
+      "right": 132,
+      "textLeft": 310,
+      "textRight": 325,
+      "fullBleed": false,
+      "footer": false,
+      "hero": true,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "div.chart-card.span-2",
+      "tag": "div",
+      "top": 426,
+      "height": 407,
+      "words": 15,
+      "media": 1,
+      "middle": 0,
+      "heading": null,
+      "left": 295,
+      "right": 127,
+      "textLeft": 295,
+      "textRight": 580,
+      "fullBleed": false,
+      "footer": false,
+      "hero": true,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "div.chart-card.span-2",
+      "tag": "div",
+      "top": 1798,
+      "height": 345,
+      "words": 1,
+      "media": 1,
+      "middle": 0,
+      "heading": null,
+      "left": 295,
+      "right": 127,
+      "textLeft": 295,
+      "textRight": 1075,
+      "fullBleed": false,
+      "footer": false,
+      "hero": false,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "div#duration.dash-charts",
+      "tag": "div",
+      "top": 2218,
+      "height": 720,
+      "words": 15,
+      "media": 2,
+      "middle": 46,
+      "heading": {
+       "text": "5.3 天",
+       "size": 28,
+       "tag": "div"
+      },
+      "left": 295,
+      "right": 127,
+      "textLeft": 295,
+      "textRight": 459,
+      "fullBleed": false,
+      "footer": true,
+      "hero": false,
+      "continues": false,
+      "pinned": false
+     }
+    ],
+    "gaps": [],
+    "h1s": [
+     {
+      "text": "工单看板",
+      "size": 32,
+      "top": 45,
+      "firstScreen": true
+     }
+    ],
+    "edgeText": [],
+    "edges": [
+     {
+      "x": 278,
+      "n": 2
+     }
+    ],
+    "leftBlocks": 2,
+    "bodySize": 12,
+    "stage": false,
+    "explains": false,
+    "slivers": [],
+    "voidShare": 0.07,
+    "voidBox": {
+     "x": 1320,
+     "y": 120,
+     "w": 120,
+     "h": 780
+    }
+   },
+   "app": {
+    "viewport": {
+     "w": 1440,
+     "h": 900
+    },
+    "dark": false,
+    "ground": "#f5f6f8",
+    "sidebar": {
+     "w": 168,
+     "tag": "aside",
+     "links": 17,
+     "share": 0.12
+    },
+    "topbar": null,
+    "canvas": {
+     "left": 110,
+     "right": 127
+    },
+    "hero": {
+     "text": "工单看板",
+     "words": 1,
+     "chars": 4,
+     "lines": 1,
+     "size": 32,
+     "vw": 2.2,
+     "font": "Microsoft YaHei",
+     "weight": 700,
+     "tracking": 0,
+     "leading": 1.2,
+     "top": 45,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "charts": 17,
+    "layout": {
+     "panels": 17,
+     "firstScreen": 11,
+     "ragged": [],
+     "voids": [
+      {
+       "gap": 240,
+       "at": 2689,
+       "panel": "按产品线 · 中位解决时长（一单多线在各线重复计入）"
+      },
+      {
+       "gap": 120,
+       "at": 1657,
+       "panel": "功能模块分布 Top 15"
+      }
+     ]
+    },
+    "tiles": 0,
+    "panels": {
+     "count": 20,
+     "radii": [
+      [
+       6,
+       19
+      ],
+      [
+       0,
+       1
+      ]
+     ],
+     "heavyBorders": 0,
+     "borderSamples": [],
+     "heavyShadows": 0,
+     "softShadows": 0,
+     "shadowSamples": [],
+     "glass": 0
+    },
+    "chips": {
+     "count": 0,
+     "hues": 0,
+     "samples": []
+    },
+    "numbers": {
+     "cells": 0,
+     "leftAligned": 0,
+     "figures": 8,
+     "tabularShare": 0,
+     "kpiMax": 28
+    },
+    "rows": null,
+    "chartHues": 0,
+    "placeholders": [],
+    "type": {
+     "under13": 0.14,
+     "tiny": 0,
+     "tinySamples": [],
+     "sizes": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      18,
+      24,
+      28,
+      32
+     ]
+    },
+    "title": {
+     "text": "工单看板",
+     "size": 32,
+     "top": 45
+    },
+    "colourShare": 0.014
+   },
+   "consoleErrors": []
+  }
+ ],
+ "findings": [
+  {
+   "level": "WARN",
+   "id": "contrast",
+   "width": 1440,
+   "message": "Low-contrast text: \"：按工单创建时间（UTC+8）逐月计数。 ：按流转历史中最后一次转入已解决类状态\" 2.8:1 needs 4.5:1; \"（随状态筛选联动）\" 2.8:1 needs 4.5:1; \"（一单多线在各线重复计入）\" 2.8:1 needs 4.5:1; \"基于已同步工单数据的统计分析（每天凌晨自动增量同步）。点击图表中的条目可下钻查看\" 3.3:1 needs 4.5:1",
+   "fix": "Darken or lighten the text colour."
+  },
+  {
+   "level": "WARN",
+   "id": "tabular",
+   "width": 1440,
+   "message": "Only 0% of the figures use tabular numerals.",
+   "fix": "Set font-variant-numeric: tabular-nums on tables, KPIs and anything that updates, so digits keep their width."
+  },
+  {
+   "level": "WARN",
+   "id": "panel-void",
+   "width": 1440,
+   "message": "2 card(s) hold a blank band inside: 240px in \"按产品线 · 中位解决时长（一单多线在各线重复计入）\", 120px in \"功能模块分布 Top 15\".",
+   "fix": "A card stretches to its neighbour only when it has content to fill. Keep a legend or a note directly under its chart (only an action or a total may sit at a stretched card's foot), let a short card keep its own height (align-items: start), and let a filtered block shrink to its rows."
+  }
+ ],
+ "images": [
+  {
+   "viewport": "desktop",
+   "width": 1440,
+   "fold": "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\regress\\ticket-dashboard\\desktop-fold.jpg",
+   "pages": [
+    "D:\\projects\\vp_controller\\Odyssey\\.taste-skill\\regress\\ticket-dashboard\\desktop-page-01.jpg"
+   ],
+   "film": []
+  }
+ ]
+}

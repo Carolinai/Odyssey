@@ -6,17 +6,24 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
  * 解决经验提炼（spec §5.2③ / D11③、D14）：
  * 对已解决且尚无经验的工单，取标题 + 描述 + 评论喂给触发用户的个人 AI，
  * 提炼一条结构化经验（问题现象 / 原因分析 / 解决方式）落 insight 表。
+ * 描述含 [image] 占位的工单随文本一起吃描述截图走多模态（issue 15 缓存链路；
+ * Cookie 缺失或图片下载失败降级为纯文本）。
  *
  * 幂等与分批（D14）：按工单粒度——已有经验的工单跳过、单张失败不入库下次重跑再试；
  * 每次任务只提炼 limit 张（默认 200），5k+ 张的全量靠多次触发跑完，任务可随时中断不丢进度。
  * 同步完成后按新增/变更的已解决工单自动增量（TicketSyncService 联动，受个人开关控制）。
+ * 存量纯图工单重跑（{@link #rerunImages}）：即使已有经验也重新提炼覆盖。
  */
 @Service
 public class InsightService {
@@ -31,9 +38,12 @@ public class InsightService {
     private static final int COMMENT_MAX = 300;
     /** 单次 AI 调用 max_tokens */
     private static final int CHAT_MAX_TOKENS = 2048;
+    /** 单张工单进语料的截图上限（防 token 爆炸） */
+    private static final int MAX_IMAGES = 4;
 
     private static final String SYSTEM_PROMPT =
-            "你是质量部门的工单知识管理专家。输入是一张已解决工单的标题、描述与评论记录。"
+            "你是质量部门的工单知识管理专家。输入是一张已解决工单的标题、描述与评论记录，"
+                    + "可能附有描述中的工单截图，请结合截图内容提炼。"
                     + "输出为简体中文 Markdown 的「解决经验」，固定三个小节："
                     + "「## 问题现象」「## 原因分析」「## 解决方式」。"
                     + "只依据给出的内容提炼，不要编造；信息不足的小节写「记录中没有明确说明」。"
@@ -42,6 +52,8 @@ public class InsightService {
     private final InsightStore store;
     private final AiGatewayClient ai;
     private final UserConfigStore configStore;
+    private final TicketImageStore imageStore;
+    private final OnesClient onesClient;
 
     /** 终止请求（协作式）：任务在下一张工单开始前检查到即提前收尾，当前这张跑完不浪费 */
     private final java.util.Set<Long> stopRequests = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -51,10 +63,13 @@ public class InsightService {
         stopRequests.add(taskId);
     }
 
-    public InsightService(InsightStore store, AiGatewayClient ai, UserConfigStore configStore) {
+    public InsightService(InsightStore store, AiGatewayClient ai, UserConfigStore configStore,
+                          TicketImageStore imageStore, OnesClient onesClient) {
         this.store = store;
         this.ai = ai;
         this.configStore = configStore;
+        this.imageStore = imageStore;
+        this.onesClient = onesClient;
     }
 
     /**
@@ -70,6 +85,21 @@ public class InsightService {
         List<Map<String, Object>> tickets = onlyUuids == null
                 ? store.pendingTickets(cap)
                 : store.pendingForUuids(onlyUuids, cap);
+        return extractAll(ctx, user, tickets);
+    }
+
+    /**
+     * 存量纯图工单重跑：对已解决的纯图工单（描述只有 [image] 占位）重新提炼，
+     * 即使已有经验也覆盖落库（一期纯文本口径提炼的质量不足，二期直接看图）。
+     */
+    public int rerunImages(TaskExecutor.TaskContext ctx, String user, Integer limit) {
+        int cap = limit == null || limit <= 0 ? DEFAULT_BATCH_LIMIT : Math.min(limit, DEFAULT_BATCH_LIMIT);
+        return extractAll(ctx, user, store.pureImageTickets(cap));
+    }
+
+    /** 提炼循环：逐张吃图/组语料/调 AI/落库，单张失败不中断；返回成功条数 */
+    private int extractAll(TaskExecutor.TaskContext ctx, String user,
+                           List<Map<String, Object>> tickets) {
         String model = configStore.get(user).getAiModel();
         if (tickets.isEmpty()) {
             log.info("经验提炼：没有待提炼的已解决工单（user={}）", user);
@@ -78,7 +108,7 @@ public class InsightService {
         int n = tickets.size();
         int ok = 0;
         boolean stopped = false;
-        log.info("经验提炼开始：user={}，本批 {} 张（仅指定工单：{}）", user, n, onlyUuids != null);
+        log.info("经验提炼开始：user={}，本批 {} 张", user, n);
         for (int i = 0; i < n; i++) {
             if (stopRequests.remove(ctx.taskId())) {
                 stopped = true;
@@ -88,8 +118,11 @@ public class InsightService {
             String uuid = (String) t.get("uuid");
             ctx.progress(100 * i / n, "提炼经验 " + (i + 1) + "/" + n + "（#" + t.get("number") + "）");
             try {
-                String content = ai.chat(user, SYSTEM_PROMPT,
-                        buildTicketText(t), CHAT_MAX_TOKENS);
+                String text = buildTicketText(t);
+                List<AiGatewayClient.AiImage> images = loadDescriptionImages(user, uuid, t);
+                String content = images.isEmpty()
+                        ? ai.chat(user, SYSTEM_PROMPT, text, CHAT_MAX_TOKENS)
+                        : ai.chat(user, SYSTEM_PROMPT, text, images, CHAT_MAX_TOKENS);
                 store.upsert(uuid, (String) t.get("customer_name"), (String) t.get("products"),
                         content, model);
                 ok++;
@@ -101,6 +134,75 @@ public class InsightService {
         stopRequests.remove(ctx.taskId()); // 清残留（终止请求在最后一轮检查之后才到的场景）
         log.info("经验提炼{}：成功 {}/{} 张（user={}）", stopped ? "被终止" : "完成", ok, n, user);
         return ok;
+    }
+
+    /**
+     * 描述截图加载：描述含 [image] 占位时拉取附件里的图片（经 issue 15 缓存链路），
+     * 上限 {@link #MAX_IMAGES} 张；Cookie 缺失或任何失败降级为无图（不阻断提炼）。
+     */
+    private List<AiGatewayClient.AiImage> loadDescriptionImages(String user, String ticketUuid,
+                                                                Map<String, Object> ticket) {
+        String desc = ticket.get("description_text") == null
+                ? "" : String.valueOf(ticket.get("description_text"));
+        if (!desc.contains("[image]")) {
+            return Collections.emptyList();
+        }
+        String cookie = configStore.get(user).getOnesCookie();
+        if (cookie == null || cookie.trim().isEmpty()) {
+            log.warn("描述含图但触发者未配置 ONES Cookie，跳过图片分析：{}", ticketUuid);
+            return Collections.emptyList();
+        }
+        try {
+            List<OnesClient.OnesAttachment> images = new ArrayList<>();
+            for (OnesClient.OnesAttachment a : onesClient.fetchTaskAttachments(cookie, ticketUuid)) {
+                if (isImageName(a.getName())) {
+                    images.add(a);
+                    if (images.size() >= MAX_IMAGES) {
+                        break;
+                    }
+                }
+            }
+            List<AiGatewayClient.AiImage> result = new ArrayList<>();
+            for (OnesClient.OnesAttachment a : images) {
+                try {
+                    byte[] bytes = imageStore.getImage(cookie, ticketUuid, a.getUuid());
+                    result.add(new AiGatewayClient.AiImage(mediaTypeOf(a.getName()),
+                            Base64.getEncoder().encodeToString(bytes)));
+                } catch (Exception e) {
+                    log.warn("工单截图下载失败，跳过：{} {}：{}", ticketUuid, a.getUuid(), e.getMessage());
+                }
+            }
+            return result;
+        } catch (Exception e) {
+            log.warn("工单附件列表获取失败，跳过图片分析：{}：{}", ticketUuid, e.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
+    private static boolean isImageName(String name) {
+        if (name == null) {
+            return false;
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+                || lower.endsWith(".gif") || lower.endsWith(".webp") || lower.endsWith(".bmp");
+    }
+
+    private static String mediaTypeOf(String name) {
+        if (name == null) {
+            return "image/png";
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+            return "image/jpeg";
+        }
+        if (lower.endsWith(".gif")) {
+            return "image/gif";
+        }
+        if (lower.endsWith(".webp")) {
+            return "image/webp";
+        }
+        return "image/png";
     }
 
     /** 单张工单的提炼语料：标题 / 客户 / 产品线 / 状态 / 描述 / 评论 */

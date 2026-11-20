@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>mock 菜单管理</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body data-page="menus">
+<div class="layout">
+<aside class="sidebar" id="sidebar"></aside>
+<main class="container">
+    <h1>菜单管理</h1>
+    <div class="form-section">
+        <h2>菜单项</h2>
+        <div id="menu-list"></div>
+        <div class="section-actions">
+            <button id="add-group" class="icon-btn" type="button">+ 添加分组</button>
+            <button id="add-menu" class="icon-btn" type="button">+ 添加自定义菜单</button>
+        </div>
+    </div>
+</main>
+</div>
+<script>
+// 种子：旧 v2 平铺存档（含改名/自定义项/删除项），验证迁移与层级编辑渲染
+localStorage.setItem('odyssey.menus.custom', JSON.stringify({ version: 2, items: [
+    { key: 'envs', label: '客户列表', url: '/' },
+    { key: 'ticket-dashboard', label: '看板', url: '/ticket-dashboard.html' },
+    { label: '我的链接', url: 'https://example.com' },
+    { key: 'ticket-reports', label: 'AI 报告', url: '/ticket-reports.html' },
+    { key: 'ticket-prepair', label: '预修复单', url: '/ticket-prepair.html' },
+    { key: 'ticket-qa', label: '工单问答', url: '/ticket-qa.html' },
+    { key: 'config', label: '全局配置', url: '/config.html' }
+]}));
+</script>
+<script src="/js/common.js"></script>
+<script src="/js/menus.js"></script>
+</body>
+</html>

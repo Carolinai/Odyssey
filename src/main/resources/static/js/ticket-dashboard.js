@@ -264,7 +264,64 @@ function renderCharts(data) {
     renderRankBars('chart-module', data.modules || [], 'module');
     renderAssignee(data.assignees || []);
     renderPriority(data.priorities || []);
+    renderDuration(data.duration || {});
     Object.values(charts).forEach(c => c.resize());
+}
+
+// ---------- 解决时长（issue 25） ----------
+
+/** 毫秒时长 → 人话（<1h 分钟 / <1d 小时 / 其余天，1 位小数） */
+function fmtDur(ms) {
+    if (ms == null || ms < 0) return '—';
+    if (ms < 3600000) return Math.max(1, Math.round(ms / 60000)) + ' 分钟';
+    if (ms < 86400000) return (ms / 3600000).toFixed(1) + ' 小时';
+    return (ms / 86400000).toFixed(1) + ' 天';
+}
+
+/** 解决时长区域：中位/平均卡片 + 按产品线、按负责人的中位天数条形图（点击下钻仅已解决工单） */
+function renderDuration(d) {
+    document.getElementById('st-dur-median').textContent = fmtDur(d.median_ms);
+    document.getElementById('st-dur-avg').textContent = fmtDur(d.avg_ms);
+    document.getElementById('st-dur-count').textContent = fmtNum(d.count);
+    renderDurationBars('chart-dur-product', d.by_product || [], null);
+    renderDurationBars('chart-dur-assignee', d.by_assignee || [], 'assignee');
+}
+
+function renderDurationBars(id, rows, drillDim) {
+    const chart = getChart(id);
+    fitChartHeight(id, rows);
+    const sorted = rows.slice().reverse();
+    const names = sorted.map(r => r.name);
+    // 下钻接口的 assignee 参数是 uuid，点击时按姓名反查
+    const uuidByName = {};
+    rows.forEach(r => { if (!uuidByName[r.name]) uuidByName[r.name] = r.uuid; });
+    const days = r => Math.round(r.median_ms / 86400000 * 10) / 10;
+    chart.setOption({
+        grid: baseGrid(),
+        tooltip: { trigger: 'item',
+            formatter: p => p.name + '<br>中位时长 ' + fmtDur(p.value * 86400000)
+                + '（' + p.data.count + ' 单）' },
+        xAxis: Object.assign({ type: 'value',
+            axisLabel: { color: C.axis, formatter: v => v + '天' } }, axisCommon()),
+        yAxis: Object.assign({ type: 'category', data: names,
+            axisLabel: { color: C.axis, interval: 0, width: 110, overflow: 'truncate' } }, axisCommon()),
+        series: [{
+            type: 'bar', barWidth: 14,
+            data: sorted.map(r => ({ value: days(r), count: r.count })),
+            itemStyle: { color: C.s1, borderRadius: [0, 4, 4, 0] },
+            label: { show: true, position: 'right', color: C.ink2,
+                formatter: p => p.value + ' 天' }
+        }]
+    }, true);
+    chart.resize();
+    chart.off('click');
+    chart.on('click', p => {
+        if (p.componentType !== 'series') return;
+        if (!drillDim) { openDrill('product', p.name, p.name, true); return; }
+        const uuid = uuidByName[p.name];
+        if (!uuid) return;
+        openDrill('assignee', uuid, p.name, true);
+    });
 }
 
 /** 月度趋势双线（同一单位同一轴，不做双轴） */
@@ -415,8 +472,9 @@ function openOnesTicket(uuid) {
     if (uuid) window.open(ONES_TASK_URL + uuid, '_blank');
 }
 
-async function openDrill(dim, value, title) {
-    drillState = { dim: dim, value: value, page: 1, size: 20, total: 0 };
+/** resolvedOnly=true 时仅看已解决工单（解决时长图表下钻用），列表多一列时长 */
+async function openDrill(dim, value, title, resolvedOnly) {
+    drillState = { dim: dim, value: value, page: 1, size: 20, total: 0, resolvedOnly: !!resolvedOnly };
     document.getElementById('drill-title').textContent = '工单明细：' + title;
     document.getElementById('drill-mask').style.display = 'flex';
     await loadDrill();
@@ -433,6 +491,7 @@ async function loadDrill() {
         params.value = drillState.value;
         params.page = drillState.page;
         params.size = drillState.size;
+        if (drillState.resolvedOnly) params.resolved_only = 'true';
         const data = await api('/api/tickets/stats/drill?' + qs(params));
         drillState.total = data.total || 0;
         renderDrillRows(data.rows || []);
@@ -458,14 +517,23 @@ function renderDrillRows(rows) {
     if (rows.length === 0) { body.textContent = '该维度下暂无工单'; return; }
     const table = document.createElement('table');
     table.className = 'dash-table';
+    // 解决时长下钻（resolved_only）时行带 create_time/resolved_at，多一列时长
+    const withDur = drillState.resolvedOnly;
     table.innerHTML = '<thead><tr><th>编号</th><th>标题</th><th>客户</th><th>产品线</th>'
-        + '<th>状态</th><th>优先级</th><th>负责人</th><th>解决者</th><th>创建时间</th></tr></thead>';
+        + '<th>状态</th><th>优先级</th><th>负责人</th><th>解决者</th><th>创建时间</th>'
+        + (withDur ? '<th>解决时长</th>' : '') + '<th></th></tr></thead>';
+    const opIdx = withDur ? 10 : 9; // 末列操作索引
     const tbody = document.createElement('tbody');
     rows.forEach(r => {
         const tr = document.createElement('tr');
         const cells = [r.number, r.name, r.customer_name || '—', r.products || '—',
          r.status_name, r.priority || '—', r.assign_name || '—',
          r.resolver_name || '—', fmtTime(r.create_time)];
+        if (withDur) {
+            cells.push(r.resolved_at && r.create_time
+                ? fmtDur(Number(r.resolved_at) - Number(r.create_time)) : '—');
+        }
+        cells.push(r.number ? '预修复单' : '');
         cells.forEach((text, i) => {
             const td = document.createElement('td');
             if (i <= 1 && r.uuid) {
@@ -475,6 +543,14 @@ function renderDrillRows(rows) {
                 a.target = '_blank';
                 a.rel = 'noopener';
                 a.textContent = text == null ? '—' : text;
+                td.appendChild(a);
+            } else if (i === opIdx && text) {
+                // 末列操作：带工单号跳预修复单页（预填触发生成）
+                const a = document.createElement('a');
+                a.href = '/ticket-prepair.html?number=' + r.number;
+                a.target = '_blank';
+                a.rel = 'noopener';
+                a.textContent = text;
                 td.appendChild(a);
             } else {
                 td.textContent = text == null ? '—' : text;

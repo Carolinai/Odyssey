@@ -1,0 +1,33 @@
+TASTESKILL · INSPECT   http://localhost:8787/jenkins.html
+
+MEASURED (first viewport listed)
+  hero headline   "Jenkins 视图"  2 words · 1 line(s) · 32px (2.2vw) · Microsoft YaHei 700 · tracking 0em · leading 1.2
+  @768px          1 line(s) · 32px
+  @390px          2 line(s) · 32px
+  typefaces       Microsoft YaHei 100%
+  sizes in use    11 / 12 / 13 / 14 / 18 / 32 px   body 14px / 1.2
+  colour          page #f5f6f8 · sections #ffffff · button #2980b9
+  page            3.8 screens · 241 words · 0 images · hero media none
+  headings        1 · longest 1 line(s) · median - words
+
+FAIL — fix every one of these
+  [edge-text] @390px  2 text block(s) sit within 12px of the screen edge: "→ 已废弃，用户进行了代码升级到25r2标准版-2026.0" (10px from the right); "→ 每次变更首次发布时先修改a-saas-version-r" (0px from the right)
+      → Keep text inside the page margin (16–20px). Only display type deliberately bled past the edge may touch it.
+
+WARN — fix, or be able to defend
+  [contrast] @1440px (+768, 390)  Low-contrast text: "共 98 / 98 个视图" 2.8:1 needs 4.5:1; "Jenkins 视图" 4.3:1 needs 4.5:1; "chouhp" 4.3:1 needs 4.5:1; "build-sdks-test" 4.3:1 needs 4.5:1
+      → Darken or lighten the text colour.
+  [app-title-size] @390px  The h1 is 32px ("Jenkins 视图").
+      → An app screen is not a landing page: the title is 18-32px (20-24px on a phone).
+
+LOOK AT THE RENDER — open these with your image viewer / Read tool before saying anything about quality:
+  desktop 1440px  .taste-skill/pages/jenkins/desktop-fold.jpg
+                  .taste-skill/pages/jenkins/desktop-page-01.jpg
+  tablet 768px    .taste-skill/pages/jenkins/tablet-fold.jpg
+                  .taste-skill/pages/jenkins/tablet-page-01.jpg
+  mobile 390px    .taste-skill/pages/jenkins/mobile-fold.jpg
+                  .taste-skill/pages/jenkins/mobile-page-01.jpg
+                  .taste-skill/pages/jenkins/mobile-page-02.jpg
+
+report: .taste-skill/pages/jenkins/report.json
+RESULT: 1 FAIL, 2 WARN — not done.

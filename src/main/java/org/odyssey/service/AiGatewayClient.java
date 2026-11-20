@@ -167,6 +167,25 @@ public class AiGatewayClient {
         }
     }
 
+    /** 多模态输入的一张图片（base64 编码），mediaType 为 image/png 等 MIME 类型 */
+    public static class AiImage {
+        private final String mediaType;
+        private final String base64Data;
+
+        public AiImage(String mediaType, String base64Data) {
+            this.mediaType = mediaType;
+            this.base64Data = base64Data;
+        }
+
+        public String getMediaType() {
+            return mediaType;
+        }
+
+        public String getBase64Data() {
+            return base64Data;
+        }
+    }
+
     /**
      * 正式对话调用：系统提示词 + 用户正文 → 模型正文文本。
      * 长输出被 max_tokens 截断（stop_reason=max_tokens）时自动带上下文续写并拼接。
@@ -175,9 +194,14 @@ public class AiGatewayClient {
      * @param maxTokens 单轮 max_tokens（网关会先消耗在 thinking 上，报告类建议 ≥4096）
      */
     public String chat(String user, String system, String userText, int maxTokens) {
+        return chat(user, system, userText, Collections.emptyList(), maxTokens);
+    }
+
+    /** 多模态重载：images 非空时用户消息的 content 为块数组（image 块在前、text 块在后） */
+    public String chat(String user, String system, String userText, List<AiImage> images, int maxTokens) {
         UserConfig cfg = requireConfig(user);
         List<Map<String, Object>> messages = new ArrayList<>();
-        messages.add(message("user", userText));
+        messages.add(message("user", userText, images));
 
         StringBuilder all = new StringBuilder();
         long inTokens = 0;
@@ -206,6 +230,52 @@ public class AiGatewayClient {
         return chat(user, system, userText, 4096);
     }
 
+    /**
+     * 指定思考预算的重载：thinking = {type: enabled, budget_tokens}，封顶模型思考篇幅，
+     * 保证长正文有输出预算（glm 思考模式不限流时会吃满 max_tokens 导致正文为空）。
+     * budget 最小 1024（网关限制）；null/小于 1024 视为不限制（保持默认行为）。
+     */
+    public String chat(String user, String system, String userText,
+                       List<AiImage> images, int maxTokens, Integer thinkingBudget) {
+        if (thinkingBudget == null || thinkingBudget < 1024) {
+            return chat(user, system, userText, images, maxTokens);
+        }
+        Map<String, Object> thinking = new LinkedHashMap<>();
+        thinking.put("type", "enabled");
+        thinking.put("budget_tokens", thinkingBudget);
+        return chat(user, system, userText, images, maxTokens,
+                Collections.singletonMap("thinking", thinking));
+    }
+
+    /** 附加请求体字段的重载（如 thinking 控制），其余行为与基础版一致 */
+    public String chat(String user, String system, String userText,
+                       List<AiImage> images, int maxTokens, Map<String, Object> extraBody) {
+        UserConfig cfg = requireConfig(user);
+        List<Map<String, Object>> messages = new ArrayList<>();
+        messages.add(message("user", userText, images));
+
+        StringBuilder all = new StringBuilder();
+        long inTokens = 0;
+        long outTokens = 0;
+        for (int round = 0; ; round++) {
+            JsonNode resp = postMessages(cfg, system, messages, maxTokens, extraBody);
+            String part = joinText(resp);
+            all.append(part);
+            inTokens += resp.path("usage").path("input_tokens").asLong(0);
+            outTokens += resp.path("usage").path("output_tokens").asLong(0);
+            String stop = resp.path("stop_reason").asText("");
+            if (!"max_tokens".equals(stop) || all.length() == 0 || round >= MAX_CONTINUATIONS) {
+                log.info("AI 调用完成（user={} {} {}）：轮数 {}，token in={} out={}",
+                        user, cfg.getAiModel(), cfg.getAiBaseUrl(), round + 1, inTokens, outTokens);
+                return all.toString();
+            }
+            // 续写：把已生成的部分作为 assistant 消息带回，要求从中断处继续
+            messages.add(message("assistant", all.toString()));
+            messages.add(message("user", "继续输出剩余内容，从中断处直接续写，不要重复已有内容。"));
+            log.info("AI 输出被 max_tokens 截断（已 {} 字符），第 {} 次续写", all.length(), round + 1);
+        }
+    }
+
     /** 读取并校验指定用户的 AI 配置（每次调用现读，支持热更新）；缺失抛 AiConfigException */
     private UserConfig requireConfig(String user) {
         UserConfig cfg = configStore.get(user == null ? "" : user);
@@ -223,6 +293,13 @@ public class AiGatewayClient {
      */
     private JsonNode postMessages(UserConfig cfg, String system,
                                   List<Map<String, Object>> messages, int maxTokens) {
+        return postMessages(cfg, system, messages, maxTokens, null);
+    }
+
+    /** 带附加请求体字段的单轮调用（extraBody 为 null 时与基础版一致） */
+    private JsonNode postMessages(UserConfig cfg, String system,
+                                  List<Map<String, Object>> messages, int maxTokens,
+                                  Map<String, Object> extraBody) {
         int timeout = of(cfg.getAiTimeoutMs(), DEF_TIMEOUT_MS);
         int maxRetries = of(cfg.getAiMaxRetries(), DEF_MAX_RETRIES);
         List<Route> routes = candidateRoutes(cfg.getAiBaseUrl());
@@ -232,7 +309,8 @@ public class AiGatewayClient {
             for (int attempt = 1; attempt <= maxRetries + 1; attempt++) {
                 throttle(cfg);
                 try {
-                    JsonNode resp = doOnce(cfg, url, route.hostHeader, system, messages, maxTokens, timeout);
+                    JsonNode resp = doOnce(cfg, url, route.hostHeader, system, messages,
+                            maxTokens, timeout, extraBody);
                     lastGoodBase = route.base;
                     return resp;
                 } catch (AiConfigException e) {
@@ -259,7 +337,8 @@ public class AiGatewayClient {
 
     /** 真正发一次请求；非 2xx 按状态分类抛异常 */
     private JsonNode doOnce(UserConfig cfg, String url, String hostHeader, String system,
-                            List<Map<String, Object>> messages, int maxTokens, int timeout)
+                            List<Map<String, Object>> messages, int maxTokens, int timeout,
+                            Map<String, Object> extraBody)
             throws IOException {
         HttpURLConnection conn = RelayConnection.open(url);
         conn.setRequestMethod("POST");
@@ -282,6 +361,9 @@ public class AiGatewayClient {
         }
         body.put("max_tokens", maxTokens);
         body.put("messages", messages);
+        if (extraBody != null) {
+            body.putAll(extraBody);
+        }
         try (OutputStream out = conn.getOutputStream()) {
             out.write(mapper.writeValueAsBytes(body));
         }
@@ -345,6 +427,32 @@ public class AiGatewayClient {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("role", role);
         m.put("content", content);
+        return m;
+    }
+
+    /** 用户消息构造：无图时 content 为字符串；有图时为块数组（image 块在前、text 块在后） */
+    private static Map<String, Object> message(String role, String text, List<AiImage> images) {
+        if (images == null || images.isEmpty()) {
+            return message(role, text);
+        }
+        List<Map<String, Object>> blocks = new ArrayList<>();
+        for (AiImage img : images) {
+            Map<String, Object> source = new LinkedHashMap<>();
+            source.put("type", "base64");
+            source.put("media_type", img.getMediaType());
+            source.put("data", img.getBase64Data());
+            Map<String, Object> block = new LinkedHashMap<>();
+            block.put("type", "image");
+            block.put("source", source);
+            blocks.add(block);
+        }
+        Map<String, Object> textBlock = new LinkedHashMap<>();
+        textBlock.put("type", "text");
+        textBlock.put("text", text);
+        blocks.add(textBlock);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("role", role);
+        m.put("content", blocks);
         return m;
     }
 

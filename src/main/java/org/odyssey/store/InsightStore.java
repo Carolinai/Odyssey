@@ -65,6 +65,24 @@ public class InsightStore {
                 + " WHERE t.status_category = 'done' AND i.id IS NULL";
     }
 
+    /**
+     * 已解决的纯图工单（描述只含 [image] 占位与空白、无其他文字），不管有无经验——
+     * 存量重跑用：一期纯文本口径提炼的经验质量不足，重跑直接看图覆盖（upsert 覆盖落库）。
+     * 纯图判定：去掉 [image] 与常见空白后为空，且确含 [image]（排除纯空描述）。
+     */
+    public List<Map<String, Object>> pureImageTickets(int limit) {
+        return jdbc.queryForList("SELECT t.uuid, t.number, t.name, t.description_text,"
+                        + " t.customer_name, t.status_name, t.assign_name,"
+                        + " (SELECT GROUP_CONCAT(tp.product_name, ' / ') FROM ticket_product tp"
+                        + "   WHERE tp.ticket_uuid = t.uuid) products"
+                        + " FROM ticket t"
+                        + " WHERE t.status_category = 'done'"
+                        + " AND t.description_text LIKE '%[image]%'"
+                        + " AND TRIM(REPLACE(REPLACE(REPLACE(REPLACE(t.description_text,"
+                        + "   '[image]', ''), ' ', ''), char(10), ''), char(13), '')) = ''"
+                        + " ORDER BY t.create_time DESC, t.number DESC LIMIT ?", limit);
+    }
+
     /** 待提炼数量（页面展示全量进度用） */
     public long countPending() {
         Long n = jdbc.queryForObject(
@@ -79,6 +97,13 @@ public class InsightStore {
         return jdbc.queryForList(
                 "SELECT from_name, text FROM ticket_comment WHERE ticket_uuid = ?"
                         + " ORDER BY send_time LIMIT 20", ticketUuid);
+    }
+
+    /** 工单的解决经验正文（已提炼成功的；无则 null，问答语料引用用） */
+    public String contentByTicket(String ticketUuid) {
+        return jdbc.query("SELECT content_md FROM insight"
+                        + " WHERE ticket_uuid = ? AND status = 'done'",
+                rs -> rs.next() ? rs.getString(1) : null, ticketUuid);
     }
 
     /**

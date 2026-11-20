@@ -26,6 +26,18 @@ public class GlobalConfig {
     /** 自定义自动同步间隔（分钟），最小 1 */
     private Integer ticketAutoSyncIntervalMinutes;
 
+    /** GitLab 服务地址（如 http://gitlab2.mingdutech），预修复单分支对比用；留空 = 未配置（功能降级） */
+    private String gitlabBaseUrl;
+
+    /** GitLab API Token（Personal Access Token，read_api 权限）；由使用者自行维护 */
+    private String gitlabApiToken;
+
+    /** 环境数据 project 名 → GitLab 仓库路径 的映射（如 qdt=mdzy-qdt/mdzy-qdt-service-qdtms） */
+    private Map<String, String> gitlabProjectMapping = new LinkedHashMap<>();
+
+    /** 每日同步完成后对新增工单自动生成预修复单；null/false 视为关闭（默认关，issue 19） */
+    private Boolean preRepairAutoEnabled;
+
     public Map<String, String> getLaunchers() {
         return launchers;
     }
@@ -48,5 +60,37 @@ public class GlobalConfig {
 
     public void setTicketAutoSyncIntervalMinutes(Integer ticketAutoSyncIntervalMinutes) {
         this.ticketAutoSyncIntervalMinutes = ticketAutoSyncIntervalMinutes;
+    }
+
+    public String getGitlabBaseUrl() {
+        return gitlabBaseUrl;
+    }
+
+    public void setGitlabBaseUrl(String gitlabBaseUrl) {
+        this.gitlabBaseUrl = gitlabBaseUrl;
+    }
+
+    public String getGitlabApiToken() {
+        return gitlabApiToken;
+    }
+
+    public void setGitlabApiToken(String gitlabApiToken) {
+        this.gitlabApiToken = gitlabApiToken;
+    }
+
+    public Map<String, String> getGitlabProjectMapping() {
+        return gitlabProjectMapping;
+    }
+
+    public void setGitlabProjectMapping(Map<String, String> gitlabProjectMapping) {
+        this.gitlabProjectMapping = gitlabProjectMapping;
+    }
+
+    public Boolean getPreRepairAutoEnabled() {
+        return preRepairAutoEnabled;
+    }
+
+    public void setPreRepairAutoEnabled(Boolean preRepairAutoEnabled) {
+        this.preRepairAutoEnabled = preRepairAutoEnabled;
     }
 }

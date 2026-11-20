@@ -1,0 +1,377 @@
+package org.odyssey.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.odyssey.model.Environment;
+import org.odyssey.store.ChatStore;
+import org.odyssey.store.EnvironmentStore;
+import org.odyssey.store.InsightStore;
+import org.odyssey.store.TicketStore;
+import org.odyssey.store.UserConfigStore;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 工单问答服务（spec-phase2 §4.2）：检索式喂料的多轮问答。
+ *
+ * 链路：问题 → 提取检索信号（工单号/客户名含别名/产品线/状态/关键词）
+ * → 检索 ticket + ticket_comment + ticket_history + insight → 语料 + 多轮历史
+ * → AI 回答 → user/assistant 消息落 chat_message（refs_json 记录引用工单）。
+ *
+ * 约束：命中不足或为空时提示词要求 AI 明确回答「未找到相关工单」，禁止编造。
+ * 纯图工单懒加载：命中工单描述只有 [image] 占位时，经 issue 15 缓存链路
+ * 下载描述截图做多模态（失败降级为无图继续，不阻断回答）。
+ */
+@Service
+public class QaService {
+
+    private static final Logger log = LoggerFactory.getLogger(QaService.class);
+
+    /** 多轮历史窗口：带入上下文的历史消息条数（不含本次提问） */
+    private static final int HISTORY_WINDOW = 10;
+    /** 检索命中的工单上限（语料防爆炸） */
+    private static final int MAX_HIT_TICKETS = 10;
+    /** 单个命中工单进语料的描述截断长度 */
+    private static final int DESC_MAX = 800;
+    /** 单条评论进语料的截断长度 */
+    private static final int COMMENT_MAX = 200;
+    /** 单张工单的经验正文截断长度 */
+    private static final int INSIGHT_MAX = 800;
+    /** 懒加载分析的截图上限 */
+    private static final int MAX_IMAGES = 4;
+    /** 会话标题截断长度 */
+    private static final int TITLE_MAX = 30;
+    /** 回答 max_tokens */
+    private static final int CHAT_MAX_TOKENS = 2048;
+
+    /** 工单号信号：#380933 或裸数字（4-7 位，避免误匹配年份等短数字） */
+    private static final Pattern TICKET_NUMBER = Pattern.compile("#?(\\d{4,7})");
+
+    /** 状态关键词 → status_category */
+    private static final Map<String, String> STATUS_KEYWORDS = new LinkedHashMap<>();
+    static {
+        STATUS_KEYWORDS.put("待办", "to_do");
+        STATUS_KEYWORDS.put("待处理", "to_do");
+        STATUS_KEYWORDS.put("未解决", "to_do");
+        STATUS_KEYWORDS.put("处理中", "in_progress");
+        STATUS_KEYWORDS.put("进行中", "in_progress");
+        STATUS_KEYWORDS.put("已解决", "done");
+        STATUS_KEYWORDS.put("已完成", "done");
+        STATUS_KEYWORDS.put("已关闭", "done");
+    }
+
+    private static final String SYSTEM_PROMPT =
+            "你是质量部门工单助手的问答助手。输入包含用户问题、此前的多轮对话历史，"
+                    + "以及从工单库检索到的语料（工单/评论/流转记录/解决经验）。\n"
+                    + "规则：\n"
+                    + "- 只依据检索语料回答；语料中没有相关信息或没有检索到任何工单时，"
+                    + "明确回答「未找到相关工单信息」，不要编造工单号、客户、产品线或任何细节；\n"
+                    + "- 引用工单时使用 #工单号 形式；\n"
+                    + "- 回答为简体中文 Markdown，简洁直接，先给结论再给依据。";
+
+    private final ChatStore chatStore;
+    private final TicketStore ticketStore;
+    private final EnvironmentStore environmentStore;
+    private final InsightStore insightStore;
+    private final AiGatewayClient ai;
+    private final UserConfigStore userConfigStore;
+    private final TicketImageStore imageStore;
+    private final OnesClient onesClient;
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    public QaService(ChatStore chatStore, TicketStore ticketStore,
+                     EnvironmentStore environmentStore, InsightStore insightStore,
+                     AiGatewayClient ai, UserConfigStore userConfigStore,
+                     TicketImageStore imageStore, OnesClient onesClient) {
+        this.chatStore = chatStore;
+        this.ticketStore = ticketStore;
+        this.environmentStore = environmentStore;
+        this.insightStore = insightStore;
+        this.ai = ai;
+        this.userConfigStore = userConfigStore;
+        this.imageStore = imageStore;
+        this.onesClient = onesClient;
+    }
+
+    /**
+     * 提问并生成回答（同步调用）：user 消息与 assistant 回答都落库；
+     * AI 异常不抛出，转为失败文案的 assistant 消息（会话保持完整）。
+     * 首条提问自动生成会话标题（截断 30 字）。
+     *
+     * @return assistant 消息（role/content_md/refs）
+     */
+    public Map<String, Object> ask(String user, long sessionId, String question) {
+        Map<String, Object> session = chatStore.findSession(sessionId);
+        if (session == null) {
+            throw new IllegalArgumentException("会话不存在：" + sessionId);
+        }
+        if (chatStore.messageCount(sessionId) == 0 && question.trim().isEmpty()) {
+            throw new IllegalArgumentException("提问内容不能为空");
+        }
+        // 首条提问生成标题
+        if (chatStore.messageCount(sessionId) == 0) {
+            chatStore.setTitle(sessionId, truncate(question.replaceAll("\\s+", " ").trim(), TITLE_MAX));
+        }
+        chatStore.insertMessage(sessionId, "user", question, null);
+
+        // 1. 检索命中工单
+        List<Map<String, Object>> hits = hitTickets(question);
+        List<String> refs = new ArrayList<>();
+        for (Map<String, Object> t : hits) {
+            refs.add(String.valueOf(t.get("uuid")));
+        }
+
+        // 2. 组装语料（检索结果 + 多轮历史）
+        StringBuilder userText = new StringBuilder();
+        appendHistory(userText, sessionId);
+        userText.append("\n【检索语料】\n");
+        if (hits.isEmpty()) {
+            userText.append("（未检索到相关工单）\n");
+        } else {
+            for (Map<String, Object> t : hits) {
+                userText.append(ticketCorpus(t));
+            }
+        }
+        userText.append("\n【本次问题】\n").append(question);
+
+        // 3. 调 AI（纯图命中的工单懒加载截图做多模态）；异常兜底为失败文案
+        List<AiGatewayClient.AiImage> images = loadHitImages(user, hits);
+        String answer;
+        try {
+            answer = ai.chat(user, SYSTEM_PROMPT, userText.toString(), images, CHAT_MAX_TOKENS);
+        } catch (Exception e) {
+            log.warn("问答回答生成失败：session={} user={}：{}", sessionId, user, e.getMessage());
+            answer = "回答生成失败：" + (e.getMessage() == null ? e.toString() : e.getMessage());
+        }
+
+        chatStore.insertMessage(sessionId, "assistant", answer, refs);
+        chatStore.touch(sessionId);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("role", "assistant");
+        result.put("content_md", answer);
+        result.put("refs", refs);
+        return result;
+    }
+
+    // ---- 检索 ----
+
+    /**
+     * 从问题提取信号并检索命中工单（去重，上限 {@link #MAX_HIT_TICKETS}）：
+     * 工单号 → 客户名（环境主键/别名）→ 产品线 → 状态 → 关键词模糊。
+     */
+    private List<Map<String, Object>> hitTickets(String question) {
+        Map<String, Map<String, Object>> hits = new LinkedHashMap<>();
+
+        // 1) 工单号（#开头或裸数字）
+        Matcher m = TICKET_NUMBER.matcher(question);
+        while (m.find()) {
+            Map<String, Object> t = ticketStore.findByNumber(Integer.parseInt(m.group(1)));
+            if (t != null) {
+                hits.put(String.valueOf(t.get("uuid")), t);
+            }
+        }
+
+        // 2) 客户名：环境主键/别名出现在问题中 → 查该客户工单
+        for (Environment env : environmentStore.list()) {
+            if (env.getName() != null && question.contains(env.getName())) {
+                putAll(hits, ticketStore.searchByCustomer(env.getName(), MAX_HIT_TICKETS));
+            }
+            if (env.getAlias() != null) {
+                for (String alias : env.getAlias()) {
+                    if (alias != null && !alias.trim().isEmpty()
+                            && question.contains(alias.trim())) {
+                        putAll(hits, ticketStore.searchByCustomer(env.getName(), MAX_HIT_TICKETS));
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 3) 产品线：库中出现过的产品线名出现在问题中
+        for (String product : ticketStore.listProductNames()) {
+            if (product != null && !product.isEmpty() && question.contains(product)) {
+                putAll(hits, ticketStore.searchByProduct(product, MAX_HIT_TICKETS));
+            }
+        }
+
+        // 4) 状态：命中其他信号时只做过滤，没命中时按状态兜底查最近工单
+        String category = statusCategory(question);
+        if (category != null && !hits.isEmpty()) {
+            hits.values().removeIf(t -> !category.equals(t.get("status_category")));
+        } else if (category != null) {
+            putAll(hits, ticketStore.searchByStatus(category, MAX_HIT_TICKETS));
+        }
+
+        // 5) 关键词兜底：问题全文模糊匹配标题/描述/评论/经验（有明确命中时跳过，防噪声）
+        String keyword = question.replaceAll("\\s+", " ").trim();
+        if (hits.isEmpty() && keyword.length() >= 4 && keyword.length() <= 50) {
+            putAll(hits, ticketStore.searchKeyword(keyword, MAX_HIT_TICKETS));
+        }
+
+        return new ArrayList<>(hits.values());
+    }
+
+    private static String statusCategory(String question) {
+        for (Map.Entry<String, String> e : STATUS_KEYWORDS.entrySet()) {
+            if (question.contains(e.getKey())) {
+                return e.getValue();
+            }
+        }
+        return null;
+    }
+
+    private static void putAll(Map<String, Map<String, Object>> hits,
+                               List<Map<String, Object>> tickets) {
+        for (Map<String, Object> t : tickets) {
+            hits.putIfAbsent(String.valueOf(t.get("uuid")), t);
+        }
+    }
+
+    // ---- 语料 ----
+
+    /** 单张工单语料：主记录 + 评论 + 关键流转 + 解决经验 */
+    private String ticketCorpus(Map<String, Object> t) {
+        String uuid = String.valueOf(t.get("uuid"));
+        StringBuilder sb = new StringBuilder("\n【工单】#").append(t.get("number"))
+                .append(' ').append(t.get("name")).append('\n');
+        sb.append("【客户】").append(orDash(t.get("customer_name")))
+                .append("【产品线】").append(orDash(ticketStore.products(uuid)))
+                .append("【状态】").append(orDash(t.get("status_name"))).append('\n');
+        String desc = t.get("description_text") == null ? "" : String.valueOf(t.get("description_text"));
+        desc = desc.replaceAll("\\s+", " ").trim();
+        sb.append("【描述】").append(desc.isEmpty() ? "（无文字）" : truncate(desc, DESC_MAX)).append('\n');
+
+        List<Map<String, Object>> comments = ticketStore.comments(uuid);
+        if (comments.isEmpty()) {
+            sb.append("【评论】（无）\n");
+        } else {
+            sb.append("【评论】\n");
+            for (Map<String, Object> c : comments) {
+                String text = c.get("text") == null ? "" : String.valueOf(c.get("text"));
+                sb.append("- ").append(orDash(c.get("from_name"))).append("：")
+                        .append(truncate(text.replaceAll("\\s+", " ").trim(), COMMENT_MAX)).append('\n');
+            }
+        }
+
+        List<Map<String, Object>> histories = ticketStore.history(uuid);
+        if (!histories.isEmpty()) {
+            sb.append("【流转记录】\n");
+            int limit = Math.min(histories.size(), 10);
+            for (int i = histories.size() - limit; i < histories.size(); i++) {
+                Map<String, Object> h = histories.get(i);
+                sb.append("- ").append(orDash(h.get("field_name"))).append("：")
+                        .append(orDash(h.get("old_value"))).append(" → ")
+                        .append(orDash(h.get("new_value"))).append('\n');
+            }
+        }
+
+        String insight = insightStore.contentByTicket(uuid);
+        if (insight != null && !insight.trim().isEmpty()) {
+            sb.append("【解决经验】").append(truncate(insight.replaceAll("\\s+", " ").trim(), INSIGHT_MAX))
+                    .append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** 多轮历史窗口（不含刚插入的本次提问，它单独放在「本次问题」） */
+    private void appendHistory(StringBuilder sb, long sessionId) {
+        List<Map<String, Object>> messages = chatStore.messages(sessionId);
+        int end = messages.size() - 1; // 排除刚插入的本次 user 消息
+        int start = Math.max(0, end - HISTORY_WINDOW);
+        if (end <= start) {
+            return;
+        }
+        sb.append("【对话历史】\n");
+        for (int i = start; i < end; i++) {
+            Map<String, Object> msg = messages.get(i);
+            sb.append("user".equals(msg.get("role")) ? "用户：" : "助手：")
+                    .append(truncate(String.valueOf(msg.get("content_md")).replaceAll("\\s+", " ").trim(),
+                            300))
+                    .append('\n');
+        }
+    }
+
+    // ---- 纯图工单懒加载多模态（spec §4.2 / §6） ----
+
+    /**
+     * 命中工单中描述只有 [image] 占位的，临时下载描述截图做多模态
+     * （图片经 TicketImageStore 缓存链路）；总数上限 {@link #MAX_IMAGES}，
+     * 附件列表/下载失败降级为无图继续。
+     */
+    private List<AiGatewayClient.AiImage> loadHitImages(String user, List<Map<String, Object>> hits) {
+        List<Map<String, Object>> pureImage = new ArrayList<>();
+        for (Map<String, Object> t : hits) {
+            String desc = t.get("description_text") == null
+                    ? "" : String.valueOf(t.get("description_text")).trim();
+            if (!desc.isEmpty() && desc.replaceAll("\\[image\\]", "").replaceAll("\\s+", "").isEmpty()) {
+                pureImage.add(t);
+            }
+        }
+        if (pureImage.isEmpty()) {
+            return Collections.emptyList();
+        }
+        String cookie = userConfigStore.get(user).getOnesCookie();
+        if (cookie == null || cookie.trim().isEmpty()) {
+            log.warn("命中纯图工单但提问者未配置 ONES Cookie，跳过图片分析：{} 张", pureImage.size());
+            return Collections.emptyList();
+        }
+        List<AiGatewayClient.AiImage> result = new ArrayList<>();
+        try {
+            for (Map<String, Object> t : pureImage) {
+                if (result.size() >= MAX_IMAGES) {
+                    break;
+                }
+                String ticketUuid = String.valueOf(t.get("uuid"));
+                List<OnesClient.OnesAttachment> atts;
+                try {
+                    atts = onesClient.fetchTaskAttachments(cookie, ticketUuid);
+                } catch (Exception e) {
+                    log.warn("工单附件列表获取失败，跳过图片分析：{}：{}", ticketUuid, e.getMessage());
+                    continue;
+                }
+                for (OnesClient.OnesAttachment a : atts) {
+                    if (result.size() >= MAX_IMAGES) {
+                        break;
+                    }
+                    String name = a.getName() == null ? "" : a.getName().toLowerCase(java.util.Locale.ROOT);
+                    if (name.endsWith(".png") || name.endsWith(".jpg") || name.endsWith(".jpeg")
+                            || name.endsWith(".gif") || name.endsWith(".webp") || name.endsWith(".bmp")) {
+                        try {
+                            byte[] bytes = imageStore.getImage(cookie, ticketUuid, a.getUuid());
+                            result.add(new AiGatewayClient.AiImage(
+                                    name.endsWith(".gif") ? "image/gif"
+                                            : name.endsWith(".webp") ? "image/webp"
+                                            : name.endsWith(".jpg") || name.endsWith(".jpeg") ? "image/jpeg"
+                                            : "image/png",
+                                    Base64.getEncoder().encodeToString(bytes)));
+                        } catch (Exception e) {
+                            log.warn("工单截图下载失败，跳过：{} {}：{}", ticketUuid, a.getUuid(), e.getMessage());
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("懒加载截图失败，降级为无图回答：{}", e.getMessage());
+        }
+        return result;
+    }
+
+    private static String truncate(String s, int max) {
+        return s.length() > max ? s.substring(0, max) + "…" : s;
+    }
+
+    private static String orDash(Object o) {
+        return o == null || String.valueOf(o).trim().isEmpty() ? "-" : String.valueOf(o);
+    }
+}

@@ -1,5 +1,6 @@
-// AI 工单分析报告：生成（后台任务进度轮询）、历史列表、Markdown 查看与导出
-// 后端接口：POST /api/tickets/report（触发，返回 task_id）、GET 列表/详情、GET /api/tasks/{id}（进度）
+// AI 报告页：分析报告（手动生成）+ 定时摘要（每日 2:00 自动，可手动触发）两个标签页
+// 后端接口：POST /api/tickets/report、POST /api/tickets/report/summary、
+// GET 列表（?type= 过滤）/详情、GET /api/tasks/{id}（进度）
 
 const ONES_TASK_URL = 'http://10.10.191.213/project/#/team/3HHnQbuG/project/NfvccPP54SaDCYAS/task/';
 
@@ -77,6 +78,7 @@ function generateParams() {
     if (product) p.product = product;
     if (customer) p.customer = customer;
     if (status) p.status_name = status;
+    if (el('f-include-images').checked) p.include_images = 'true';
     return p;
 }
 
@@ -101,73 +103,121 @@ async function generate() {
         return;
     }
     currentTaskId = resp.task_id;
+    currentPrefix = 'report';
     el('report-generate').disabled = true;
     el('report-progress').style.display = 'block';
-    setProgress(0, '排队等待中…');
-    pollTask(resp.task_id);
+    setProgress('report', 0, '排队等待中…');
+    pollTask(resp.task_id, finishGenerate);
 }
 
-function setProgress(percent, stage) {
-    el('report-bar').style.width = percent + '%';
-    el('report-stage').textContent = stage || '';
-    el('report-percent').textContent = percent > 0 ? percent + '%' : '';
+/** 进度条按面板前缀写（report-* / summary-*），两个标签页互不干扰 */
+function setProgress(prefix, percent, stage) {
+    el(prefix + '-bar').style.width = percent + '%';
+    el(prefix + '-stage').textContent = stage || '';
+    el(prefix + '-percent').textContent = percent > 0 ? percent + '%' : '';
 }
 
-async function pollTask(taskId) {
+/** 轮询后台任务至终态后回调 onDone(ok, err) */
+async function pollTask(taskId, onDone) {
     try {
         const t = await api('/api/tasks/' + taskId);
         if (t.status === 'running' || t.status === 'pending') {
-            setProgress(t.progress || 0, t.stage || (t.status === 'pending' ? '排队等待中…' : '执行中…'));
-            pollTimer = setTimeout(() => pollTask(taskId), 2000);
+            setProgress(currentPrefix, t.progress || 0,
+                t.stage || (t.status === 'pending' ? '排队等待中…' : '执行中…'));
+            pollTimer = setTimeout(() => pollTask(taskId, onDone), 2000);
         } else if (t.status === 'done') {
-            finishGenerate(true, null);
+            onDone(true, null);
         } else {
-            finishGenerate(false, t.error || '任务失败');
+            onDone(false, t.error || '任务失败');
         }
     } catch (e) {
         // 瞬时网络错误不中断轮询，连续失败由用户刷新兜底
-        pollTimer = setTimeout(() => pollTask(taskId), 5000);
+        pollTimer = setTimeout(() => pollTask(taskId, onDone), 5000);
     }
 }
+
+/** 当前轮询面板前缀（generate / generateSummary 触发时各自设置） */
+let currentPrefix = 'report';
 
 async function finishGenerate(ok, err) {
     el('report-generate').disabled = false;
     if (ok) {
-        setProgress(100, '生成完成');
+        setProgress('report', 100, '生成完成');
         setTimeout(() => { el('report-progress').style.display = 'none'; }, 2000);
         await loadReports();
-        // 打开刚生成的那份（列表第一条）
-        const rows = await api('/api/tickets/report');
+        // 打开刚生成的那份（分析报告列表第一条）
+        const rows = await api('/api/tickets/report?type=analysis');
         const latest = (rows.reports || [])[0];
         if (latest && latest.status === 'done') {
             openReport(latest.id);
         }
     } else {
-        setProgress(100, '生成失败');
+        setProgress('report', 100, '生成失败');
         showAlert('报告生成失败：' + err);
         loadReports();
     }
 }
 
+// ---------- 定时摘要标签页 ----------
+
+async function generateSummary() {
+    hideAlert();
+    let resp;
+    try {
+        resp = await api('/api/tickets/report/summary', { method: 'POST' });
+    } catch (e) {
+        showAlert('触发失败：' + e.message);
+        return;
+    }
+    if (!resp.started) {
+        showAlert((resp.message || '无法触发') + (resp.need_ai_config ? '，<a href="/personal.html">去个人中心配置</a>' : ''));
+        return;
+    }
+    el('summary-generate').disabled = true;
+    el('summary-progress').style.display = 'block';
+    currentPrefix = 'summary';
+    setProgress('summary', 0, '排队等待中…');
+    pollTask(resp.task_id, finishSummary);
+}
+
+async function finishSummary(ok, err) {
+    el('summary-generate').disabled = false;
+    if (ok) {
+        setProgress('summary', 100, '生成完成');
+        setTimeout(() => { el('summary-progress').style.display = 'none'; }, 2000);
+        await loadSummaries();
+        const rows = await api('/api/tickets/report?type=summary');
+        const latest = (rows.reports || [])[0];
+        if (latest && latest.status === 'done') {
+            openReport(latest.id);
+        }
+    } else {
+        setProgress('summary', 100, '生成失败');
+        showAlert('摘要生成失败：' + err);
+        loadSummaries();
+    }
+}
+
 // ---------- 历史报告列表 ----------
 
-async function loadReports() {
-    const box = el('report-list');
+/** 按类型加载列表并渲染（analysis=分析报告标签页，summary=定时摘要标签页） */
+async function loadList(boxId, type, emptyHint) {
+    const box = el(boxId);
     let reports;
     try {
-        reports = (await api('/api/tickets/report')).reports || [];
+        reports = (await api('/api/tickets/report?type=' + type)).reports || [];
     } catch (e) {
         box.textContent = '加载失败：' + e.message;
         return;
     }
     if (reports.length === 0) {
-        box.innerHTML = '<div class="empty-hint">还没有报告，选择范围后点「生成报告」</div>';
+        box.innerHTML = '<div class="empty-hint">' + emptyHint + '</div>';
         return;
     }
     const rows = reports.map(r => {
         let params = {};
         try { params = JSON.parse(r.params_json || '{}'); } catch (e) { /* 坏参数按空处理 */ }
-        const cond = condText(params);
+        const cond = condText(params) + (params.include_images ? '、包含截图分析' : '');
         const st = r.status === 'done' ? '<span class="st-done">完成</span>'
             : r.status === 'failed' ? '<span class="st-failed">失败</span>'
             : '<span class="st-running">生成中</span>';
@@ -194,6 +244,25 @@ async function loadReports() {
     });
 }
 
+function loadReports() {
+    loadList('report-list', 'analysis', '还没有报告，选择范围后点「生成报告」');
+}
+
+function loadSummaries() {
+    loadList('summary-list', 'summary', '还没有摘要，每天 2:00 自动生成，也可点「立即生成一次」');
+}
+
+// ---------- 标签页切换 ----------
+
+function switchTab(name) {
+    const analysis = name === 'analysis';
+    el('pane-analysis').style.display = analysis ? '' : 'none';
+    el('pane-summary').style.display = analysis ? 'none' : '';
+    el('tab-analysis').classList.toggle('active', analysis);
+    el('tab-summary').classList.toggle('active', !analysis);
+    if (analysis) loadReports(); else loadSummaries();
+}
+
 // ---------- 查看与导出 ----------
 
 async function openReport(id) {
@@ -210,13 +279,14 @@ async function openReport(id) {
     }
 }
 
-/** 导出原始 Markdown 文件 */
+/** 导出原始 Markdown 文件（按类型命名：分析报告 / 定时摘要） */
 function exportReport() {
     if (!currentReport || !currentReport.content_md) { toast('没有可导出的内容'); return; }
     const blob = new Blob([currentReport.content_md], { type: 'text/markdown;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = '工单分析报告-' + currentReport.id + '.md';
+    a.download = (currentReport.type === 'summary' ? '定时摘要-' : '工单分析报告-')
+        + currentReport.id + '.md';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -228,6 +298,9 @@ function exportReport() {
 // ---------- 初始化 ----------
 
 el('report-generate').addEventListener('click', generate);
+el('summary-generate').addEventListener('click', generateSummary);
+el('tab-analysis').addEventListener('click', () => switchTab('analysis'));
+el('tab-summary').addEventListener('click', () => switchTab('summary'));
 el('view-close').addEventListener('click', () => { el('view-mask').style.display = 'none'; });
 el('view-export').addEventListener('click', exportReport);
 el('view-mask').addEventListener('click', e => {
@@ -236,3 +309,4 @@ el('view-mask').addEventListener('click', e => {
 
 loadOptions();
 loadReports();
+loadSummaries();

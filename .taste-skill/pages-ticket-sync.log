@@ -1,0 +1,38 @@
+TASTESKILL · INSPECT   http://localhost:8787/ticket-sync.html
+
+MEASURED (first viewport listed)
+  hero headline   "工单同步"  1 words · 1 line(s) · 32px (2.2vw) · Microsoft YaHei 700 · tracking 0em · leading 1.2
+  @768px          1 line(s) · 32px
+  @390px          1 line(s) · 32px
+  typefaces       Microsoft YaHei 98%, Arial 2%
+  sizes in use    11 / 12 / 13 / 14 / 15 / 18 / 32 px   body 13px / 1.7
+  colour          page #f5f6f8 · sections #ffffff · button #2980b9
+  page            1.5 screens · 259 words · 0 images · hero media none
+  headings        1 · longest 1 line(s) · median - words
+
+FAIL — fix every one of these
+  [contrast] @1440px (+768, 390)  Unreadable text: "重跑纯图经验" 1.1:1 (#ffffff on #f0f0f0)
+      → Raise contrast to at least 4.5:1 for text, 3:1 for large display.
+  [overflow] @768px  Page scrolls sideways by 6px at 768px. Widest offenders: th (+6px), td.err (+6px), td.err (+6px).
+      → Constrain the element that is wider than the viewport (max-width: 100%, or overflow: clip on its section).
+
+WARN — fix, or be able to defend
+  [unused-canvas] @1440px  The content stops 318px short of the right edge while it starts 131px from the sidebar.
+      → Let the grid fill the canvas (columns in fr units), or centre a capped canvas with equal margins. A dead strip on one side reads as unfinished.
+  [numeric-align] @1440px (+768, 390)  57 of 57 numeric table cells are left-aligned.
+      → Right-align numbers, amounts and percentages (and their column headers) so the digits line up.
+  [tabular] @1440px (+768, 390)  Only 0% of the figures use tabular numerals.
+      → Set font-variant-numeric: tabular-nums on tables, KPIs and anything that updates, so digits keep their width.
+  [app-title-size] @390px  The h1 is 32px ("工单同步").
+      → An app screen is not a landing page: the title is 18-32px (20-24px on a phone).
+
+LOOK AT THE RENDER — open these with your image viewer / Read tool before saying anything about quality:
+  desktop 1440px  .taste-skill/pages/ticket-sync/desktop-fold.jpg
+                  .taste-skill/pages/ticket-sync/desktop-page-01.jpg
+  tablet 768px    .taste-skill/pages/ticket-sync/tablet-fold.jpg
+                  .taste-skill/pages/ticket-sync/tablet-page-01.jpg
+  mobile 390px    .taste-skill/pages/ticket-sync/mobile-fold.jpg
+                  .taste-skill/pages/ticket-sync/mobile-page-01.jpg
+
+report: .taste-skill/pages/ticket-sync/report.json
+RESULT: 2 FAIL, 4 WARN — not done.

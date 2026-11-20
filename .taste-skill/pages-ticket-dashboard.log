@@ -1,0 +1,36 @@
+TASTESKILL · INSPECT   http://localhost:8787/ticket-dashboard.html
+
+MEASURED (first viewport listed)
+  hero headline   "工单看板"  1 words · 1 line(s) · 32px (2.2vw) · Microsoft YaHei 700 · tracking 0em · leading 1.2
+  @768px          1 line(s) · 32px
+  @390px          1 line(s) · 32px
+  typefaces       Microsoft YaHei 94%, Arial 6%
+  sizes in use    11 / 12 / 13 / 14 / 16 / 18 / 24 / 28 / 32 px   body 12px / 1.6
+  colour          page #f5f6f8 · sections #ffffff · button #2980b9
+  page            3.3 screens · 126 words · 0 images · hero media 24% canvas
+  headings        10 · longest 1 line(s) · median 1 words
+
+FAIL — fix every one of these
+  [overflow] @768px  Page scrolls sideways by 109px at 768px. Widest offenders: span.stat-help (+61px), div#st-rate.stat-value (+90px).
+      → Constrain the element that is wider than the viewport (max-width: 100%, or overflow: clip on its section).
+
+WARN — fix, or be able to defend
+  [contrast] @1440px (+768, 390)  Low-contrast text: "：按工单创建时间（UTC+8）逐月计数。 ：按流转历史中最后一次转入已解决类状态" 2.8:1 needs 4.5:1; "（随状态筛选联动）" 2.8:1 needs 4.5:1; "（一单多线在各线重复计入）" 2.8:1 needs 4.5:1; "基于已同步工单数据的统计分析（每天凌晨自动增量同步）。点击图表中的条目可下钻查看" 3.3:1 needs 4.5:1
+      → Darken or lighten the text colour.
+  [tabular] @1440px (+768, 390)  Only 0% of the figures use tabular numerals.
+      → Set font-variant-numeric: tabular-nums on tables, KPIs and anything that updates, so digits keep their width.
+  [panel-void] @1440px  2 card(s) hold a blank band inside: 240px in "按产品线 · 中位解决时长（一单多线在各线重复计入）", 120px in "功能模块分布 Top 15".
+      → A card stretches to its neighbour only when it has content to fill. Keep a legend or a note directly under its chart (only an action or a total may sit at a stretched card's foot), let a short card keep its own height (align-items: start), and let a filtered block shrink to its rows.
+  [app-title-size] @390px  The h1 is 32px ("工单看板").
+      → An app screen is not a landing page: the title is 18-32px (20-24px on a phone).
+
+LOOK AT THE RENDER — open these with your image viewer / Read tool before saying anything about quality:
+  desktop 1440px  .taste-skill/pages/ticket-dashboard/desktop-fold.jpg
+                  .taste-skill/pages/ticket-dashboard/desktop-page-01.jpg
+  tablet 768px    .taste-skill/pages/ticket-dashboard/tablet-fold.jpg
+                  .taste-skill/pages/ticket-dashboard/tablet-page-01.jpg
+  mobile 390px    .taste-skill/pages/ticket-dashboard/mobile-fold.jpg
+                  .taste-skill/pages/ticket-dashboard/mobile-page-01.jpg
+
+report: .taste-skill/pages/ticket-dashboard/report.json
+RESULT: 1 FAIL, 4 WARN — not done.

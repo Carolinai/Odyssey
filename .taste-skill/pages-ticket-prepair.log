@@ -1,0 +1,34 @@
+TASTESKILL · INSPECT   http://localhost:8787/ticket-prepair.html
+
+MEASURED (first viewport listed)
+  hero headline   "预修复单"  1 words · 1 line(s) · 32px (2.2vw) · Microsoft YaHei 700 · tracking 0em · leading 1.2
+  @768px          1 line(s) · 32px
+  @390px          1 line(s) · 32px
+  typefaces       Microsoft YaHei 97%, Arial 3%
+  sizes in use    11 / 12 / 13 / 14 / 15 / 18 / 32 px   body 13px / 1.7
+  colour          page #f5f6f8 · button #2980b9
+  page            1 screens · 83 words · 0 images · hero media none
+  headings        1 · longest 1 line(s) · median - words
+
+FAIL — fix every one of these
+  [overflow] @768px  Page scrolls sideways by 67px at 768px. Widest offenders: th (+3px), th (+67px), td (+3px).
+      → Constrain the element that is wider than the viewport (max-width: 100%, or overflow: clip on its section).
+
+WARN — fix, or be able to defend
+  [default-link] @1440px (+768, 390)  Browser-default blue/purple link colour is showing.
+      → Style every link: inherit the text colour and mark it with weight, underline offset, or the accent.
+  [contrast] @1440px (+768, 390)  Low-contrast text: "对工单做 AI 分析，生成结构化排查文档（分支对比 + commit 解读 + " 3.3:1 needs 4.5:1; "你自己的" 3.3:1 needs 4.5:1; "GitLab 已配置时留空即自动分支对比；对比不准或 GitLab 不可用时，可" 3.5:1 needs 4.5:1; "预修复单" 4.3:1 needs 4.5:1
+      → Darken or lighten the text colour.
+  [app-title-size] @390px  The h1 is 32px ("预修复单").
+      → An app screen is not a landing page: the title is 18-32px (20-24px on a phone).
+
+LOOK AT THE RENDER — open these with your image viewer / Read tool before saying anything about quality:
+  desktop 1440px  .taste-skill/pages/ticket-prepair/desktop-fold.jpg
+                  .taste-skill/pages/ticket-prepair/desktop-page-01.jpg
+  tablet 768px    .taste-skill/pages/ticket-prepair/tablet-fold.jpg
+                  .taste-skill/pages/ticket-prepair/tablet-page-01.jpg
+  mobile 390px    .taste-skill/pages/ticket-prepair/mobile-fold.jpg
+                  .taste-skill/pages/ticket-prepair/mobile-page-01.jpg
+
+report: .taste-skill/pages/ticket-prepair/report.json
+RESULT: 1 FAIL, 3 WARN — not done.

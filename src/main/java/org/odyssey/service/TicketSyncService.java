@@ -66,19 +66,21 @@ public class TicketSyncService {
     private final GlobalConfigStore globalConfigStore;
     private final TaskExecutor taskExecutor;
     private final InsightService insightService;
+    private final PreRepairService preRepairService;
     private final ObjectMapper mapper = new ObjectMapper();
 
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     public TicketSyncService(OnesClient onesClient, TicketStore store, UserConfigStore configStore,
                              GlobalConfigStore globalConfigStore, TaskExecutor taskExecutor,
-                             InsightService insightService) {
+                             InsightService insightService, PreRepairService preRepairService) {
         this.onesClient = onesClient;
         this.store = store;
         this.configStore = configStore;
         this.globalConfigStore = globalConfigStore;
         this.taskExecutor = taskExecutor;
         this.insightService = insightService;
+        this.preRepairService = preRepairService;
     }
 
     /**
@@ -190,14 +192,17 @@ public class TicketSyncService {
             Map<String, String> userNames = onesClient.fetchUserNames(cookie);
             store.upsertUsers(userNames);
 
-            // 3. 逐条落库 + 并行拉动态流（已解决工单记下来，供完成后自动经验提炼）
+            // 3. 逐条落库 + 并行拉动态流（已解决工单记下来供经验提炼，新增工单记下来供预修复单自动生成）
             List<String> solvedUuids = new ArrayList<>();
+            List<String> newUuids = new ArrayList<>();
             for (int batchStart = 0; batchStart < tickets.size(); batchStart += MESSAGE_BATCH) {
                 List<OnesTicket> batch = tickets.subList(batchStart, Math.min(batchStart + MESSAGE_BATCH, tickets.size()));
                 Map<String, OnesTaskMessages> messages = fetchMessagesParallel(cookie, batch);
 
                 for (OnesTicket ticket : batch) {
-                    store.upsertTicket(ticket, startMs);
+                    if (store.upsertTicket(ticket, startMs)) {
+                        newUuids.add(ticket.getUuid());
+                    }
                     if ("done".equals(ticket.getStatusCategory())) {
                         solvedUuids.add(ticket.getUuid());
                     }
@@ -212,7 +217,12 @@ public class TicketSyncService {
                 progress(type, tickets.size(), ticketCount);
             }
 
-            // 4. 成功收尾：推进水位（回拨重叠窗口），记录成功时间
+            // 4. 成功收尾：重算本轮变更工单的解决时间（issue 25），推进水位（回拨重叠窗口），记录成功时间
+            List<String> touchedUuids = new ArrayList<>();
+            for (OnesTicket t : tickets) {
+                touchedUuids.add(t.getUuid());
+            }
+            store.refreshResolvedAt(touchedUuids);
             store.setState(KEY_WATERMARK, String.valueOf(startMs - WATERMARK_OVERLAP_MS));
             store.setState(KEY_LAST_SUCCESS, String.valueOf(System.currentTimeMillis()));
             store.setState(KEY_LAST_ERROR, null);
@@ -230,6 +240,24 @@ public class TicketSyncService {
                         ctx -> insightService.run(ctx, syncUser, solvedUuids, null));
                 log.info("同步完成，已提交自动经验提炼任务 {}（本次已解决工单 {} 张，user={}）",
                         taskId, solvedUuids.size(), syncUser);
+            }
+
+            // 6. 预修复单自动生成联动（issue 19）：全局开关（默认关），对本次**新增**工单逐条生成；
+            //    已有预修复单记录的工单幂等跳过（全量重跑不重复生成）；单条失败不影响后续（run 内部落 failed）
+            if (Boolean.TRUE.equals(globalConfigStore.get().getPreRepairAutoEnabled())
+                    && !newUuids.isEmpty()) {
+                java.util.List<String> targets = preRepairService.filterPending(newUuids);
+                if (!targets.isEmpty()) {
+                    long taskId = taskExecutor.submit("pre_repair_auto", null, syncUser, ctx -> {
+                        for (int i = 0; i < targets.size(); i++) {
+                            ctx.progress(100 * i / targets.size(),
+                                    "预修复单 " + (i + 1) + "/" + targets.size());
+                            preRepairService.generateOne(ctx, syncUser, targets.get(i));
+                        }
+                    });
+                    log.info("同步完成，已提交预修复单自动生成任务 {}（本次新增工单 {} 张，user={}）",
+                            taskId, targets.size(), syncUser);
+                }
             }
         } catch (Exception e) {
             // 失败：不动水位（下次增量重试同窗口），记录失败原因供页面提示

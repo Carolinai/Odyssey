@@ -9,6 +9,7 @@ import org.springframework.stereotype.Repository;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 
 /**
  * 工单助手 SQLite 存取（同步写入 + 同步日志/状态）。
@@ -42,8 +43,9 @@ public class TicketStore {
 
     // ---- 工单写入 ----
 
-    /** 写入/更新一条工单及其产品线、产品模块关联 */
-    public void upsertTicket(OnesTicket t, long syncedAt) {
+    /** 写入/更新一条工单及其产品线、产品模块关联；返回是否为本次新增（同步后自动生成预修复单用） */
+    public boolean upsertTicket(OnesTicket t, long syncedAt) {
+        boolean existing = !jdbc.queryForList("SELECT 1 FROM ticket WHERE uuid = ?", t.getUuid()).isEmpty();
         jdbc.update(TICKET_UPSERT,
                 t.getUuid(), t.getNumber(), t.getName(), t.getDescriptionText(),
                 t.getStatusCategory(), t.getStatusName(), t.getPriority(),
@@ -66,6 +68,32 @@ public class TicketStore {
             jdbc.update("INSERT OR IGNORE INTO ticket_watcher(ticket_uuid, watcher_uuid) VALUES (?,?)",
                     t.getUuid(), w.getUuid());
         }
+        return !existing;
+    }
+
+    /**
+     * 重算工单解决时间 resolved_at（issue 25）：= ticket_history 最后一次转入「已解决类」
+     * 状态的时间；待确认/待发布（已打回待确认、已处理未发布）不计入，口径与看板解决时间
+     * （TicketStatsStore 的 rat_done）一致。「已解决类」状态名动态取自 ticket 表
+     * （status_category='done'），不硬编码。无流转历史的工单置 NULL（历史缺失约 12%）。
+     *
+     * uuids 为 null/空时全表重算（启动回填，幂等）；否则只重算指定工单（增量同步收尾用）。
+     */
+    public void refreshResolvedAt(List<String> uuids) {
+        String sql = "UPDATE ticket SET resolved_at = ("
+                + "SELECT MAX(h.send_time) FROM ticket_history h"
+                + " WHERE h.ticket_uuid = ticket.uuid AND h.field_name = '状态'"
+                + " AND h.new_value IN (SELECT DISTINCT status_name FROM ticket"
+                + " WHERE status_category = 'done'))";
+        if (uuids == null || uuids.isEmpty()) {
+            jdbc.update(sql);
+            return;
+        }
+        StringJoiner in = new StringJoiner(",");
+        for (int i = 0; i < uuids.size(); i++) {
+            in.add("?");
+        }
+        jdbc.update(sql + " WHERE uuid IN (" + in + ")", uuids.toArray());
     }
 
     /** 重写一条工单的动态流（评论 + 历史），评论人姓名经 userNames 解析 */
@@ -95,10 +123,124 @@ public class TicketStore {
         }
     }
 
+    // ---- 单工单查询（预修复单/问答等 AI 场景的语料来源） ----
+
+    /** 按 uuid 查单张工单，不存在返回 null */
+    public Map<String, Object> findByUuid(String uuid) {
+        List<Map<String, Object>> rows =
+                jdbc.queryForList("SELECT * FROM ticket WHERE uuid = ?", uuid);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** 按工单号查单张工单（页面触发预修复单时的工单检索），不存在返回 null */
+    public Map<String, Object> findByNumber(int number) {
+        List<Map<String, Object>> rows =
+                jdbc.queryForList("SELECT * FROM ticket WHERE number = ?", number);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** 工单评论（时间正序） */
+    public List<Map<String, Object>> comments(String ticketUuid) {
+        return jdbc.queryForList(
+                "SELECT from_name, send_time, text FROM ticket_comment "
+                        + "WHERE ticket_uuid = ? ORDER BY send_time", ticketUuid);
+    }
+
+    /** 工单的产品线名（去重，逗号分隔；无则空串） */
+    public String products(String ticketUuid) {
+        List<String> names = jdbc.queryForList(
+                "SELECT DISTINCT product_name FROM ticket_product WHERE ticket_uuid = ?",
+                String.class, ticketUuid);
+        return String.join("、", names);
+    }
+
+    // ---- 问答检索（spec-phase2 §4.2：客户名/产品线/关键词命中） ----
+
+    /** 按客户名查工单（时间倒序，限条数） */
+    public List<Map<String, Object>> searchByCustomer(String customerName, int limit) {
+        return jdbc.queryForList("SELECT * FROM ticket WHERE customer_name = ?"
+                + " ORDER BY create_time DESC LIMIT ?", customerName, limit);
+    }
+
+    /** 按产品线名查工单（时间倒序，限条数） */
+    public List<Map<String, Object>> searchByProduct(String productName, int limit) {
+        return jdbc.queryForList("SELECT t.* FROM ticket t"
+                + " JOIN ticket_product p ON p.ticket_uuid = t.uuid"
+                + " WHERE p.product_name = ?"
+                + " ORDER BY t.create_time DESC LIMIT ?", productName, limit);
+    }
+
+    /** 按状态类目查最近工单（问题只提到状态、无其他命中时的兜底） */
+    public List<Map<String, Object>> searchByStatus(String statusCategory, int limit) {
+        return jdbc.queryForList("SELECT * FROM ticket WHERE status_category = ?"
+                + " ORDER BY create_time DESC LIMIT ?", statusCategory, limit);
+    }
+
+    /** 关键词模糊检索：命中工单标题/描述/评论/解决经验（时间倒序，去重，限条数） */
+    public List<Map<String, Object>> searchKeyword(String keyword, int limit) {
+        String like = "%" + keyword + "%";
+        return jdbc.queryForList("SELECT DISTINCT t.* FROM ticket t"
+                + " LEFT JOIN ticket_comment c ON c.ticket_uuid = t.uuid"
+                + " LEFT JOIN insight i ON i.ticket_uuid = t.uuid"
+                + " WHERE t.name LIKE ? OR t.description_text LIKE ?"
+                + " OR c.text LIKE ? OR i.content_md LIKE ?"
+                + " ORDER BY t.create_time DESC LIMIT ?",
+                like, like, like, like, limit);
+    }
+
+    /** 库里出现过的产品线名（去重；问答从问题中匹配产品线信号用） */
+    public List<String> listProductNames() {
+        return jdbc.queryForList(
+                "SELECT DISTINCT product_name FROM ticket_product", String.class);
+    }
+
+    /** 工单流转记录（时间正序；问答语料的关键流转来源） */
+    public List<Map<String, Object>> history(String ticketUuid) {
+        return jdbc.queryForList("SELECT send_time, operator_uuid, field_name,"
+                + " old_value, new_value FROM ticket_history"
+                + " WHERE ticket_uuid = ? ORDER BY send_time", ticketUuid);
+    }
+
+    // ---- 定时摘要窗口查询（spec-phase2 §5：近 24h 新增/已解决/待确认·待发布） ----
+
+    /** 近窗口新增工单（按创建时间倒序） */
+    public List<Map<String, Object>> listCreatedSince(long sinceMs, int limit) {
+        return jdbc.queryForList("SELECT * FROM ticket WHERE create_time >= ?"
+                + " ORDER BY create_time DESC LIMIT ?", sinceMs, limit);
+    }
+
+    /** 近窗口已解决工单（按流转历史进入 done 类状态的时间判定，解决时间倒序） */
+    public List<Map<String, Object>> listResolvedSince(long sinceMs, int limit) {
+        List<String> names = jdbc.queryForList(
+                "SELECT DISTINCT status_name FROM ticket WHERE status_category = 'done'", String.class);
+        if (names.isEmpty()) {
+            return new java.util.ArrayList<>();
+        }
+        StringBuilder in = new StringBuilder();
+        List<Object> args = new java.util.ArrayList<>();
+        for (String n : names) {
+            if (in.length() > 0) in.append(',');
+            in.append('?');
+            args.add(n);
+        }
+        args.add(sinceMs);
+        args.add(limit);
+        return jdbc.queryForList("SELECT DISTINCT t.* FROM ticket t"
+                + " JOIN ticket_history h ON h.ticket_uuid = t.uuid"
+                + " WHERE h.field_name = '状态' AND h.new_value IN (" + in + ") AND h.send_time >= ?"
+                + " ORDER BY h.send_time DESC LIMIT ?", args.toArray());
+    }
+
+    /** 待确认/待发布工单（状态名含「待确认/未发布」，不受窗口限制——仍在等处理的活） */
+    public List<Map<String, Object>> listPendingRelease(int limit) {
+        return jdbc.queryForList("SELECT * FROM ticket"
+                + " WHERE status_name LIKE '%待确认%' OR status_name LIKE '%未发布%'"
+                + " ORDER BY create_time DESC LIMIT ?", limit);
+    }
+
     // ---- 同步状态（key-value） ----
 
-    public String getState(String key) {
-        return jdbc.query("SELECT value FROM sync_state WHERE key = ?",
+    public String getState(String key) {        return jdbc.query("SELECT value FROM sync_state WHERE key = ?",
                 rs -> rs.next() ? rs.getString(1) : null, key);
     }
 

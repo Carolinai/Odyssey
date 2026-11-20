@@ -22,17 +22,23 @@ public class TicketReportStore {
         this.jdbc = jdbc;
     }
 
-    /** 任务开始时创建报告行（running 态），返回自增 id（同 TaskStore.create 的取键方式） */
+    /** 任务开始时创建报告行（running 态），返回自增 id（一期手动报告，type=analysis） */
     public long create(String paramsJson, String createdBy) {
+        return create(paramsJson, createdBy, "analysis");
+    }
+
+    /** 创建指定类型的报告行（analysis = 一期手动报告，summary = 定时摘要） */
+    public long create(String paramsJson, String createdBy, String type) {
         long now = System.currentTimeMillis();
         GeneratedKeyHolder keys = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO ai_report(params_json, status, created_by, created_at)"
-                            + " VALUES (?, 'running', ?, ?)");
+                    "INSERT INTO ai_report(params_json, type, status, created_by, created_at)"
+                            + " VALUES (?, ?, 'running', ?, ?)");
             ps.setString(1, paramsJson);
-            ps.setString(2, createdBy);
-            ps.setLong(3, now);
+            ps.setString(2, type);
+            ps.setString(3, createdBy);
+            ps.setLong(4, now);
             return ps;
         }, keys);
         Number key = keys.getKey();
@@ -61,8 +67,16 @@ public class TicketReportStore {
     /** 最近报告列表（新在前，不含正文大字段，另带正文长度） */
     public List<Map<String, Object>> list(int limit) {
         return jdbc.queryForList(
-                "SELECT id, params_json, status, error, created_by, created_at, finished_at,"
+                "SELECT id, params_json, type, status, error, created_by, created_at, finished_at,"
                         + " LENGTH(content_md) content_length FROM ai_report ORDER BY id DESC LIMIT ?", limit);
+    }
+
+    /** 按类型列最近报告（analysis / summary，AI 报告页两个标签页分列展示） */
+    public List<Map<String, Object>> listByType(String type, int limit) {
+        return jdbc.queryForList(
+                "SELECT id, params_json, type, status, error, created_by, created_at, finished_at,"
+                        + " LENGTH(content_md) content_length FROM ai_report"
+                        + " WHERE type = ? ORDER BY id DESC LIMIT ?", type, limit);
     }
 
     private static Map<String, Object> toMap(java.sql.ResultSet rs) {

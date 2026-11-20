@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.odyssey.model.OnesTicket;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -100,5 +101,95 @@ class OnesClientParseTest {
     void 微秒转毫秒() {
         assertEquals(1793611085494L, OnesClient.microsToMillis(1793611085494130L));
         assertTrue(OnesClient.microsToMillis(0) == 0);
+    }
+
+    @Test
+    void 附件解析_名称_mime_签名下载地址() throws Exception {
+        // 样例取自 2026-11-13 实测 res/attachment/{uuid}?action=download 响应
+        String json = "{\"uuid\":\"TCs1eaic\",\"type\":\"file\",\"ref_type\":\"task\","
+                + "\"ref_id\":\"9GrtepxRDkgcdDqh\",\"create_time\":1794555674783449,"
+                + "\"owner_uuid\":\"9GrtepxR\",\"status\":1,"
+                + "\"name\":\"lQLPJwiMF6lNvYnNApHNBaywVVjTOCUwNaUKxpCSQx6VAA_1452_657.png\","
+                + "\"hash\":\"FonpRGgObkoBdZkITILeJv9cmLq3\",\"mime\":\"image/png\","
+                + "\"size\":120513,\"image_width\":1452,\"image_height\":657,"
+                + "\"url\":\"http://10.10.191.213/api/project/file/attachment/FonpRGgObkoBdZkITILeJv9cmLq3"
+                + "?e=1794559712&action=download&filename=x.png&token=VXu2kld82Q4:LMhWfn4Fgs8\"}";
+
+        OnesClient.OnesAttachment a = OnesClient.parseAttachment(mapper.readTree(json));
+
+        assertEquals("TCs1eaic", a.getUuid());
+        assertEquals("lQLPJwiMF6lNvYnNApHNBaywVVjTOCUwNaUKxpCSQx6VAA_1452_657.png", a.getName());
+        assertEquals("image/png", a.getMime());
+        assertEquals(120513, a.getSize());
+        assertTrue(a.getUrl().contains("token="), "签名下载地址必须包含 token 参数");
+    }
+
+    @Test
+    void 附件mime转扩展名() {
+        assertEquals(".png", OnesClient.OnesAttachment.extOf("image/png"));
+        assertEquals(".jpg", OnesClient.OnesAttachment.extOf("image/jpeg"));
+        assertEquals(".gif", OnesClient.OnesAttachment.extOf("image/gif"));
+        assertEquals(".bin", OnesClient.OnesAttachment.extOf("application/octet-stream"));
+        assertEquals(".bin", OnesClient.OnesAttachment.extOf(null));
+    }
+
+    @Test
+    void 工单附件列表解析() throws Exception {
+        // 样例取自 2026-11-16 实测 GraphQL（uuid_in 过滤单工单 + attachments 子字段，工单 #380933）
+        String json = "{\"data\":{\"buckets\":[{\"tasks\":[{"
+                + "\"uuid\":\"NrHb1FjEqV9lFa4N\",\"number\":380933,"
+                + "\"attachments\":[{\"name\":\"image.png\",\"size\":588714,\"uuid\":\"GfhA2uJQ\"},"
+                + "{\"name\":\"image.png\",\"size\":588212,\"uuid\":\"AGkBJgj9\"}]}]}]}}";
+
+        List<OnesClient.OnesAttachment> atts =
+                OnesClient.parseTaskAttachments(mapper.readTree(json));
+
+        assertEquals(2, atts.size());
+        assertEquals("GfhA2uJQ", atts.get(0).getUuid());
+        assertEquals("image.png", atts.get(0).getName());
+        assertEquals(588714, atts.get(0).getSize());
+    }
+
+    @Test
+    void 工单附件列表_空响应() throws Exception {
+        String json = "{\"data\":{\"buckets\":[{\"tasks\":[]}]}}";
+        assertTrue(OnesClient.parseTaskAttachments(mapper.readTree(json)).isEmpty());
+    }
+
+    @Test
+    void 工单附件列表_tasks直查结构解析() throws Exception {
+        // buckets+filterGroup 查询在 ONES 服务端不稳定（时好时 500/返回空），改用 tasks 直查；
+        // 样例取自 2026-11-16 实测（工单 #380809，直查返回 2 张截图）
+        String json = "{\"data\":{\"tasks\":[{"
+                + "\"uuid\":\"2AxKvFyec2WF1cAe\",\"name\":\"打印时提示预配失败\","
+                + "\"attachments\":[{\"name\":\"image.png\",\"size\":345808,\"uuid\":\"6ez5v4SQ\"},"
+                + "{\"name\":\"image.png\",\"size\":326287,\"uuid\":\"7MNtifaA\"}]}]}}";
+
+        List<OnesClient.OnesAttachment> atts =
+                OnesClient.parseTaskAttachments(mapper.readTree(json));
+
+        assertEquals(2, atts.size());
+        assertEquals("6ez5v4SQ", atts.get(0).getUuid());
+        assertEquals("image.png", atts.get(0).getName());
+        assertEquals(345808, atts.get(0).getSize());
+    }
+
+    @Test
+    void 工单附件批量解析_按工单uuid分组() throws Exception {
+        // 报告截图分析用批量查询（一次 uuid_in 多工单），返回按工单分组的附件
+        String json = "{\"data\":{\"tasks\":["
+                + "{\"uuid\":\"taskA\",\"attachments\":[{\"name\":\"a.png\",\"size\":1,\"uuid\":\"x1\"}]},"
+                + "{\"uuid\":\"taskB\",\"attachments\":[]},"
+                + "{\"uuid\":\"taskC\",\"attachments\":[{\"name\":\"b.png\",\"size\":2,\"uuid\":\"y1\"},"
+                + "{\"name\":\"c.png\",\"size\":3,\"uuid\":\"y2\"}]}]}}";
+
+        Map<String, List<OnesClient.OnesAttachment>> grouped =
+                OnesClient.parseTaskAttachmentsGrouped(mapper.readTree(json));
+
+        assertEquals(1, grouped.get("taskA").size());
+        assertEquals("x1", grouped.get("taskA").get(0).getUuid());
+        assertEquals(0, grouped.get("taskB").size());
+        assertEquals(2, grouped.get("taskC").size());
+        assertEquals("y2", grouped.get("taskC").get(1).getUuid());
     }
 }

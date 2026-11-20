@@ -1,9 +1,14 @@
-// 全局配置页：编辑「远程方式 → 唤起链接」映射（系统级，全站共享），
+// 全局配置页：编辑「远程方式 → 唤起链接」映射与 GitLab 配置（系统级，全站共享），
 // 整体保存到服务端（全站共享）
 // 保存以页面当前内容为准全量覆盖；行编辑不实时写回 state，收集发生在保存时
 // 工单助手相关配置（ONES Cookie / AI）为个人配置，见个人中心页
 
 const listBox = document.getElementById('launcher-list');
+const mappingBox = document.getElementById('gitlab-mapping-list');
+
+// 服务端当前配置缓存：保存时合并（本页只改 launchers 与 GitLab 字段，其余字段原样带回，
+// 避免全量覆盖把其他页面维护的配置清掉）
+let currentConfig = {};
 
 // 一行映射：远程方式名 + 唤起链接 + 删除
 function launcherRow(name, url) {
@@ -49,29 +54,105 @@ document.getElementById('add-launcher').addEventListener('click', () => {
     listBox.appendChild(launcherRow('', ''));
 });
 
-document.getElementById('save-config').addEventListener('click', async () => {
-    const launchers = {};
-    let duplicated = false;
-    listBox.querySelectorAll('.form-row').forEach(row => {
+// GitLab 仓库映射一行：project 名 + 仓库路径 + 删除（复用 launcherRow 结构）
+function mappingRow(name, path) {
+    const row = launcherRow(name, path);
+    row.querySelectorAll('input')[0].placeholder = 'project 名，如：qdt';
+    row.querySelectorAll('input')[1].placeholder = '仓库路径，如：mdzy-qdt/mdzy-qdt-service-qdtms';
+    return row;
+}
+
+function renderMappingRows(mapping) {
+    mappingBox.innerHTML = '';
+    const keys = Object.keys(mapping || {});
+    if (keys.length === 0) {
+        const hint = document.createElement('div');
+        hint.className = 'empty-hint';
+        hint.style.padding = '8px 0';
+        hint.textContent = '暂无映射，点击下方「添加映射」（搜索能匹配准时可不配）';
+        mappingBox.appendChild(hint);
+        return;
+    }
+    keys.forEach(key => mappingBox.appendChild(mappingRow(key, mapping[key])));
+}
+
+document.getElementById('add-gitlab-mapping').addEventListener('click', () => {
+    mappingBox.querySelectorAll('.empty-hint').forEach(h => h.remove());
+    mappingBox.appendChild(mappingRow('', ''));
+});
+
+// 收集两处映射行的通用逻辑：行内两个 input → key/value，空行丢弃
+function collectRows(box) {
+    const result = {};
+    box.querySelectorAll('.form-row').forEach(row => {
         const inputs = row.querySelectorAll('input');
         const key = inputs[0].value.trim();
-        const url = inputs[1].value.trim();
-        if (!key || !url) return; // 空行直接丢弃
-        if (launchers[key]) duplicated = true;
-        launchers[key] = url;
+        const value = inputs[1].value.trim();
+        if (!key || !value) return;
+        result[key] = value;
     });
-    if (duplicated && !confirm('存在重复的远程方式名，将只保留其中一行，确认保存？')) return;
+    return result;
+}
+
+// 保存：合并本页维护的字段与其余原样带回的字段，返回是否成功
+async function doSave() {
+    // 重复检测：非空行数 > 收集到的 key 数，说明有重复 key 被覆盖
+    const launchers = collectRows(listBox);
+    const filledRows = Array.from(listBox.querySelectorAll('.form-row'))
+            .filter(row => row.querySelectorAll('input')[0].value.trim()
+                    && row.querySelectorAll('input')[1].value.trim()).length;
+    if (filledRows > Object.keys(launchers).length
+            && !confirm('存在重复的远程方式名，重复项只保留一行，确认保存？')) {
+        return false;
+    }
+    const body = Object.assign({}, currentConfig, {
+        launchers: launchers,
+        gitlab_base_url: document.getElementById('gitlab-base-url').value.trim(),
+        gitlab_api_token: document.getElementById('gitlab-api-token').value.trim(),
+        gitlab_project_mapping: collectRows(mappingBox),
+        pre_repair_auto_enabled: document.getElementById('prepair-auto').checked
+    });
+    const saved = await api('/api/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    });
+    currentConfig = saved;
+    renderRows(saved.launchers); // 服务端归一化后重渲染（清掉空行）
+    renderMappingRows(saved.gitlab_project_mapping);
+    return true;
+}
+
+document.getElementById('save-config').addEventListener('click', async () => {
     try {
-        const saved = await api('/api/config', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ launchers: launchers })
-        });
+        await doSave();
         toast('已保存');
-        renderRows(saved.launchers); // 服务端归一化后重渲染（清掉空行）
     } catch (e) {
         alert('保存失败：' + e.message);
     }
 });
 
-loadGlobalConfig().then(config => renderRows(config.launchers));
+// 测试连通：先保存（接口测的是已保存的配置），再调测试接口
+document.getElementById('gitlab-test').addEventListener('click', async () => {
+    const resultBox = document.getElementById('gitlab-test-result');
+    resultBox.textContent = '测试中…';
+    try {
+        if (!(await doSave())) {
+            resultBox.textContent = '';
+            return;
+        }
+        const result = await api('/api/config/gitlab/test', { method: 'POST' });
+        resultBox.textContent = result.message || (result.ok ? '连通正常' : '不可用');
+    } catch (e) {
+        resultBox.textContent = '测试失败：' + e.message;
+    }
+});
+
+loadGlobalConfig().then(config => {
+    currentConfig = config || {};
+    renderRows(config.launchers);
+    renderMappingRows(config.gitlab_project_mapping);
+    document.getElementById('gitlab-base-url').value = config.gitlab_base_url || '';
+    document.getElementById('gitlab-api-token').value = config.gitlab_api_token || '';
+    document.getElementById('prepair-auto').checked = !!config.pre_repair_auto_enabled;
+});

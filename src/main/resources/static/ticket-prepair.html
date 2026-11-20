@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Odyssey - 预修复单</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body data-page="ticket-prepair">
+<div class="layout">
+<aside class="sidebar" id="sidebar"></aside>
+
+<main class="container">
+    <h1>预修复单</h1>
+    <p class="page-hint">
+        对工单做 AI 分析，生成结构化排查文档（分支对比 + commit 解读 + 步骤清单）。GitLab 对比配置在<a href="/config.html">全局配置</a>维护；AI 调用使用<a href="/personal.html">个人中心</a>里<strong>你自己的</strong> AI 配置。
+    </p>
+
+    <div class="form-section">
+        <h2>生成预修复单</h2>
+        <div class="prepair-gen-row">
+            <div class="dash-field">
+                <span class="dash-field-label">工单号</span>
+                <input type="number" id="g-number" placeholder="如 378800" style="width:140px">
+                <button id="g-lookup" class="btn" type="button">查找</button>
+            </div>
+            <div class="dash-field">
+                <span class="dash-field-label">基准分支</span>
+                <input id="g-base" value="dev" placeholder="与客户分支对比的基准分支" style="width:200px">
+            </div>
+            <button id="g-start" class="btn btn-primary" type="button">生成</button>
+        </div>
+        <div id="g-ticket" class="page-hint" style="display:none; margin-top:8px;"></div>
+        <div id="g-paste-wrap" style="display:none; margin-top:8px;">
+            <p class="page-hint">GitLab 已配置时留空即自动分支对比；对比不准或 GitLab 不可用时，可从 GitLab 页面复制 commit 列表粘贴进来（每行一条）：</p>
+            <textarea id="g-paste" rows="5" style="width:100%;" placeholder="例：&#10;f79814b1 #344757 消息推送签名通知&#10;29e6b6c4 fix: 主控打印记录状态列不可编辑"></textarea>
+        </div>
+        <div id="g-progress" style="display:none; margin-top:10px;">
+            <div class="sync-status-row"><span class="running" id="g-stage">准备中…</span><span class="progress" id="g-percent"></span></div>
+            <div class="sync-progress-bar"><div class="sync-progress-fill" id="g-bar" style="width:0%;"></div></div>
+        </div>
+    </div>
+
+    <div class="form-section">
+        <h2>预修复单列表</h2>
+        <div id="prepair-list">尚未加载</div>
+    </div>
+</main>
+</div>
+
+<!-- 查看弹层 -->
+<div class="dash-modal-mask" id="view-mask" style="display:none;">
+    <div class="dash-modal report-modal">
+        <div class="dash-modal-head">
+            <span id="view-title">预修复单</span>
+            <button type="button" class="dash-modal-close" id="view-close">×</button>
+        </div>
+        <div class="dash-modal-body report-body" id="view-body">加载中…</div>
+        <div class="dash-modal-foot">
+            <button type="button" class="btn btn-primary" id="view-export">导出 Markdown</button>
+            <span class="dash-page-hint">导出为 .md 文件（可直接粘贴进文档工具）</span>
+        </div>
+    </div>
+</div>
+
+<script src="/js/common.js"></script>
+<script src="/js/prepair.js"></script>
+</body>
+</html>

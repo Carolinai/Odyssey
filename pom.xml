@@ -66,6 +66,19 @@
     </dependencies>
 
     <build>
+        <resources>
+            <!-- 默认资源目录 -->
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <!-- 项目根目录的 REPOWIKI.md（MDZY 平台架构文档）打进 jar，预修复单两遍式定位从 classpath 读取 -->
+            <resource>
+                <directory>${project.basedir}</directory>
+                <includes>
+                    <include>REPOWIKI.md</include>
+                </includes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
