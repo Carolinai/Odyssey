@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Odyssey - 构建信息</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body data-page="build-info">
+<div class="layout">
+<aside class="sidebar" id="sidebar"></aside>
+
+<main class="container">
+    <h1>构建信息</h1>
+    <p class="page-hint">
+        并发探测内网 Spring Boot 应用的 <code>/actuator/info</code>，即时查看各机器部署的应用名、分支、版本、提交与构建时间。<br>
+        结果即时返回、不保存。逻辑移植自 <code>WorkOrderNeed/fetch-build-info.sh</code>（默认单次超时 2 秒、并发 20）。
+    </p>
+
+    <div class="form-section">
+        <h2>扫描目标</h2>
+        <div class="form-row">
+            <span style="font-size: 13px; color: #555; flex: 0 0 auto;">IP</span>
+            <input type="text" id="bi-ips" list="bi-ip-list" placeholder="10.0.106.110（多个用逗号分隔）" style="flex: 1;">
+            <datalist id="bi-ip-list"></datalist>
+            <button id="bi-forget-ips" class="btn" type="button" title="清空本机记住的 IP 历史" style="flex: 0 0 auto; padding: 5px 12px; font-size: 13px;">清空记忆</button>
+        </div>
+        <div class="form-row">
+            <span style="font-size: 13px; color: #555; flex: 0 0 auto;">端口</span>
+            <input type="text" id="bi-ports" placeholder="8080, 9000-9100（支持范围写法）" style="flex: 1;">
+        </div>
+        <div class="form-row">
+            <input type="checkbox" id="bi-full" style="flex: 0 0 auto;">
+            <span style="font-size: 13px; color: #555;">扫描全部端口（1-65535，耗时较长，并发自动调至 200）<strong style="color: #c0392b;">可能触发网络防护导致大量误报「未响应」，建议改用指定端口范围</strong></span>
+        </div>
+        <details style="margin-top: 8px;">
+            <summary style="font-size: 13px; color: #555; cursor: pointer;">高级选项</summary>
+            <div class="form-row" style="margin-top: 8px;">
+                <span style="font-size: 13px; color: #555; flex: 0 0 auto;">单次超时</span>
+                <input type="number" id="bi-timeout" min="1" max="30" value="2" style="width: 64px; flex: 0 0 auto;">
+                <span style="font-size: 13px; color: #555; flex: 0 0 auto;">秒</span>
+                <span style="font-size: 13px; color: #555; flex: 0 0 auto; margin-left: 16px;">并发数</span>
+                <input type="number" id="bi-concurrency" min="1" max="500" value="20" style="width: 64px; flex: 0 0 auto;">
+            </div>
+        </details>
+        <div class="section-actions">
+            <button id="bi-run" class="btn btn-primary" type="button">开始扫描</button>
+        </div>
+    </div>
+
+    <div class="form-section" id="bi-result-section" style="display: none;">
+        <h2>扫描结果</h2>
+        <div id="bi-summary" style="font-size: 13px; color: #555;"></div>
+        <div class="form-row" style="margin-top: 8px;">
+            <input type="checkbox" id="bi-show-noresp" style="flex: 0 0 auto;">
+            <span style="font-size: 13px; color: #555;">查看全部状态（默认隐藏「未响应」行）</span>
+        </div>
+        <div id="bi-table" style="margin-top: 8px; overflow-x: auto;"></div>
+        <div class="section-actions">
+            <button id="bi-copy" class="btn" type="button">复制 TSV</button>
+        </div>
+    </div>
+
+    <div class="form-section">
+        <h2>扫描历史</h2>
+        <p class="page-hint" style="margin-top: -4px;">每次扫描自动留档（全员可见）；点击「查看」回看明细，配合上方「查看全部状态」过滤未响应行（全端口扫描的历史不含未响应明细）。</p>
+        <div id="bi-history">加载中…</div>
+    </div>
+</main>
+</div>
+
+<script src="/js/common.js"></script>
+<script src="/js/build-info.js"></script>
+</body>
+</html>

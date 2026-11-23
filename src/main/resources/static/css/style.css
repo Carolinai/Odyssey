@@ -17,8 +17,11 @@ body.sidebar-collapsed { --sidebar-w: 50px; }
     top: 0;
     height: 100vh;
     transition: flex-basis 0.15s ease;
-    overflow: hidden;
+    overflow-y: auto;   /* 菜单过多时侧栏整体滚动（此前 hidden 会挤压缩起） */
+    overflow-x: hidden;
 }
+/* 菜单项保持自然高度不被压缩（flex column 默认 shrink 会把项挤扁） */
+.sidebar > * { flex-shrink: 0; }
 .side-brand { padding: 4px 10px 14px; }
 body.sidebar-collapsed .side-brand { padding: 4px 0 14px; }
 .side-brand a {
@@ -1039,6 +1042,16 @@ body.sidebar-collapsed .user-card { padding: 6px 4px; }
 .data-table th:nth-child(4) { width: 90px; }   /* 基准分支 */
 .data-table th:nth-child(5) { width: 76px; }   /* 状态 */
 .data-table th:nth-child(6) { width: 132px; }  /* 时间 */
+
+/* 构建信息页结果表：不做省略折叠，长文本（完整 commit、长分支名等）完整换行展示（2026-11-21 调整） */
+.data-table.build-info-table { table-layout: auto; }
+.data-table.build-info-table th { width: auto; white-space: nowrap; }
+.data-table.build-info-table td { white-space: normal; word-break: break-all; overflow: visible; text-overflow: clip; }
+/* 列头信息符号：鼠标悬停展示字段含义 */
+.data-table.build-info-table .th-info { cursor: help; color: #8a94a0; font-size: 12px; margin-left: 2px; }
+.data-table.bi-history-table th:nth-child(1) { width: 150px; } /* 扫描时间 */
+.data-table.bi-history-table th:nth-child(2) { width: 132px; } /* 目标 IP */
+.data-table.bi-history-table th:nth-child(3) { width: 150px; } /* 端口 */
 .data-table th:nth-child(7) { width: 64px; }   /* 操作 */
 
 /* 字段内嵌按钮（如预修复单「查找」）：与字段同高、浅底蓝字 */

@@ -59,6 +59,12 @@ public class StoreConfig {
         return new FeedbackStore(jdbcTemplate);
     }
 
+    /** 构建信息扫描历史（主记录 + 有响应明细） */
+    @Bean
+    public BuildInfoScanStore buildInfoScanStore(JdbcTemplate jdbcTemplate) {
+        return new BuildInfoScanStore(jdbcTemplate);
+    }
+
     @Bean
     public SessionStore sessionStore(Path dataRoot) {
         return new SessionStore(dataRoot);

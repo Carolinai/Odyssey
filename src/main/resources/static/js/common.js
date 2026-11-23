@@ -61,6 +61,7 @@ function toast(message) {
 // 子项结构与旧版平铺项一致（内置项带 key，自定义项只有 label/url）
 const DEFAULT_MENUS = [
     { key: 'envs', label: '客户列表', url: '/' },
+    { key: 'build-info', label: '构建信息', url: '/build-info.html' },
     { key: 'jenkins', label: 'Jenkins 视图', url: '/jenkins.html' },
     { key: 'group-ticket', label: '工单', children: [
         { key: 'ticket-dashboard', label: '工单看板', url: '/ticket-dashboard.html' },
@@ -81,7 +82,28 @@ const DEFAULT_MENUS = [
 
 const MENU_STORE_KEY = 'odyssey.menus.custom';
 /** 内置菜单版本：结构调整或新增内置菜单项时 +1，落后的个人存档会自动迁移/补入 */
-const MENU_VERSION = 3;
+const MENU_VERSION = 6;
+
+// 把 DEFAULT_MENUS 中个人存档缺失的内置项补入：平铺项追加到末尾，组子项补到对应组 children 末尾。
+// 按 key/url 判重，尊重用户已有的排序与改名；组节点在存档中不存在时不凭空生成（尊重用户已删除整组）
+function addMissingBuiltins(items) {
+    const has = (key, url) => items.some(m => m && (m.key === key || (url && m.url === url)));
+    DEFAULT_MENUS.forEach(d => {
+        if (!d.children) {
+            if (!has(d.key, d.url)) {
+                items.push(JSON.parse(JSON.stringify(d)));
+            }
+            return;
+        }
+        const group = items.find(m => m && m.key === d.key && Array.isArray(m.children));
+        if (!group) return;
+        d.children.forEach(c => {
+            if (!group.children.some(x => x && (x.key === c.key || x.url === c.url))) {
+                group.children.push(JSON.parse(JSON.stringify(c)));
+            }
+        });
+    });
+}
 
 // v2→v3 迁移：把平铺的个人存档按内置组归拢成两级结构。
 // 保留用户对子项的改名/排序/显隐（原对象引用直接搬入）；
@@ -133,27 +155,42 @@ function loadMenuOverride() {
                 m.url = '/jenkins.html';
             }
         });
-        // 存档落后于内置版本时，补入个人覆盖中缺少的新增内置项（保留用户原有排序与自定义项）。
-        // 注意：只有当前版本确实新增了平铺项才补（v2→v3 仅加组结构、无新增项，跳过补新，
-        // 否则会把用户此前主动删除的内置项翻回来）；将来 v4+ 若新增项或新增组，需配套迁移逻辑
-        if (version >= 3 && version < MENU_VERSION) {
-            const hasKey = new Set(), hasUrl = new Set();
-            items.forEach(m => {
-                if (m && m.key) hasKey.add(m.key);
-                if (m && m.url) hasUrl.add(m.url);
-            });
-            DEFAULT_MENUS.forEach(d => {
-                if (d.children) return; // 组节点不直接补入：应由专门迁移逻辑按需生成
-                if (!hasKey.has(d.key) && !hasUrl.has(d.url)) {
-                    items.push(JSON.parse(JSON.stringify(d)));
+        // 存档落后于内置版本时（v5 起统一「宁全勿缺」口径）：先按需归拢组结构，再补入缺失的内置项。
+        // 注意：补新会把用户此前主动删除的内置项翻回来——这是 v5 的有意取舍：
+        // 旧迁移只对 version>=3 补新，v2 存档归拢后直接存成最新版本号，导致
+        // 预修复单/工单问答/构建信息等后加项永久缺失（2026-11-21 服务器端实测）
+        if (version < MENU_VERSION) {
+            if (version < 3) {
+                items = migrateToGroups(items);
+            }
+            // v5→v6：构建信息从工单组子项提升为一级菜单，置于 Jenkins 视图上方；
+            // 组内已有则整项搬出（保留用户改名/显隐），仅当组内外都没有时由补新逻辑追加
+            const ticketGroup = items.find(m => m && m.key === 'group-ticket' && Array.isArray(m.children));
+            let flatInfo = items.find(m => m && (m.key === 'build-info' || m.url === '/build-info.html'));
+            if (ticketGroup) {
+                const idx = ticketGroup.children.findIndex(c =>
+                        c && (c.key === 'build-info' || c.url === '/build-info.html'));
+                if (idx >= 0) {
+                    const moved = ticketGroup.children.splice(idx, 1)[0];
+                    if (!flatInfo) flatInfo = moved;
                 }
-            });
-            saveMenuOverride(items); // 以当前版本重新存档，之后用户删项不会被翻回
-        }
-        // v2（纯平铺）→ v3：按内置组归拢成两级结构（不补新项，尊重用户已删项）
-        if (version < 3) {
-            items = migrateToGroups(items);
-            saveMenuOverride(items);
+            }
+            if (flatInfo) {
+                const at = items.findIndex(m => m && m.key === 'jenkins');
+                items.splice(at >= 0 ? at : items.length, 0, flatInfo);
+            }
+            addMissingBuiltins(items);
+            // 补新追加的构建信息在末尾，统一归位到 Jenkins 视图上方
+            const info = items.find(m => m && (m.key === 'build-info' || m.url === '/build-info.html'));
+            if (info) {
+                const cur = items.indexOf(info);
+                const jenkins = items.findIndex(m => m && m.key === 'jenkins');
+                if (jenkins >= 0 && cur > jenkins) {
+                    items.splice(cur, 1);
+                    items.splice(items.findIndex(m => m && m.key === 'jenkins'), 0, info);
+                }
+            }
+            saveMenuOverride(items); // 以当前版本重新存档
         }
         return items;
     } catch (e) {
@@ -182,6 +219,7 @@ const MENU_ICONS = {
     config: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
     menus: '<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>',
     'ticket-sync': '<path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
+    'build-info': '<rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/>',
     'ticket-dashboard': '<line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="8"/><line x1="18" y1="20" x2="18" y2="4"/>',
     'ticket-reports': '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 10 8 9"/>',
     'ticket-prepair': '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',

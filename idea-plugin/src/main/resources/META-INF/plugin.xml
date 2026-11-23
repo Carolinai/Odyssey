@@ -1,0 +1,12 @@
+<idea-plugin>
+    <id>org.odyssey.ideaplugin</id>
+    <name>Odyssey</name>
+    <vendor>odyssey</vendor>
+    <description>在 IDEA 侧边栏内嵌使用 Odyssey 系统（http://10.0.106.110:8787）</description>
+    <depends>com.intellij.modules.platform</depends>
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="Odyssey" anchor="right" icon="/icons/odysseyToolWindow.svg"
+                    factoryClass="org.odyssey.ideaplugin.OdysseyToolWindowFactory"
+                    canCloseContents="false"/>
+    </extensions>
+</idea-plugin>
