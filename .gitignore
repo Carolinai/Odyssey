@@ -44,5 +44,8 @@ build/
 .idea/
 # Claude Code 本地数据
 .claude/
+# 本地 mvn 构建日志
+mvn-*.log
 ### deploy-mcp ###
 node_modules/
+.superpowers/

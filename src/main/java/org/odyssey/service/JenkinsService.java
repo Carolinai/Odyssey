@@ -20,8 +20,7 @@ import java.util.regex.Pattern;
 
 /**
  * Jenkins 脚本代理：执行 Groovy 脚本并解析结果。
- * 多线路：首选配置的 base-url，其次用户电脑的中继代理，最后各 SSH 隧道候选线路
- * （127.0.0.N:18081），连上一次后缓存该线路优先复用。
+ * 单线路：服务器直连配置的 base-url（内网地址，2026-11 已打通）。
  * 注意：提交给 Jenkins 的脚本必须为纯 ASCII——该版本 Jenkins 对表单中的
  * 非 ASCII 字符解析会直接 500；中文只在「输出结果」中出现没有问题。
  */
@@ -29,7 +28,7 @@ import java.util.regex.Pattern;
 public class JenkinsService {
 
     private static final Pattern PRE_BLOCK = Pattern.compile("<pre>([\\s\\S]*?)</pre>");
-    /** 连接超时：多线路依次尝试，单线不宜过长 */
+    /** 连接超时 */
     private static final int CONNECT_TIMEOUT = 3_000;
     private static final int READ_TIMEOUT = 30_000;
 
@@ -43,26 +42,20 @@ public class JenkinsService {
 
     private final JenkinsProperties props;
     private final ObjectMapper jsonMapper = new ObjectMapper();
-    /** 最近一次连通的线路，优先复用 */
-    private volatile String lastGoodBase;
 
     public JenkinsService(JenkinsProperties props) {
         this.props = props;
     }
 
     /**
-     * 直连/隧道线路的会话 Cookie 存储，键为「用户@主机:端口」。
+     * 会话 Cookie 存储，键为「用户@主机:端口」。
      * Jenkins 的 CSRF crumb 与 Web 会话（JSESSIONID）绑定，会话必须按用户隔离：
      * 全局共享时后取 crumb 的用户会覆盖前者的会话，前者提交脚本即 403（No valid crumb）。
-     * 中继线路由 {@link RelayConnection} 按同样的口径自行管理。
      */
     private static final Map<String, Map<String, String>> COOKIE_STORE = new java.util.concurrent.ConcurrentHashMap<>();
 
-    /** 请求前回带该用户在该主机上的会话 Cookie（中继线路除外，其自行管理） */
+    /** 请求前回带该用户在该主机上的会话 Cookie */
     private static void applyCookies(String username, HttpURLConnection conn) {
-        if (conn instanceof RelayConnection) {
-            return;
-        }
         Map<String, String> cookies = COOKIE_STORE.get(cookieKey(username, conn));
         if (cookies == null || cookies.isEmpty()) {
             return;
@@ -77,11 +70,8 @@ public class JenkinsService {
         conn.setRequestProperty("Cookie", ck.toString());
     }
 
-    /** 响应后记录该用户在该主机上的会话 Cookie（中继线路除外） */
+    /** 响应后记录该用户在该主机上的会话 Cookie */
     private static void storeCookies(String username, HttpURLConnection conn) {
-        if (conn instanceof RelayConnection) {
-            return;
-        }
         Map<String, List<String>> fields = conn.getHeaderFields();
         if (fields == null) {
             return;
@@ -128,48 +118,23 @@ public class JenkinsService {
     }
 
     public String getBaseUrl() {
-        // 展示/拼视图详情链接用：始终返回配置的真实地址（用户浏览器可达），
-        // 不返回隧道回环地址（用户浏览器连不上服务器的回环）
+        // 展示/拼视图详情链接用：始终返回配置的真实地址（用户浏览器可达）
         return props.getBaseUrl() == null ? "" : props.getBaseUrl().replaceAll("/+$", "");
     }
 
-    /** 全部候选线路：配置的 base-url → 中继代理 → 隧道回环线路；上次连通的线路置顶复用 */
-    List<String> candidateBaseUrls() {
-        List<String> candidates = new ArrayList<>();
-        if (props.getBaseUrl() != null && !props.getBaseUrl().trim().isEmpty()) {
-            candidates.add(props.getBaseUrl().replaceAll("/+$", ""));
-            // 中继线路与配置地址同源（服务器不可达 Jenkins，由在线代理的电脑代发）
-            candidates.add(OnesClient.relayBaseOf(props.getBaseUrl().replaceAll("/+$", "")));
-        }
-        if (props.getTunnelStart() <= props.getTunnelEnd()) {
-            for (int i = props.getTunnelStart(); i <= props.getTunnelEnd(); i++) {
-                candidates.add("http://127.0.0." + i + ":" + props.getTunnelPort()
-                        + (props.getTunnelContext().isEmpty() ? "" : props.getTunnelContext()));
-            }
-        }
-        if (lastGoodBase != null) {
-            candidates.remove(lastGoodBase);
-            candidates.add(0, lastGoodBase);
-        }
-        return candidates;
-    }
-
-    /** 多线路调用：连接层失败自动切换下一条线路；业务错误（HTTP 状态/凭据问题）立即抛出 */
+    /** 单线路调用：直连配置的 base-url，连接层失败与业务错误均直接抛出 */
     private <T> T forAnyBase(BaseCall<T> call) {
-        List<String> candidates = candidateBaseUrls();
-        IllegalStateException last = null;
-        for (String base : candidates) {
-            try {
-                T result = call.run(base);
-                lastGoodBase = base;
-                return result;
-            } catch (IllegalStateException e) {
-                throw e; // HTTP 状态类错误与线路无关，不切换
-            } catch (Exception e) {
-                last = new IllegalStateException("Jenkins 连接失败：" + e.getMessage(), e);
-            }
+        String base = getBaseUrl();
+        if (base.isEmpty()) {
+            throw new IllegalStateException("未配置 Jenkins 连接（jenkins.base-url）");
         }
-        throw last != null ? last : new IllegalStateException("未配置 Jenkins 连接（jenkins.base-url）");
+        try {
+            return call.run(base);
+        } catch (IllegalStateException e) {
+            throw e; // HTTP 状态类错误保持原样
+        } catch (Exception e) {
+            throw new IllegalStateException("Jenkins 连接失败：" + e.getMessage(), e);
+        }
     }
 
     private interface BaseCall<T> {
@@ -199,7 +164,7 @@ public class JenkinsService {
      */
     public String authenticate(String username, String credential) {
         return forAnyBase(base -> {
-            HttpURLConnection conn = RelayConnection.open(base + "/me/api/json");
+            HttpURLConnection conn = (HttpURLConnection) new URL(base + "/me/api/json").openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(CONNECT_TIMEOUT);
             conn.setReadTimeout(READ_TIMEOUT);
@@ -226,7 +191,7 @@ public class JenkinsService {
         return forAnyBase(base -> {
             String crumb = fetchCrumb(base, username, credential);
 
-            HttpURLConnection conn = RelayConnection.open(base + "/script");
+            HttpURLConnection conn = (HttpURLConnection) new URL(base + "/script").openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(CONNECT_TIMEOUT);
             conn.setReadTimeout(READ_TIMEOUT);
@@ -264,7 +229,7 @@ public class JenkinsService {
 
     /** 获取 CSRF crumb；未启用 CSRF 时返回 null */
     private String fetchCrumb(String base, String username, String credential) throws Exception {
-        HttpURLConnection conn = RelayConnection.open(base + "/crumbIssuer/api/json");
+        HttpURLConnection conn = (HttpURLConnection) new URL(base + "/crumbIssuer/api/json").openConnection();
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(CONNECT_TIMEOUT);
         conn.setReadTimeout(READ_TIMEOUT);

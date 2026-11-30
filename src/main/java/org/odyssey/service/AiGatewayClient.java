@@ -30,10 +30,8 @@ import java.util.Map;
  * 正式调用 {@link #chat(String, String, String, int)}：每次调用前现读该用户的个人配置（热更新），
  * 带调用间隔限速、超时与重试（仅网络异常/5xx/429），stop_reason=max_tokens 时自动续写拼接。
  *
- * 多线路（同 OnesClient 模式）：服务器直连网关可能被 IP 白名单拒绝（HTTP 403），
- * 此时自动换走用户隧道线路（TunnelService 第三条转发 127.0.0.{槽位}:18083），
- * 并把 Host 头写回真实域名（网关按 Host 路由；需 JVM 参数
- * -Dsun.net.http.allowRestrictedHeaders=true，见 OdysseyApplication）。
+ * 单线路：服务器直连用户配置的 aiBaseUrl（网关 IP 白名单需包含服务器地址，
+ * Key 请使用绑定 10.0.106.110 的「服务器专用虚拟Key」）。
  */
 @Service
 public class AiGatewayClient {
@@ -46,15 +44,6 @@ public class AiGatewayClient {
     private static final int DEF_MAX_RETRIES = 2;
     private static final int MAX_CONTINUATIONS = 8;
     private static final long RETRY_BACKOFF_MS = 2000;
-
-    // 隧道备用线路参数：与 TunnelService 第三条转发一致（系统属性/环境变量可覆盖）
-    private static final int TUNNEL_PORT = intProp("odyssey.tunnel.ai-listen-port", 18083);
-    private static final int TUNNEL_SLOT_MIN = intProp("odyssey.tunnel.slot-min", 2);
-    private static final int TUNNEL_SLOT_MAX = intProp("odyssey.tunnel.slot-max", 21);
-    private static final String TUNNEL_HOST = strProp("odyssey.tunnel.ai-target-host", "aikeyhub.gateway.mdzy");
-
-    /** 上次成功的线路 base（置顶复用，避免每次先撞一遍不可用线路） */
-    private volatile String lastGoodBase;
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final UserConfigStore configStore;
@@ -91,79 +80,6 @@ public class AiGatewayClient {
         HttpErrorException(int status, String message) {
             super(message);
             this.status = status;
-        }
-    }
-
-    /** 一条候选线路：base 为连接地址；hostHeader 非空时需覆盖 Host 头（隧道线路，网关按 Host 路由） */
-    private static class Route {
-        final String base;
-        final String hostHeader;
-
-        Route(String base, String hostHeader) {
-            this.base = base;
-            this.hostHeader = hostHeader;
-        }
-    }
-
-    /**
-     * 候选线路：配置地址直连优先；仅当配置的域名就是 AI 网关域名时追加中继与隧道线路
-     * （中继由在线代理的电脑代发，代理按目标 URL 自动带对 Host 头，无需改写；
-     * 隧道为 127.0.0.{槽位}:18083，需写回 Host），上次成功的线路置顶复用。
-     */
-    private List<Route> candidateRoutes(String baseUrl) {
-        List<Route> routes = new ArrayList<>();
-        String host = hostOf(baseUrl);
-        String path = pathOf(baseUrl);
-        routes.add(new Route(trimEnd(baseUrl, '/'), null));
-        if (TUNNEL_HOST.equals(host)) {
-            routes.add(new Route("relay://" + TUNNEL_HOST + path, null));
-            for (int i = TUNNEL_SLOT_MIN; i <= TUNNEL_SLOT_MAX; i++) {
-                routes.add(new Route("http://127.0.0." + i + ":" + TUNNEL_PORT + path, TUNNEL_HOST));
-            }
-        }
-        if (lastGoodBase != null) {
-            for (int i = 0; i < routes.size(); i++) {
-                if (routes.get(i).base.equals(lastGoodBase)) {
-                    routes.add(0, routes.remove(i));
-                    break;
-                }
-            }
-        }
-        return routes;
-    }
-
-    private static int intProp(String key, int def) {
-        String v = System.getProperty(key, System.getenv().get(envKey(key)));
-        try {
-            return v == null || v.trim().isEmpty() ? def : Integer.parseInt(v.trim());
-        } catch (NumberFormatException e) {
-            return def;
-        }
-    }
-
-    private static String strProp(String key, String def) {
-        String v = System.getProperty(key, System.getenv().get(envKey(key)));
-        return v == null || v.trim().isEmpty() ? def : v.trim();
-    }
-
-    /** 属性键转环境变量名：odyssey.tunnel.ai-listen-port → ODYSSEY_TUNNEL_AI_LISTEN_PORT */
-    private static String envKey(String key) {
-        return key.toUpperCase().replace('.', '_').replace('-', '_');
-    }
-
-    private static String hostOf(String url) {
-        try {
-            return new java.net.URL(url).getHost();
-        } catch (java.net.MalformedURLException e) {
-            return "";
-        }
-    }
-
-    private static String pathOf(String url) {
-        try {
-            return new java.net.URL(url).getPath();
-        } catch (java.net.MalformedURLException e) {
-            return "";
         }
     }
 
@@ -287,9 +203,9 @@ public class AiGatewayClient {
     }
 
     /**
-     * 单轮 HTTP 调用（含限速、多线路与重试），返回响应 JSON。
-     * 线路按序尝试：连接层失败与 4xx（如直连 403 IP 白名单）立即换下一条线路；
-     * 5xx/429 同线路重试；密钥无效（401）与线路无关，直接抛出。
+     * 单轮 HTTP 调用（含限速与重试），返回响应 JSON。
+     * 单线路直连：5xx/429 同线路重试；连接层失败与 4xx（如 403 IP 白名单）直接抛出；
+     * 密钥无效（401）为配置类错误，直接抛出。
      */
     private JsonNode postMessages(UserConfig cfg, String system,
                                   List<Map<String, Object>> messages, int maxTokens) {
@@ -302,45 +218,38 @@ public class AiGatewayClient {
                                   Map<String, Object> extraBody) {
         int timeout = of(cfg.getAiTimeoutMs(), DEF_TIMEOUT_MS);
         int maxRetries = of(cfg.getAiMaxRetries(), DEF_MAX_RETRIES);
-        List<Route> routes = candidateRoutes(cfg.getAiBaseUrl());
+        String url = trimEnd(cfg.getAiBaseUrl(), '/') + "/v1/messages";
         Exception last = null;
-        for (Route route : routes) {
-            String url = trimEnd(route.base, '/') + "/v1/messages";
-            for (int attempt = 1; attempt <= maxRetries + 1; attempt++) {
-                throttle(cfg);
-                try {
-                    JsonNode resp = doOnce(cfg, url, route.hostHeader, system, messages,
-                            maxTokens, timeout, extraBody);
-                    lastGoodBase = route.base;
-                    return resp;
-                } catch (AiConfigException e) {
-                    throw e; // 密钥无效/配置类错误，与线路无关
-                } catch (HttpErrorException e) {
-                    last = e;
-                    if ((e.status >= 500 || e.status == 429) && attempt <= maxRetries) {
-                        log.warn("AI 调用失败（线路 {}，第 {}/{} 次）：{}，{}ms 后重试",
-                                route.base, attempt, maxRetries + 1, e.getMessage(), RETRY_BACKOFF_MS);
-                        sleep(RETRY_BACKOFF_MS);
-                        continue;
-                    }
-                    break; // 其余 HTTP 错误换下一条线路
-                } catch (IOException e) {
-                    last = e;
-                    log.info("AI 线路 {} 不可用，尝试下一条：{}", route.base, e.getMessage());
-                    break;
+        for (int attempt = 1; attempt <= maxRetries + 1; attempt++) {
+            throttle(cfg);
+            try {
+                return doOnce(cfg, url, system, messages, maxTokens, timeout, extraBody);
+            } catch (AiConfigException e) {
+                throw e; // 密钥无效/配置类错误，不重试
+            } catch (HttpErrorException e) {
+                last = e;
+                if ((e.status >= 500 || e.status == 429) && attempt <= maxRetries) {
+                    log.warn("AI 调用失败（第 {}/{} 次）：{}，{}ms 后重试",
+                            attempt, maxRetries + 1, e.getMessage(), RETRY_BACKOFF_MS);
+                    sleep(RETRY_BACKOFF_MS);
+                    continue;
                 }
+                break; // 其余 HTTP 错误不再重试
+            } catch (IOException e) {
+                last = e;
+                log.info("AI 网关连接失败：{}", e.getMessage());
+                break; // 连接层失败不重试
             }
         }
-        throw new AiCallException("AI 调用失败："
-                + (last == null ? "无可用线路" : last.getMessage()), last);
+        throw new AiCallException("AI 调用失败：" + last.getMessage(), last);
     }
 
     /** 真正发一次请求；非 2xx 按状态分类抛异常 */
-    private JsonNode doOnce(UserConfig cfg, String url, String hostHeader, String system,
+    private JsonNode doOnce(UserConfig cfg, String url, String system,
                             List<Map<String, Object>> messages, int maxTokens, int timeout,
                             Map<String, Object> extraBody)
             throws IOException {
-        HttpURLConnection conn = RelayConnection.open(url);
+        HttpURLConnection conn = (HttpURLConnection) new java.net.URL(url).openConnection();
         conn.setRequestMethod("POST");
         conn.setConnectTimeout(10_000);
         conn.setReadTimeout(timeout);
@@ -348,11 +257,6 @@ public class AiGatewayClient {
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("x-api-key", cfg.getAiApiKey());
         conn.setRequestProperty("anthropic-version", "2023-06-01");
-        if (hostHeader != null) {
-            // 隧道线路：连接地址是回环槽位，但网关按 Host 头路由，必须写回真实域名
-            // （依赖 JVM 参数 -Dsun.net.http.allowRestrictedHeaders=true，见 OdysseyApplication）
-            conn.setRequestProperty("Host", hostHeader);
-        }
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", cfg.getAiModel());
@@ -459,7 +363,6 @@ public class AiGatewayClient {
     /**
      * 连通性测试：向 {baseUrl}/v1/messages 发一次最小请求（max_tokens=64），
      * 根据网关返回判断配置是否可用。不抛异常，失败原因放入结果。
-     * 多线路按序尝试（直连 → 隧道），任一线路成功即为可用。
      *
      * @return ok=是否可用；message=人类可读说明（成功含模型回复与耗时）
      */
@@ -467,59 +370,52 @@ public class AiGatewayClient {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ok", false);
         long start = System.currentTimeMillis();
-        String lastMessage = "无可用线路";
-        for (Route route : candidateRoutes(baseUrl)) {
-            try {
-                HttpURLConnection conn = RelayConnection.open(
-                        trimEnd(route.base, '/') + "/v1/messages");
-                conn.setRequestMethod("POST");
-                conn.setConnectTimeout(5000);
-                conn.setReadTimeout(20000);
-                conn.setDoOutput(true);
-                conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("x-api-key", apiKey);
-                conn.setRequestProperty("anthropic-version", "2023-06-01");
-                if (route.hostHeader != null) {
-                    // 隧道线路按 Host 头路由，写回真实域名（同 doOnce，依赖 allowRestrictedHeaders）
-                    conn.setRequestProperty("Host", route.hostHeader);
-                }
+        String lastMessage;
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new java.net.URL(
+                    trimEnd(baseUrl, '/') + "/v1/messages").openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(20000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("x-api-key", apiKey);
+            conn.setRequestProperty("anthropic-version", "2023-06-01");
 
-                Map<String, Object> message = new LinkedHashMap<>();
-                message.put("role", "user");
-                message.put("content", "连通测试，请只回复：pong");
-                Map<String, Object> body = new LinkedHashMap<>();
-                body.put("model", model);
-                // 模型会先输出 thinking 块再输出 text 块，给足 token 保证有正文可回
-                body.put("max_tokens", 64);
-                body.put("messages", Collections.singletonList(message));
+            Map<String, Object> message = new LinkedHashMap<>();
+            message.put("role", "user");
+            message.put("content", "连通测试，请只回复：pong");
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("model", model);
+            // 模型会先输出 thinking 块再输出 text 块，给足 token 保证有正文可回
+            body.put("max_tokens", 64);
+            body.put("messages", Collections.singletonList(message));
 
-                try (OutputStream out = conn.getOutputStream()) {
-                    out.write(mapper.writeValueAsBytes(body));
-                }
-
-                int status = conn.getResponseCode();
-                String text = readStream(status >= 400 ? conn.getErrorStream() : conn.getInputStream());
-                JsonNode node = mapper.readTree(text == null || text.isEmpty() ? "{}" : text);
-
-                if (status >= 200 && status < 300) {
-                    long latency = System.currentTimeMillis() - start;
-                    String reply = firstText(node);
-                    result.put("ok", true);
-                    result.put("message", "连通正常（" + latency + " ms）"
-                            + (reply.isEmpty() ? "" : "，模型回复：" + reply));
-                    result.put("latency_ms", latency);
-                    break;
-                }
-                String detail = node.path("error").path("message").asText(
-                        node.path("message").asText(null));
-                lastMessage = "网关返回 HTTP " + status + (detail == null ? "" : "：" + detail);
-            } catch (Exception e) {
-                lastMessage = "连接失败：" + e.getMessage();
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(mapper.writeValueAsBytes(body));
             }
+
+            int status = conn.getResponseCode();
+            String text = readStream(status >= 400 ? conn.getErrorStream() : conn.getInputStream());
+            JsonNode node = mapper.readTree(text == null || text.isEmpty() ? "{}" : text);
+
+            if (status >= 200 && status < 300) {
+                long latency = System.currentTimeMillis() - start;
+                String reply = firstText(node);
+                result.put("ok", true);
+                result.put("message", "连通正常（" + latency + " ms）"
+                        + (reply.isEmpty() ? "" : "，模型回复：" + reply));
+                result.put("latency_ms", latency);
+                log.info("AI 连通性测试（{} {}）：{}", baseUrl, model, result.get("message"));
+                return result;
+            }
+            String detail = node.path("error").path("message").asText(
+                    node.path("message").asText(null));
+            lastMessage = "网关返回 HTTP " + status + (detail == null ? "" : "：" + detail);
+        } catch (Exception e) {
+            lastMessage = "连接失败：" + e.getMessage();
         }
-        if (!Boolean.TRUE.equals(result.get("ok"))) {
-            result.put("message", lastMessage);
-        }
+        result.put("message", lastMessage);
         log.info("AI 连通性测试（{} {}）：{}", baseUrl, model, result.get("message"));
         return result;
     }

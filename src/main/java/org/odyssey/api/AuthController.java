@@ -2,24 +2,19 @@ package org.odyssey.api;
 
 import org.odyssey.service.AuthService;
 import org.odyssey.service.JenkinsService;
-import org.odyssey.service.RelayService;
-import org.odyssey.service.TunnelService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.servlet.http.HttpServletRequest;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.HashMap;
@@ -41,15 +36,10 @@ public class AuthController {
 
     private final JenkinsService jenkinsService;
     private final AuthService authService;
-    private final TunnelService tunnelService;
-    private final RelayService relayService;
 
-    public AuthController(JenkinsService jenkinsService, AuthService authService,
-                          TunnelService tunnelService, RelayService relayService) {
+    public AuthController(JenkinsService jenkinsService, AuthService authService) {
         this.jenkinsService = jenkinsService;
         this.authService = authService;
-        this.tunnelService = tunnelService;
-        this.relayService = relayService;
     }
 
     @PostMapping("/login")
@@ -99,52 +89,6 @@ public class AuthController {
         result.put("user", authService.currentUser(request));
         result.put("name", authService.currentUserName(request));
         return ResponseEntity.ok(result);
-    }
-
-    // ---------- Jenkins 隧道（登录前初始化，见 TunnelService 类注释） ----------
-
-    /** 隧道状态：installed/online 为 SSH 槽位状态；relayOnline 为当前在线的中继代理用户列表 */
-    @GetMapping("/tunnel-status")
-    public ResponseEntity<?> tunnelStatus(@RequestParam String username) {
-        TunnelService.Status status = tunnelService.statusOf(username == null ? "" : username.trim());
-        Map<String, Object> result = new HashMap<>();
-        result.put("installed", status.installed);
-        result.put("online", status.online);
-        result.put("relayOnline", relayService.onlineAgents());
-        return ResponseEntity.ok(result);
-    }
-
-    /** 下载初始化脚本：分配槽位与中继令牌，返回可直接双击运行的 bat（可重复运行换新密钥与令牌） */
-    @GetMapping("/tunnel-script")
-    public ResponseEntity<byte[]> tunnelScript(@RequestParam String username, HttpServletRequest request) {
-        String user = username == null ? "" : username.trim();
-        try {
-            TunnelService.Enrollment enrollment = tunnelService.enroll(user);
-            String relayToken = relayService.issueToken(user);
-            log.info("为用户 {} 生成中继安装脚本（槽位 127.0.0.{}）", user, enrollment.getSlot());
-            String script = tunnelService.buildInitScript(enrollment, user,
-                    relayToken, serverBaseUrl(request));
-            return ResponseEntity.ok()
-                    .header(HttpHeaders.CONTENT_DISPOSITION,
-                            "attachment; filename=\"odyssey-relay-init.bat\"")
-                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
-                    .body(script.getBytes(StandardCharsets.US_ASCII));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body("{\"message\":\"用户名含非法字符\"}".getBytes(StandardCharsets.UTF_8));
-        }
-    }
-
-    /** 本应用对外访问地址（代理轮询目标）：scheme://host[:非缺省端口] */
-    private static String serverBaseUrl(HttpServletRequest request) {
-        StringBuilder sb = new StringBuilder()
-                .append(request.getScheme()).append("://").append(request.getServerName());
-        int port = request.getServerPort();
-        if (port != 80 && port != 443) {
-            sb.append(':').append(port);
-        }
-        return sb.toString();
     }
 
     private static ResponseCookie loginCookie(String token) {

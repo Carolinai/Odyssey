@@ -7,41 +7,7 @@ api('/api/auth/me').then(r => {
     document.getElementById('profile-name').textContent = r && (r.name || r.user) ? (r.name || r.user) : '未知';
     document.getElementById('profile-user').textContent = r && r.user ? r.user : '未知';
     currentUsername = r && r.user ? r.user : '';
-    refreshTunnelState();
 }).catch(() => { /* 401 已由 api() 统一跳登录页 */ });
-
-// ---- 本机连接（隧道） ----
-
-function refreshTunnelState() {
-    const el = document.getElementById('tunnel-state');
-    if (!currentUsername) {
-        el.textContent = '未知';
-        return;
-    }
-    api('/api/auth/tunnel-status?username=' + encodeURIComponent(currentUsername)).then(s => {
-        // 在线 = 主线路中继代理报到中，或兜底 SSH 隧道在线（隧道平时不跑，属常态）
-        const relayUp = Array.isArray(s.relayOnline) && s.relayOnline.indexOf(currentUsername) >= 0;
-        el.textContent = !s.installed ? '未安装（尚未下载过初始化脚本）'
-                : (s.online || relayUp) ? '在线' : '已安装，当前离线';
-    }).catch(() => {
-        el.textContent = '状态获取失败';
-    });
-}
-
-// 重新下载初始化脚本：服务端立即换新密钥（旧密钥作废、隧道断开），须提示用户马上运行
-document.getElementById('tunnel-redownload').addEventListener('click', () => {
-    if (!confirm('重新下载会立即作废旧密钥，当前隧道将断开，直到你在本机运行新脚本。确定继续吗？')) {
-        return;
-    }
-    const a = document.createElement('a');
-    a.href = '/api/auth/tunnel-script?username=' + encodeURIComponent(currentUsername);
-    a.download = 'odyssey-tunnel-init.bat';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    toast('已下载初始化脚本，请立即双击运行');
-    setTimeout(refreshTunnelState, 5000); // 稍后刷新状态（脚本运行后恢复在线）
-});
 
 // ---- 工单助手配置（个人） ----
 // 文本项 id ↔ 配置 JSON 字段（服务端 SnakeCase 命名）

@@ -43,7 +43,8 @@ public class OnesClient {
 
     private static final Logger log = LoggerFactory.getLogger(OnesClient.class);
 
-    /** ONES 站点与团队/项目标识（QDT 工单项目，当前固定；如迁移环境需同步修改） */
+    /** ONES 站点与团队/项目标识（QDT 工单项目，当前固定；如迁移环境需同步修改）。
+     *  直连：服务器已放行 10.10.191.213:80（2026-11 运维开通） */
     public static final String ONES_BASE_URL = "http://10.10.191.213/project";
     public static final String TEAM_UUID = "3HHnQbuG";
     public static final String PROJECT_UUID = "NfvccPP54SaDCYAS";
@@ -64,65 +65,11 @@ public class OnesClient {
 
     private final ObjectMapper mapper = new ObjectMapper();
 
-    /**
-     * 多线路：服务器出网受限，直连地址不可达时依次尝试：
-     * 1) 用户电脑的中继代理（RelayService，HTTP 轮询代发，主用）；
-     * 2) 用户电脑的 SSH 反向隧道（TunnelService 第二条转发 127.0.0.{槽位}:18082 → ONES，兜底）。
-     * 连接层失败自动换下一条线路；Cookie 类鉴权错误与线路无关，立即抛出。
-     */
-    private volatile String lastGoodBase;
-
-    /** 中继线路：协议头后的部分为代理代发的目标主机（端口缺省 80） */
-    static final String RELAY_BASE_URL = relayBaseOf(ONES_BASE_URL);
-
-    /** 由 http 线路地址推导中继线路地址：http://10.10.191.213/project → relay://10.10.191.213/project（路径必须保留） */
-    static String relayBaseOf(String httpBase) {
-        try {
-            java.net.URI u = java.net.URI.create(httpBase);
-            return "relay://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "") + u.getPath();
-        } catch (Exception e) {
-            return "relay://invalid";
-        }
-    }
-
-    /** 隧道线路参数：与 TunnelService 的转发配置一致（系统属性/环境变量可覆盖） */
-    private static final int TUNNEL_PORT = intProp("odyssey.tunnel.ones-listen-port", 18082);
-    private static final int TUNNEL_SLOT_MIN = intProp("odyssey.tunnel.slot-min", 2);
-    private static final int TUNNEL_SLOT_MAX = intProp("odyssey.tunnel.slot-max", 21);
-
-    /** 全线路失败后的重扫：轮数与轮间隔（覆盖 Wi-Fi 漫游导致的隧道断连窗口，实测最长约 60 秒） */
-    private static final int SWEEP_MAX = 7;
-    private static final long SWEEP_PAUSE_MS = 15_000;
     /** GraphQL 抖动重试参数：空结果视为可疑，短暂等待后重查（fetchTaskAttachmentsBatch 用） */
     private static final int SHAKE_RETRY_MAX = 4;
     private static final long SHAKE_RETRY_PAUSE_MS = 3_000;
 
     public OnesClient() {
-    }
-
-    private static int intProp(String key, int def) {
-        String env = System.getenv(key.toUpperCase().replace('.', '_').replace('-', '_'));
-        String v = System.getProperty(key, env);
-        try {
-            return v == null || v.trim().isEmpty() ? def : Integer.parseInt(v.trim());
-        } catch (NumberFormatException e) {
-            return def;
-        }
-    }
-
-    /** 全部候选线路：直连地址 → 中继代理 → 隧道回环线路；上次连通的线路置顶复用 */
-    private List<String> candidateBaseUrls() {
-        List<String> candidates = new ArrayList<>();
-        candidates.add(ONES_BASE_URL);
-        candidates.add(RELAY_BASE_URL);
-        for (int i = TUNNEL_SLOT_MIN; i <= TUNNEL_SLOT_MAX; i++) {
-            candidates.add("http://127.0.0." + i + ":" + TUNNEL_PORT + "/project");
-        }
-        if (lastGoodBase != null) {
-            candidates.remove(lastGoodBase);
-            candidates.add(0, lastGoodBase);
-        }
-        return candidates;
     }
 
     /** ONES 附件元数据（res/attachment 接口返回），url 为带签名的下载地址（有时效） */
@@ -191,57 +138,15 @@ public class OnesClient {
         }
     }
 
-    /** ONES 线路调用入口：基础地址轮换（工单/消息/附件元数据等 JSON 接口） */
+    /** ONES 线路调用入口：直连（工单/消息/附件元数据等 JSON 接口）；鉴权失败原样抛出，连接失败统一包装 */
     private <T> T forAnyBase(HttpCall<T> call) throws IOException {
-        return forAnyEndpoint(candidateBaseUrls(), call);
-    }
-
-    /**
-     * 多线路调用：连接层失败（IOException）换下一条线路；鉴权失败与线路无关，立即抛出。
-     *
-     * 全部线路扫完仍失败时，暂停 {@value #SWEEP_PAUSE_MS}ms 再扫一轮（最多 {@value #SWEEP_MAX} 轮）：
-     * 隧道客户端电脑是 Wi-Fi，网卡漫游会周期性掐断 SSH 长连接，启动脚本约 15 秒后自动重连，
-     * 这段断连窗口内的同步请求靠跨轮重试自愈，不必让整个同步失败。
-     */
-    private <T> T forAnyEndpoint(List<String> endpoints, HttpCall<T> call) throws IOException {
-        IOException primary = null;   // 直连主线路的错误（根因，优先报告）
-        IOException last = null;      // 最后一次失败（备用线路）
-        for (int sweep = 1; sweep <= SWEEP_MAX; sweep++) {
-            if (sweep > 1) {
-                log.info("ONES 全部线路暂不可用，{}ms 后重扫第 {} 轮（隧道自动重连中）", SWEEP_PAUSE_MS, sweep);
-                try {
-                    Thread.sleep(SWEEP_PAUSE_MS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
-            for (String base : endpoints) {
-                try {
-                    T result = call.run(base);
-                    lastGoodBase = base;
-                    return result;
-                } catch (OnesAuthException e) {
-                    throw e;
-                } catch (IOException e) {
-                    if (primary == null) {
-                        primary = e;
-                    }
-                    if (last != e) {
-                        log.info("ONES 线路 {} 不可用，尝试下一条：{}", base, e.getMessage());
-                    }
-                    last = e;
-                }
-            }
+        try {
+            return call.run(ONES_BASE_URL);
+        } catch (OnesAuthException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new IOException("ONES 不可达：" + e.getMessage(), e);
         }
-        if (primary == null) {
-            throw new IOException("无可用的 ONES 线路");
-        }
-        // 全部轮次失败：报告主线路错误并附线路提示（否则只显示最后一个候选的
-        // "Connection refused"，掩盖「直连不通 + 中继/隧道均未在线」的真实情况）
-        throw new IOException("ONES 不可达（" + primary.getMessage()
-                + "），中继代理与隧道线路也均未在线。请在可访问 ONES 的电脑上重新运行隧道初始化脚本"
-                + "（安装中继代理）", primary);
     }
 
     private interface HttpCall<T> {
@@ -373,28 +278,16 @@ public class OnesClient {
         return result;
     }
 
-    /** 按 url 下载附件二进制（签名地址按线路改写后逐线路尝试：直连 → 中继 → 隧道） */
+    /** 按 url 下载附件二进制（签名地址直连下载） */
     public byte[] downloadFile(String cookie, String signedUrl) throws IOException {
-        java.net.URI u = java.net.URI.create(signedUrl);
-        String hostPort = u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "");
-        String pathAndQuery = u.getRawPath()
-                + (u.getRawQuery() == null ? "" : "?" + u.getRawQuery());
-        List<String> endpoints = new ArrayList<>();
-        endpoints.add("http://" + hostPort + pathAndQuery);
-        endpoints.add("relay://" + hostPort + pathAndQuery);
-        for (int i = TUNNEL_SLOT_MIN; i <= TUNNEL_SLOT_MAX; i++) {
-            endpoints.add("http://127.0.0." + i + ":" + TUNNEL_PORT + pathAndQuery);
+        HttpURLConnection conn = openConnection(signedUrl, cookie);
+        conn.setRequestMethod("GET");
+        int status = conn.getResponseCode();
+        byte[] bytes = readBytes(status >= 400 ? conn.getErrorStream() : conn.getInputStream());
+        if (status >= 400) {
+            throw new IOException("ONES 附件下载失败：HTTP " + status + "，" + abbreviate(new String(bytes, StandardCharsets.UTF_8)));
         }
-        return forAnyEndpoint(endpoints, url -> {
-            HttpURLConnection conn = openConnection(url, cookie);
-            conn.setRequestMethod("GET");
-            int status = conn.getResponseCode();
-            byte[] bytes = readBytes(status >= 400 ? conn.getErrorStream() : conn.getInputStream());
-            if (status >= 400) {
-                throw new IOException("ONES 附件下载失败：HTTP " + status + "，" + abbreviate(new String(bytes, StandardCharsets.UTF_8)));
-            }
-            return bytes;
-        });
+        return bytes;
     }
 
     /** 拉取团队全部用户（uuid → 姓名），供评论/流转历史的操作人解析 */
@@ -585,9 +478,7 @@ public class OnesClient {
     }
 
     private HttpURLConnection openConnection(String url, String cookie) throws IOException {
-        // RelayConnection.open：http 开头直连，relay:// 开头经中继代理，其余逻辑一致
-        HttpURLConnection conn = RelayConnection.open(url);
-        // 连接超时取短值：不可达线路快速失败换下一条（正常连接 <1ms，隧道为回环）
+        HttpURLConnection conn = (HttpURLConnection) new java.net.URL(url).openConnection();
         conn.setConnectTimeout(3_000);
         conn.setReadTimeout(60_000);
         conn.setRequestProperty("Cookie", requireCookie(cookie));

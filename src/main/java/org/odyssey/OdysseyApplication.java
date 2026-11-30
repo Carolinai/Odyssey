@@ -14,9 +14,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class OdysseyApplication {
 
     public static void main(String[] args) {
-        // AI 网关按 Host 头路由（虚拟主机）：走用户隧道（127.0.0.{槽位}:18083）时需改写 Host 头，
-        // HttpURLConnection 默认禁止该受限头，这里对整个服务端应用放开（仅我们自己的出站调用）
-        System.setProperty("sun.net.http.allowRestrictedHeaders", "true");
         SpringApplication.run(OdysseyApplication.class, args);
     }
 }

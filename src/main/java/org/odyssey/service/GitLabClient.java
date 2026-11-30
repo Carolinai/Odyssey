@@ -309,7 +309,7 @@ public class GitLabClient {
 
     /** 原文 GET（raw 文件接口用）：404 返回 null，401/403 抛配置异常，其余 >=400 抛 IOException */
     private String getRaw(GlobalConfig cfg, String url) throws IOException {
-        HttpURLConnection conn = RelayConnection.open(url);
+        HttpURLConnection conn = (HttpURLConnection) new java.net.URL(url).openConnection();
         conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
         conn.setReadTimeout(READ_TIMEOUT_MS);
         conn.setRequestMethod("GET");

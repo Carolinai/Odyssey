@@ -61,6 +61,13 @@
             <input id="ucfg-ai-api-key" type="password" autocomplete="new-password" placeholder="网关分配的 API Key">
             <button class="icon-btn" type="button" data-reveal="ucfg-ai-api-key">显示</button>
         </div>
+        <p class="page-hint" style="margin-top: -6px;">
+            <strong>Key 申请流程</strong>：① 打开 <a href="http://aikeyhub.gateway.mdzy/portal/keys.php" target="_blank">AIKeyHub 控制台</a>，
+            用域账号登录（需邮箱验证码）；② 点「创建Key」，类型必须选
+            <strong>「系统服务器专用虚拟Key」</strong>；③ 系统名称填 Odyssey，服务器 IP 每行填一个：<code>10.0.106.110</code>（Odyssey 生产服务器），
+            协议选「无限制」；④ 创建后把 <code>akh-</code> 开头的 Key 粘贴到上方「AI API Key」。
+            ⚠️ 普通的「用户虚拟Key」绑定的是你电脑的 IP，Odyssey 服务器调用会被拒绝（403），请勿使用。
+        </p>
         <div class="form-row">
             <label for="ucfg-ai-model">AI 模型名</label>
             <input id="ucfg-ai-model" type="text" placeholder="如 glm-5.3-flash">
@@ -108,25 +115,6 @@
             <input id="ucfg-insight-auto" type="checkbox" style="flex: 0 0 auto;">
             <span style="font-size: 13px; color: #555;">工单同步完成后自动提炼「解决经验」（供看板参考与后续问答使用）</span>
         </div>
-    </div>
-
-    <div class="form-section">
-        <h2>本机连接（隧道）</h2>
-        <p class="page-hint">
-            服务器访问部分内网资源（Jenkins 校验、ONES 数据、AI 网关）需经由你电脑建立的加密反向隧道；
-            隧道脚本升级（如新增转发通道）后需重新下载并运行初始化脚本。
-        </p>
-        <div class="form-row">
-            <label>连接状态</label>
-            <span id="tunnel-state">加载中…</span>
-        </div>
-        <div class="form-row">
-            <label>初始化脚本</label>
-            <button id="tunnel-redownload" class="icon-btn" type="button" style="flex: 0 0 auto;">重新下载初始化脚本</button>
-        </div>
-        <p class="page-hint" style="margin-top: -6px;">
-            注意：重新下载会立即作废旧密钥（当前隧道将断开），下载后请<strong>马上</strong>双击运行新脚本。
-        </p>
     </div>
 
     <div class="action-bar">
