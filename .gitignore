@@ -46,6 +46,8 @@ build/
 .claude/
 # 本地 mvn 构建日志
 mvn-*.log
+# 一次性导出的敏感数据（中继令牌清单等）
+relay-agents-backup.json
 ### deploy-mcp ###
 node_modules/
 .superpowers/
