@@ -64,7 +64,7 @@ class AiGatewayClientTest {
     private void startGateway(int intervalMs, String... entries) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         AtomicInteger idx = new AtomicInteger();
-        server.createContext("/v1/messages", exchange -> {
+        com.sun.net.httpserver.HttpHandler handler = exchange -> {
             hits.incrementAndGet();
             try (InputStream in = exchange.getRequestBody();
                  ByteArrayOutputStream buf = new ByteArrayOutputStream()) {
@@ -82,7 +82,9 @@ class AiGatewayClientTest {
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(body);
             }
-        });
+        };
+        server.createContext("/v1/messages", handler);
+        server.createContext("/v1/embeddings", handler); // 语义嵌入端点（issue 27）走同一套应答
         server.start();
 
         UserConfig c = new UserConfig();
@@ -198,5 +200,46 @@ class AiGatewayClientTest {
         client.chat(TEST_USER, null, "问题", 64);
         JsonNode body = new ObjectMapper().readTree(lastBody);
         assertTrue(body.path("messages").get(0).path("content").isTextual(), "不带图时 content 应为字符串");
+    }
+
+    // ---- 批量嵌入（issue 27 语义检索） ----
+
+    @Test
+    void embedBatch按index归位并携带模型与Bearer头() throws IOException {
+        // 故意乱序返回，验证按 index 归位
+        startGateway(0, "200:{\"data\":[{\"index\":1,\"embedding\":[0.5,0.25]},"
+                + "{\"index\":0,\"embedding\":[1.0,-2.0]}]}");
+        float[][] out = client.embedBatch(TEST_USER, java.util.Arrays.asList("文本A", "文本B"));
+
+        assertEquals(2, out.length);
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new float[]{1.0f, -2.0f}, out[0]);
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new float[]{0.5f, 0.25f}, out[1]);
+        JsonNode body = new ObjectMapper().readTree(lastBody);
+        assertEquals(AiGatewayClient.EMBEDDING_MODEL, body.path("model").asText());
+        assertEquals("文本A", body.path("input").get(0).asText());
+    }
+
+    @Test
+    void embedBatch响应缺向量时抛AiCallException() throws IOException {
+        // 两条输入只回一条向量 → 缺第 1 项
+        startGateway(0, "200:{\"data\":[{\"index\":0,\"embedding\":[1.0]}]}");
+        AiGatewayClient.AiCallException e = assertThrows(AiGatewayClient.AiCallException.class,
+                () -> client.embedBatch(TEST_USER, java.util.Arrays.asList("a", "b")));
+        assertTrue(e.getMessage().contains("缺少第 1 项"));
+    }
+
+    @Test
+    void embedBatchHttp错误抛AiCallException() throws IOException {
+        startGateway(0, "500:{\"error\":{\"message\":\"嵌入服务不可用\"}}");
+        AiGatewayClient.AiCallException e = assertThrows(AiGatewayClient.AiCallException.class,
+                () -> client.embedBatch(TEST_USER, java.util.Collections.singletonList("a")));
+        assertTrue(e.getMessage().contains("HTTP 500"));
+    }
+
+    @Test
+    void embedBatch配置缺失抛AiConfigException() {
+        AiGatewayClient.AiConfigException e = assertThrows(AiGatewayClient.AiConfigException.class,
+                () -> client.embedBatch(TEST_USER, java.util.Collections.singletonList("a")));
+        assertTrue(e.getMessage().contains("AI 配置不完整"));
     }
 }

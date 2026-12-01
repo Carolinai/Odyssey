@@ -79,7 +79,10 @@ class TicketSyncServiceTest {
                 new TicketImageStore(tempDir, new OnesClient()), new OnesClient(),
                 taskExecutor);
         return new TicketSyncService(client, store, configStore, globalConfigStore,
-                taskExecutor, insightService, preRepairService);
+                taskExecutor, insightService, preRepairService,
+                new SemanticIndexService(store,
+                        new org.odyssey.store.EmbeddingStore(jdbc),
+                        new AiGatewayClient(configStore)));
     }
 
     // ---- 假客户端 ----

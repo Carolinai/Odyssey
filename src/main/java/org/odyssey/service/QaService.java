@@ -53,6 +53,10 @@ public class QaService {
     private static final int TITLE_MAX = 30;
     /** 回答 max_tokens */
     private static final int CHAT_MAX_TOKENS = 2048;
+    /** 语义检索相似度阈值（1536 维嵌入；低于此视为不相关，防噪声） */
+    private static final double SEMANTIC_MIN_SIMILARITY = 0.40;
+    /** 语义检索取的相似工单上限 */
+    private static final int SEMANTIC_TOP_K = 8;
 
     /** 工单号信号：#380933 或裸数字（4-7 位，避免误匹配年份等短数字） */
     private static final Pattern TICKET_NUMBER = Pattern.compile("#?(\\d{4,7})");
@@ -87,12 +91,14 @@ public class QaService {
     private final UserConfigStore userConfigStore;
     private final TicketImageStore imageStore;
     private final OnesClient onesClient;
+    private final org.odyssey.store.EmbeddingStore embeddingStore;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public QaService(ChatStore chatStore, TicketStore ticketStore,
                      EnvironmentStore environmentStore, InsightStore insightStore,
                      AiGatewayClient ai, UserConfigStore userConfigStore,
-                     TicketImageStore imageStore, OnesClient onesClient) {
+                     TicketImageStore imageStore, OnesClient onesClient,
+                     org.odyssey.store.EmbeddingStore embeddingStore) {
         this.chatStore = chatStore;
         this.ticketStore = ticketStore;
         this.environmentStore = environmentStore;
@@ -101,6 +107,7 @@ public class QaService {
         this.userConfigStore = userConfigStore;
         this.imageStore = imageStore;
         this.onesClient = onesClient;
+        this.embeddingStore = embeddingStore;
     }
 
     /**
@@ -125,7 +132,7 @@ public class QaService {
         chatStore.insertMessage(sessionId, "user", question, null);
 
         // 1. 检索命中工单
-        List<Map<String, Object>> hits = hitTickets(question);
+        List<Map<String, Object>> hits = hitTickets(user, question);
         List<String> refs = new ArrayList<>();
         for (Map<String, Object> t : hits) {
             refs.add(String.valueOf(t.get("uuid")));
@@ -168,9 +175,9 @@ public class QaService {
 
     /**
      * 从问题提取信号并检索命中工单（去重，上限 {@link #MAX_HIT_TICKETS}）：
-     * 工单号 → 客户名（环境主键/别名）→ 产品线 → 状态 → 关键词模糊。
+     * 工单号 → 客户名（环境主键/别名）→ 产品线 → 状态 → 语义（用户个人 AI 配置嵌入）→ 关键词模糊。
      */
-    private List<Map<String, Object>> hitTickets(String question) {
+    private List<Map<String, Object>> hitTickets(String user, String question) {
         Map<String, Map<String, Object>> hits = new LinkedHashMap<>();
 
         // 1) 工单号（#开头或裸数字）
@@ -213,13 +220,72 @@ public class QaService {
             putAll(hits, ticketStore.searchByStatus(category, MAX_HIT_TICKETS));
         }
 
-        // 5) 关键词兜底：问题全文模糊匹配标题/描述/评论/经验（有明确命中时跳过，防噪声）
+        // 5) 语义检索兜底（issue 27）：问题向量 vs 全库余弦，措辞不同也能按语义命中
+        //    （如「飞书不能收到通知」命中「飞书收不到系统推送的通知」）；网关不可用/未配置时
+        //    退回原关键词全文模糊
+        if (hits.isEmpty() && searchSemantic(user, question, hits)) {
+            return new ArrayList<>(hits.values());
+        }
+
+        // 6) 关键词兜底：问题全文模糊匹配标题/描述/评论/经验（语义不可用时的最后防线，防噪声）
         String keyword = question.replaceAll("\\s+", " ").trim();
         if (hits.isEmpty() && keyword.length() >= 4 && keyword.length() <= 50) {
             putAll(hits, ticketStore.searchKeyword(keyword, MAX_HIT_TICKETS));
         }
 
         return new ArrayList<>(hits.values());
+    }
+
+    /**
+     * 语义检索（issue 27）：问题文本嵌入后与全库向量算余弦相似度，取 top-K 且不低于阈值。
+     * AI 未配置/网关失败/索引为空时返回 false（调用方退回关键词兜底）；命中追加进 hits。
+     */
+    private boolean searchSemantic(String user, String question, Map<String, Map<String, Object>> hits) {
+        Map<String, float[]> vectors = embeddingStore.all();
+        if (vectors.isEmpty()) {
+            return false;
+        }
+        float[] query;
+        try {
+            query = ai.embedBatch(user, java.util.Collections.singletonList(
+                    question.replaceAll("\\s+", " ").trim()))[0];
+        } catch (Exception e) {
+            log.info("语义检索不可用，退回关键词兜底：{}", e.getMessage());
+            return false;
+        }
+        // uuid → 相似度，按相似度倒序取 top-K
+        List<Map.Entry<String, Double>> scored = new ArrayList<>();
+        for (Map.Entry<String, float[]> e : vectors.entrySet()) {
+            double sim = cosine(query, e.getValue());
+            if (sim >= SEMANTIC_MIN_SIMILARITY) {
+                scored.add(new java.util.AbstractMap.SimpleEntry<>(e.getKey(), sim));
+            }
+        }
+        scored.sort((a, b) -> Double.compare(b.getValue(), a.getValue()));
+        for (int i = 0; i < Math.min(SEMANTIC_TOP_K, scored.size()); i++) {
+            Map<String, Object> t = ticketStore.findByUuid(scored.get(i).getKey());
+            if (t != null) {
+                hits.put(String.valueOf(t.get("uuid")), t);
+            }
+        }
+        return !hits.isEmpty();
+    }
+
+    /** 余弦相似度（维度不一致视为不相关，防模型混用）；包级可见供单测 */
+    static double cosine(float[] a, float[] b) {
+        if (a.length != b.length || a.length == 0) {
+            return -1;
+        }
+        double dot = 0, normA = 0, normB = 0;
+        for (int i = 0; i < a.length; i++) {
+            dot += (double) a[i] * b[i];
+            normA += (double) a[i] * a[i];
+            normB += (double) b[i] * b[i];
+        }
+        if (normA == 0 || normB == 0) {
+            return -1;
+        }
+        return dot / (Math.sqrt(normA) * Math.sqrt(normB));
     }
 
     private static String statusCategory(String question) {

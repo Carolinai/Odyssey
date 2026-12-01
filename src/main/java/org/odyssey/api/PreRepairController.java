@@ -58,6 +58,7 @@ public class PreRepairController {
     @GetMapping
     public Map<String, Object> list(@RequestParam(required = false) String ticket_uuid,
                                     @RequestParam(defaultValue = "50") int limit) {
+        service.failStalePending(); // 孤儿 pending 兜底：任务行创建被打断的记录及时标 failed
         List<Map<String, Object>> rows = ticket_uuid == null || ticket_uuid.isEmpty()
                 ? store.listRecentRich(Math.max(1, Math.min(limit, 200)))
                 : store.listByTicketRich(ticket_uuid);

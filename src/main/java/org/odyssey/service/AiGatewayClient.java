@@ -360,6 +360,65 @@ public class AiGatewayClient {
         return m;
     }
 
+    /** 语义检索默认嵌入模型（网关已验证 text-embedding-3-small / 1536 维批量可用，issue 27） */
+    public static final String EMBEDDING_MODEL = "text-embedding-3-small";
+
+    /**
+     * 批量文本嵌入（issue 27 语义检索）：POST {base}/v1/embeddings（OpenAI 兼容格式），
+     * 返回与输入顺序一一对应的向量数组（按响应 index 归位）。沿用个人配置的超时与限速；
+     * 失败抛 AiCallException / AiConfigException，调用方决定降级方式。
+     */
+    public float[][] embedBatch(String user, List<String> texts) {
+        UserConfig cfg = requireConfig(user);
+        String url = trimEnd(cfg.getAiBaseUrl(), '/') + "/v1/embeddings";
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", EMBEDDING_MODEL);
+        body.put("input", texts);
+        throttle(cfg);
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new java.net.URL(url).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(10_000);
+            conn.setReadTimeout(of(cfg.getAiTimeoutMs(), DEF_TIMEOUT_MS));
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Authorization", "Bearer " + cfg.getAiApiKey());
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(mapper.writeValueAsBytes(body));
+            }
+            int status = conn.getResponseCode();
+            String text = readStream(status >= 400 ? conn.getErrorStream() : conn.getInputStream());
+            if (status >= 400) {
+                throw new AiCallException("嵌入调用失败（HTTP " + status + "）："
+                        + (text == null ? "" : text.length() > 200 ? text.substring(0, 200) : text));
+            }
+            JsonNode resp = parseOrEmpty(text);
+            float[][] result = new float[texts.size()][];
+            for (JsonNode item : resp.path("data")) {
+                int index = item.path("index").asInt(-1);
+                JsonNode arr = item.path("embedding");
+                if (index < 0 || index >= result.length || !arr.isArray()) {
+                    throw new AiCallException("嵌入响应格式异常：index=" + index);
+                }
+                float[] v = new float[arr.size()];
+                for (int i = 0; i < arr.size(); i++) {
+                    v[i] = (float) arr.get(i).asDouble();
+                }
+                result[index] = v;
+            }
+            for (int i = 0; i < result.length; i++) {
+                if (result[i] == null) {
+                    throw new AiCallException("嵌入响应缺少第 " + i + " 项向量");
+                }
+            }
+            return result;
+        } catch (AiCallException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new AiCallException("嵌入调用失败：" + e.getMessage(), e);
+        }
+    }
+
     /**
      * 连通性测试：向 {baseUrl}/v1/messages 发一次最小请求（max_tokens=64），
      * 根据网关返回判断配置是否可用。不抛异常，失败原因放入结果。

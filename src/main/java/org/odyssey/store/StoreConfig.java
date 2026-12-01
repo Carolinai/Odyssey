@@ -86,10 +86,11 @@ public class StoreConfig {
         SQLiteDataSource ds = new SQLiteDataSource();
         ds.setUrl("jdbc:sqlite:" + dataRoot.resolve("odyssey.db"));
         // WAL 模式：写事务进行时读不阻塞（全量同步落库期间页面查询不再受影响）；
-        // busy_timeout：仍遇锁时等待最多 10 秒而非直接报 SQLITE_BUSY
+        // busy_timeout：仍遇锁时等待最多 30 秒而非直接报 SQLITE_BUSY
+        // （生产实发：预修复单生成期间写锁竞争，10 秒不够排队等待，多接口连环 500）
         SQLiteConfig config = new SQLiteConfig();
         config.setJournalMode(SQLiteConfig.JournalMode.WAL);
-        config.setBusyTimeout(10_000);
+        config.setBusyTimeout(30_000);
         ds.setConfig(config);
         return ds;
     }
@@ -103,5 +104,11 @@ public class StoreConfig {
     @Bean
     public TicketSchemaInitializer ticketSchemaInitializer(JdbcTemplate jdbcTemplate) {
         return new TicketSchemaInitializer(jdbcTemplate);
+    }
+
+    /** 工单语义检索向量存储（issue 27，表结构由 TicketSchemaInitializer 建好） */
+    @Bean
+    public EmbeddingStore embeddingStore(JdbcTemplate jdbcTemplate) {
+        return new EmbeddingStore(jdbcTemplate);
     }
 }

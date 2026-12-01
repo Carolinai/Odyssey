@@ -238,6 +238,15 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
                     "content_md TEXT," +
                     "refs_json TEXT," +
                     "created_at INTEGER)",
-            "CREATE INDEX IF NOT EXISTS idx_chat_message_session ON chat_message(session_id)"
+            "CREATE INDEX IF NOT EXISTS idx_chat_message_session ON chat_message(session_id)",
+
+            // 工单语义检索向量（issue 27）：float[] 按 BLOB 存，model+dims 记录嵌入模型，
+            // 模型或维度不一致时重嵌；量级小，检索时内存暴力余弦
+            "CREATE TABLE IF NOT EXISTS ticket_embedding (" +
+                    "ticket_uuid TEXT PRIMARY KEY," +
+                    "model TEXT NOT NULL," +
+                    "dims INTEGER NOT NULL," +
+                    "vector BLOB NOT NULL," +
+                    "embedded_at INTEGER)"
     };
 }

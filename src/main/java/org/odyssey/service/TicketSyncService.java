@@ -67,13 +67,15 @@ public class TicketSyncService {
     private final TaskExecutor taskExecutor;
     private final InsightService insightService;
     private final PreRepairService preRepairService;
+    private final SemanticIndexService semanticIndexService;
     private final ObjectMapper mapper = new ObjectMapper();
 
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     public TicketSyncService(OnesClient onesClient, TicketStore store, UserConfigStore configStore,
                              GlobalConfigStore globalConfigStore, TaskExecutor taskExecutor,
-                             InsightService insightService, PreRepairService preRepairService) {
+                             InsightService insightService, PreRepairService preRepairService,
+                             SemanticIndexService semanticIndexService) {
         this.onesClient = onesClient;
         this.store = store;
         this.configStore = configStore;
@@ -81,6 +83,7 @@ public class TicketSyncService {
         this.taskExecutor = taskExecutor;
         this.insightService = insightService;
         this.preRepairService = preRepairService;
+        this.semanticIndexService = semanticIndexService;
     }
 
     /**
@@ -259,6 +262,12 @@ public class TicketSyncService {
                             taskId, targets.size(), syncUser);
                 }
             }
+
+            // 7. 语义检索索引联动（issue 27）：同步后增量补齐工单向量（无开关，任务体内部
+            //    对 AI 未配置 no-op，单批失败跳过下轮重试），问答检索的语义档依赖此索引
+            long semanticTaskId = taskExecutor.submit("embedding_index", null, syncUser,
+                    ctx -> semanticIndexService.indexOutdated(ctx, syncUser));
+            log.info("同步完成，已提交语义索引任务 {}（user={}）", semanticTaskId, syncUser);
         } catch (Exception e) {
             // 失败：不动水位（下次增量重试同窗口），记录失败原因供页面提示
             String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();

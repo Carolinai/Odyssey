@@ -85,6 +85,16 @@ public class PreRepairStore {
                 error, System.currentTimeMillis(), id);
     }
 
+    /**
+     * 孤儿 pending 兜底：start() 在插入记录后、任务行创建前被数据库锁超时打断时，
+     * 记录永远停在 pending（页面一直转圈）。超龄 pending 一律标 failed，返回清理条数。
+     */
+    public int failStalePending(long staleBefore, String error) {
+        return jdbc.update("UPDATE pre_repair SET status = 'failed', error = ?, finished_at = ?"
+                        + " WHERE status = 'pending' AND created_at < ?",
+                error, System.currentTimeMillis(), staleBefore);
+    }
+
     /** 降级模式回填手动粘贴的 commit 列表 */
     public void savePasteCommits(long id, String pasteCommits) {
         jdbc.update("UPDATE pre_repair SET paste_commits = ? WHERE id = ?", pasteCommits, id);

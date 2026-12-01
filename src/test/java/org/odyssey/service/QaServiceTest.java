@@ -43,7 +43,11 @@ class QaServiceTest {
     private static class FakeAi extends AiGatewayClient {
         final List<String> systems = new java.util.ArrayList<>();
         final List<String> prompts = new java.util.ArrayList<>();
+        final List<List<String>> embedInputs = new java.util.ArrayList<>();
+        /** embedBatch 的固定应答（按请求顺序消费） */
+        final java.util.Deque<float[]> embedReplies = new java.util.ArrayDeque<>();
         RuntimeException fail = null;
+        RuntimeException embedFail = null;
 
         FakeAi(UserConfigStore configStore) {
             super(configStore);
@@ -59,6 +63,19 @@ class QaServiceTest {
             prompts.add(userText);
             return "fake-回答";
         }
+
+        @Override
+        public float[][] embedBatch(String user, List<String> texts) {
+            if (embedFail != null) {
+                throw embedFail;
+            }
+            embedInputs.add(texts);
+            float[] reply = embedReplies.poll();
+            if (reply == null) {
+                throw new IllegalStateException("测试未准备嵌入应答");
+            }
+            return new float[][]{reply};
+        }
     }
 
     private QaService newService() {
@@ -66,7 +83,8 @@ class QaServiceTest {
         return new QaService(chatStore, new TicketStore(jdbc),
                 new EnvironmentStore(tempDir.resolve("envs")), new InsightStore(jdbc),
                 ai, userConfigStore,
-                new TicketImageStore(tempDir, new OnesClient()), new OnesClient());
+                new TicketImageStore(tempDir, new OnesClient()), new OnesClient(),
+                new org.odyssey.store.EmbeddingStore(jdbc));
     }
 
     @BeforeEach
@@ -216,5 +234,71 @@ class QaServiceTest {
         String title = String.valueOf(chatStore.findSession(s).get("title"));
         assertTrue(title.contains("张三公司"), "标题取自首条提问");
         assertTrue(title.length() <= 31, "标题截断到 30 字");
+    }
+
+    // ---- 语义检索（issue 27） ----
+
+    /** 给工单落一条向量（模拟已完成语义索引） */
+    private void embedTicket(String uuid, float[] vector) {
+        new org.odyssey.store.EmbeddingStore(jdbc)
+                .upsert(uuid, AiGatewayClient.EMBEDDING_MODEL, vector);
+    }
+
+    @Test
+    void 语义命中_措辞不同也能检索到() {
+        insertTicket("t9", 380500, "飞书收不到系统推送的通知",
+                "用户反馈飞书应用的消息提醒一直不来，重新登录后恢复", "张三公司", null, null);
+
+        QaService service = newService();
+        // 工单向量 [1,0]，问题向量 [0.9,0.1] → 余弦 ≈ 0.993 ≥ 阈值
+        embedTicket("t9", new float[]{1, 0});
+        ai.embedReplies.add(new float[]{0.9f, 0.1f});
+        long s = chatStore.createSession(USER, null);
+        Map<String, Object> answer = service.ask(USER, s, "为什么消息提醒一直不来");
+
+        // 问题不含工单号/客户/产品线/状态等词面信号，仅语义命中
+        assertEquals(Collections.singletonList("t9"), answer.get("refs"));
+        assertTrue(String.valueOf(ai.prompts.get(0)).contains("飞书收不到系统推送的通知"),
+                "语料应含语义命中的工单");
+        assertEquals(1, ai.embedInputs.size(), "问题应被嵌入一次");
+        assertTrue(ai.embedInputs.get(0).get(0).contains("消息提醒"), "嵌入输入应为问题文本");
+    }
+
+    @Test
+    void 语义低于阈值_退关键词不误命中() {
+        insertTicket("t10", 380501, "打印格式错位", "描述", "张三公司", null, null);
+
+        QaService service = newService();
+        embedTicket("t10", new float[]{1, 0});
+        ai.embedReplies.add(new float[]{0, 1}); // 余弦 = 0，低于阈值
+        long s = chatStore.createSession(USER, null);
+        Map<String, Object> answer = service.ask(USER, s, "今天天气怎么样呀");
+
+        assertTrue(((List<?>) answer.get("refs")).isEmpty(),
+                "相似度低于阈值应视为不相关，退关键词后仍无命中");
+        assertEquals("fake-回答", answer.get("content_md"));
+    }
+
+    @Test
+    void 嵌入网关失败_退关键词_提问不受影响() {
+        insertTicket("t11", 380502, "打印格式错位", "描述", "张三公司", null, null);
+
+        QaService service = newService();
+        ai.embedFail = new RuntimeException("嵌入网关超时");
+        long s = chatStore.createSession(USER, null);
+        Map<String, Object> answer = service.ask(USER, s, "完全不相关的问题内容呀");
+
+        assertEquals("fake-回答", answer.get("content_md"), "嵌入失败应降级而非让提问报错");
+        assertTrue(((List<?>) answer.get("refs")).isEmpty(), "降级后关键词无命中，refs 为空");
+    }
+
+    @Test
+    void 余弦相似度计算() {
+        assertEquals(1.0, QaService.cosine(new float[]{1, 2, 3}, new float[]{1, 2, 3}), 1e-9);
+        assertEquals(0.0, QaService.cosine(new float[]{1, 0}, new float[]{0, 1}), 1e-9);
+        assertEquals(-1.0, QaService.cosine(new float[]{1, 0}, new float[]{1, 0, 0}), 1e-9,
+                "维度不一致视为不相关");
+        assertEquals(-1.0, QaService.cosine(new float[]{0, 0}, new float[]{1, 0}), 1e-9,
+                "零向量视为不相关");
     }
 }

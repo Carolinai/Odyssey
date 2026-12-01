@@ -50,6 +50,8 @@ public class PreRepairService {
 
     /** 基准分支缺省值（spec §3.3：默认与 dev 对比，可指定） */
     public static final String DEFAULT_BASE_BRANCH = "dev";
+    /** 孤儿 pending 判定时限：生成实际耗时远低于 30 分钟，超龄即认定任务行创建被打断 */
+    private static final long PENDING_STALE_MS = 30 * 60 * 1000L;
 
     /** 单次 AI 调用 max_tokens（预修复单正文较长） */
     private static final int CHAT_MAX_TOKENS = 4096;
@@ -156,6 +158,7 @@ public class PreRepairService {
      * @param pasteCommits 非 null/非空时走 paste 降级模式（用户手动粘贴的 commit 列表）
      */
     public long start(String user, String ticketUuid, String baseBranch, String pasteCommits) {
+        failStalePending();
         Map<String, Object> ticket = ticketStore.findByUuid(ticketUuid);
         if (ticket == null) {
             throw new IllegalArgumentException("工单不存在或尚未同步：" + ticketUuid);
@@ -170,6 +173,19 @@ public class PreRepairService {
         params.put("ticket_number", number);
         taskExecutor.submit("pre_repair", params, user, ctx -> run(ctx, user, id, baseBranch));
         return id;
+    }
+
+    /**
+     * 孤儿 pending 兜底：start() 在插入记录后、任务行创建前被数据库锁超时打断时（生产实发），
+     * 记录永远停在 pending、页面一直转圈。生成实际不会超过 30 分钟，超龄 pending 一律标 failed。
+     * 列表展示与再次发起时都会触发清理。
+     */
+    public void failStalePending() {
+        int n = store.failStalePending(System.currentTimeMillis() - PENDING_STALE_MS,
+                "任务创建中断（数据库锁竞争超时），请重新生成");
+        if (n > 0) {
+            log.warn("已清理 {} 条超时 pending 的预修复单记录", n);
+        }
     }
 
     /**

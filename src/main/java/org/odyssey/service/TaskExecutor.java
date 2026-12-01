@@ -31,6 +31,8 @@ public class TaskExecutor implements ApplicationRunner, Ordered {
 
     private final TaskStore taskStore;
     private final ObjectMapper mapper = new ObjectMapper();
+    /** 进度写库最小间隔：写库过频会与其他请求竞争 SQLite 写锁（生产曾致全站 BUSY）；测试可调 0 */
+    long progressMinIntervalMs = 2000;
     private final ExecutorService pool = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "task-worker");
         t.setDaemon(true);
@@ -108,9 +110,10 @@ public class TaskExecutor implements ApplicationRunner, Ordered {
         void run(TaskContext ctx) throws Exception;
     }
 
-    /** 传给任务体的上下文：写进度 + 读自身任务 id */
+    /** 传给任务体的上下文：写进度（限流） + 读自身任务 id */
     public class TaskContext {
         private final long id;
+        private long lastProgressAt;
 
         TaskContext(long id) {
             this.id = id;
@@ -122,6 +125,12 @@ public class TaskExecutor implements ApplicationRunner, Ordered {
 
         public void progress(int percent, String stage) {
             int p = Math.max(0, Math.min(100, percent));
+            // 同一任务 2 秒内只落库一次进度（终值 100% 必写），避免高频写放大锁竞争
+            long now = System.currentTimeMillis();
+            if (p < 100 && now - lastProgressAt < progressMinIntervalMs) {
+                return;
+            }
+            lastProgressAt = now;
             taskStore.updateProgress(id, p, stage);
         }
     }

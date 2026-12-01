@@ -77,6 +77,20 @@ class TaskExecutorTest {
     }
 
     @Test
+    void progressThrottledExceptFinalValue() throws Exception {
+        // 进度写库限流：窗口内的中间进度不落库（防高频写放大 SQLite 锁竞争），终值 100% 必写
+        executor.progressMinIntervalMs = 60_000;
+        long id = executor.submit("demo", paramsOf("k", "v"), "tester", ctx -> {
+            ctx.progress(10, "a");
+            ctx.progress(50, "b"); // 限流窗口内：不落库
+            ctx.progress(100, "c"); // 终值必写
+        });
+        Map<String, Object> done = awaitStatus(id, "done");
+        assertEquals(100L, ((Number) done.get("progress")).longValue());
+        assertEquals("c", done.get("stage"), "终值进度文案应落库");
+    }
+
+    @Test
     void failureStoresErrorMessage() throws Exception {
         long id = executor.submit("demo", paramsOf("k", "v"), "tester", ctx -> {
             ctx.progress(10, "起步");

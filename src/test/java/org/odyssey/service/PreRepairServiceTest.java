@@ -429,6 +429,24 @@ class PreRepairServiceTest {
     }
 
     @Test
+    void 孤儿pending超时标failed_新记录不受影响() throws Exception {
+        // start() 插入记录后、任务行创建前被数据库锁超时打断 → 永远 pending（生产实发 id=2 卡死）
+        long stale = store.insert("t1", 378800, TEST_USER);
+        jdbc.update("UPDATE pre_repair SET created_at = ? WHERE id = ?",
+                System.currentTimeMillis() - 31 * 60 * 1000L, stale);
+        long fresh = store.insert("t1", 378800, TEST_USER);
+
+        service.failStalePending();
+
+        Map<String, Object> row = jdbc.queryForList("SELECT * FROM pre_repair WHERE id = ?", stale).get(0);
+        assertEquals("failed", row.get("status"), "超龄 pending 应标 failed");
+        assertTrue(String.valueOf(row.get("error")).contains("重新生成"), "实际：" + row.get("error"));
+        assertNotNull(row.get("finished_at"));
+        assertEquals("pending", jdbc.queryForList("SELECT status FROM pre_repair WHERE id = ?", fresh)
+                .get(0).get("status"), "新记录不应被误清");
+    }
+
+    @Test
     void 配置摘要模型时生成请求体model被覆盖() throws Exception {
         // 密集语料下 glm 主模型易思考失控（正文为空），生成调用与定位调用一样套摘要模型覆盖
         startGateway("200:" + reply("## 分析\n完成"));
