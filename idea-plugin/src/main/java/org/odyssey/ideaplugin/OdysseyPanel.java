@@ -17,7 +17,7 @@ public final class OdysseyPanel {
     private final JPanel root = new JPanel(new BorderLayout());
 
     public OdysseyPanel(String url) {
-        if (JBCefApp.isSupported()) {
+        if (jcefSupported()) {
             JBCefBrowser browser = new JBCefBrowser(url);
             root.add(buildToolbar(browser, url), BorderLayout.NORTH);
             root.add(browser.getComponent(), BorderLayout.CENTER);
@@ -60,6 +60,18 @@ public final class OdysseyPanel {
         toolbar.add(forward);
         toolbar.add(openExternal);
         return toolbar;
+    }
+
+    /**
+     * JCEF 可用性检测：类缺失（模块未加载/自定义 JRE 不带 JCEF）时抛 NoClassDefFoundError，
+     * 捕获后走降级界面，避免工具窗口直接崩溃
+     */
+    private static boolean jcefSupported() {
+        try {
+            return JBCefApp.isSupported();
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** 供 ToolWindowFactory 放入 Content 的根组件 */

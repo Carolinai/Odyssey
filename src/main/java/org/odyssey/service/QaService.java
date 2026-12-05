@@ -81,6 +81,8 @@ public class QaService {
                     + "- 只依据检索语料回答；语料中没有相关信息或没有检索到任何工单时，"
                     + "明确回答「未找到相关工单信息」，不要编造工单号、客户、产品线或任何细节；\n"
                     + "- 引用工单时使用 #工单号 形式；\n"
+                    + "- 语料中的 [image] 占位符与截图均为工单内的附件，不是用户发送的；"
+                    + "不要说「您的截图/您发送的图片」，引用相关场景时注明来自哪张工单；\n"
                     + "- 回答为简体中文 Markdown，简洁直接，先给结论再给依据。";
 
     private final ChatStore chatStore;
@@ -155,7 +157,16 @@ public class QaService {
         List<AiGatewayClient.AiImage> images = loadHitImages(user, hits);
         String answer;
         try {
-            answer = ai.chat(user, SYSTEM_PROMPT, userText.toString(), images, CHAT_MAX_TOKENS);
+            // 密集语料下 glm 系主模型易思考失控（输出 token 全耗在思考上、正文为空），
+            // 与预修复单生成一致：套摘要模型覆盖 + 空正文守卫，不落空回答
+            String md = ai.chat(user, SYSTEM_PROMPT, userText.toString(), images,
+                    CHAT_MAX_TOKENS, extraBodyFor(user));
+            if (md == null || md.trim().isEmpty()) {
+                answer = "AI 返回空正文（疑似模型思考失控）。"
+                        + "请到「个人中心 → 工单助手配置」把摘要模型设为 doubao-seed-2.1-lite 后重试，或更换主模型";
+            } else {
+                answer = md;
+            }
         } catch (Exception e) {
             log.warn("问答回答生成失败：session={} user={}：{}", sessionId, user, e.getMessage());
             answer = "回答生成失败：" + (e.getMessage() == null ? e.toString() : e.getMessage());
@@ -431,6 +442,13 @@ public class QaService {
             log.warn("懒加载截图失败，降级为无图回答：{}", e.getMessage());
         }
         return result;
+    }
+
+    /** 摘要模型覆盖请求体（与 PreRepairService.extraBodyFor 同款）：ai_summary_model 空则不覆盖 */
+    private Map<String, Object> extraBodyFor(String user) {
+        String m = userConfigStore.get(user).getAiSummaryModel();
+        return (m == null || m.trim().isEmpty()) ? Collections.<String, Object>emptyMap()
+                : Collections.<String, Object>singletonMap("model", m.trim());
     }
 
     private static String truncate(String s, int max) {

@@ -4,6 +4,9 @@
     <vendor>odyssey</vendor>
     <description>在 IDEA 侧边栏内嵌使用 Odyssey 系统（http://10.0.106.110:8787）</description>
     <depends>com.intellij.modules.platform</depends>
+    <!-- JCEF 类在 2024.2+ 被拆进独立模块，不声明则新版插件类加载器找不到 JBCefApp；
+         声明为 optional：2024.1 没有该模块，仍走旧类路径正常加载 -->
+    <depends optional="true">com.intellij.modules.jcef</depends>
     <extensions defaultExtensionNs="com.intellij">
         <toolWindow id="Odyssey" anchor="right" icon="/icons/odysseyToolWindow.svg"
                     factoryClass="org.odyssey.ideaplugin.OdysseyToolWindowFactory"

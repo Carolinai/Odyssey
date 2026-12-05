@@ -46,8 +46,12 @@ class QaServiceTest {
         final List<List<String>> embedInputs = new java.util.ArrayList<>();
         /** embedBatch 的固定应答（按请求顺序消费） */
         final java.util.Deque<float[]> embedReplies = new java.util.ArrayDeque<>();
+        /** 捕获每次调用传入的 extraBody（摘要模型覆盖用） */
+        final List<Map<String, Object>> extraBodies = new java.util.ArrayList<>();
         RuntimeException fail = null;
         RuntimeException embedFail = null;
+        /** 置为空串/空白时 chat 返回空正文（模拟思考失控） */
+        boolean emptyAnswer = false;
 
         FakeAi(UserConfigStore configStore) {
             super(configStore);
@@ -55,13 +59,14 @@ class QaServiceTest {
 
         @Override
         public String chat(String user, String system, String userText,
-                           List<AiImage> images, int maxTokens) {
+                           List<AiImage> images, int maxTokens, Map<String, Object> extraBody) {
             if (fail != null) {
                 throw fail;
             }
             systems.add(system);
             prompts.add(userText);
-            return "fake-回答";
+            extraBodies.add(extraBody);
+            return emptyAnswer ? "  " : "fake-回答";
         }
 
         @Override
@@ -300,5 +305,47 @@ class QaServiceTest {
                 "维度不一致视为不相关");
         assertEquals(-1.0, QaService.cosine(new float[]{0, 0}, new float[]{1, 0}), 1e-9,
                 "零向量视为不相关");
+    }
+
+    // ---- 思考失控防护（摘要模型覆盖 + 空正文守卫） ----
+
+    @Test
+    void 摘要模型覆盖透传到网关调用() {
+        // 用户配置摘要模型后，生成调用应带上 model 覆盖（glm 思考失控的老问题）
+        org.odyssey.model.UserConfig cfg = userConfigStore.get(USER);
+        cfg.setAiSummaryModel("doubao-seed-2.1-lite");
+        userConfigStore.save(USER, cfg);
+
+        QaService service = newService();
+        long s = chatStore.createSession(USER, null);
+        service.ask(USER, s, "随便问问");
+
+        assertEquals("doubao-seed-2.1-lite", ai.extraBodies.get(0).get("model"),
+                "extraBody 应透传摘要模型覆盖");
+    }
+
+    @Test
+    void 空正文时落守卫提示_不落空回答() {
+        QaService service = newService();
+        ai.emptyAnswer = true; // 模拟 glm 思考失控返回空正文
+        long s = chatStore.createSession(USER, null);
+
+        Map<String, Object> answer = service.ask(USER, s, "随便问问");
+
+        String md = String.valueOf(answer.get("content_md"));
+        assertTrue(md.contains("空正文") && md.contains("摘要模型"), "应落明确的守卫提示");
+        List<Map<String, Object>> messages = chatStore.messages(s);
+        assertTrue(String.valueOf(messages.get(1).get("content_md")).contains("空正文"),
+                "持久化的 assistant 消息也应含守卫提示，不能是空正文");
+    }
+
+    @Test
+    void 系统提示词约束语料截图非用户发送() {
+        QaService service = newService();
+        long s = chatStore.createSession(USER, null);
+        service.ask(USER, s, "随便问问");
+
+        assertTrue(ai.systems.get(0).contains("[image]") && ai.systems.get(0).contains("工单内的附件"),
+                "系统提示词应说明 [image] 是工单附件、禁止说「您的截图」");
     }
 }
