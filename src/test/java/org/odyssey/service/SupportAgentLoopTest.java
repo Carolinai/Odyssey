@@ -34,6 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -164,6 +165,7 @@ class SupportAgentLoopTest {
     void resetBudget() {
         // 时间预算恢复默认、全局配置清空（thinking budget 复位），避免影响其他用例
         SupportAgentService.maxAskDurationMs = 900_000L;
+        SupportAgentService.budgetNoticeThresholdMs = 60_000L;
         globalConfigStore.save(new GlobalConfig());
     }
 
@@ -334,6 +336,109 @@ class SupportAgentLoopTest {
         assertEquals(0, ((Number) row.get("ok")).intValue(), "强制收口无正文应 ok=0");
         assertTrue(String.valueOf(row.get("note")).contains("预算"), "note 应记终止原因");
         assertEquals("0", String.valueOf(row.get("tool_calls")), "准入后工具不应真实执行");
+    }
+
+    // ---------- ③-b 反问卡片（m2 Task 5）：挂起/作答/预算约束 ----------
+
+    /**
+     * 反问挂起等待用户作答：question 事件先发，作答经 answerAsk 投递后，
+     * 回填的 tool_result 为「用户回答：&lt;text&gt;」，循环继续并正常收口。
+     */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void 反问作答回填用户回答且发question事件() throws Exception {
+        when(ai.chatRound(anyString(), anyString(), anyList(), anyList(), anyInt()))
+                .thenReturn(toolUseResp("ask_user_question", "tu_q",
+                        "{\"question\":\"请问报错截图里的端口?\"}"))
+                .thenReturn(textResp("好的，按 8080 排查"));
+
+        long askId = agent.ask("tester", "测试用户", null, 0, "反问作答问题", null, null);
+
+        // 等待 question 事件出现（agent 已发出反问卡片）
+        String topic = String.valueOf(askId);
+        Map<String, Object> questionEvent = null;
+        for (int i = 0; i < 50 && questionEvent == null; i++) {
+            for (Map<String, Object> ev : sseHub.replay(topic, 0)) {
+                if ("question".equals(ev.get("type"))) {
+                    questionEvent = ev;
+                    break;
+                }
+            }
+            if (questionEvent == null) {
+                Thread.sleep(100);
+            }
+        }
+        assertNotNull(questionEvent, "应发出 question 事件");
+        assertEquals("请问报错截图里的端口?", questionEvent.get("data"));
+
+        // 作答：answerAsk 可能在挂起队列注册前抢先到达（question 事件先于队列注册发出），短暂重试
+        boolean answered = false;
+        for (int i = 0; i < 50 && !answered; i++) {
+            try {
+                agent.answerAsk(askId, "8080");
+                answered = true;
+            } catch (IllegalStateException expected) {
+                Thread.sleep(100);
+            }
+        }
+        assertTrue(answered, "作答应成功投递给挂起中的 agent 循环");
+
+        Map<String, Object> row = awaitDone(askId);
+        assertEquals(1, ((Number) row.get("ok")).intValue());
+        assertEquals("好的，按 8080 排查", row.get("answer"));
+
+        // 第二轮 chatRound 的 tool_result 应为「用户回答：8080」
+        ArgumentCaptor<List<Map<String, Object>>> captor =
+                (ArgumentCaptor) ArgumentCaptor.forClass((Class) List.class);
+        verify(ai, times(2)).chatRound(anyString(), anyString(),
+                captor.capture(), anyList(), anyInt());
+        List<Map<String, Object>> messages = captor.getAllValues().get(1);
+        List<Map<String, Object>> blocks =
+                (List<Map<String, Object>>) messages.get(messages.size() - 1).get("content");
+        assertEquals("用户回答：8080", blocks.get(0).get("content"), "tool_result 应为用户回答文本");
+    }
+
+    /**
+     * 挂起等待计入总预算：注入预算 3s、准入阈值 1s（包级可变常量照 M1 模式）——
+     * 反问在剩余约 2.9s 时挂起，有效超时被剩余预算压到 2s，到点按未作答文本返回、
+     * 循环继续（不会挂满默认 600s）。
+     */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void 反问挂起计入总预算剩余预算到点按未作答继续() throws Exception {
+        SupportAgentService.maxAskDurationMs = 3000L;
+        SupportAgentService.budgetNoticeThresholdMs = 1000L;
+        when(ai.chatRound(anyString(), anyString(), anyList(), anyList(), anyInt()))
+                .thenReturn(toolUseResp("ask_user_question", "tu_q",
+                        "{\"question\":\"请问哪个环境?\"}"))
+                .thenReturn(textResp("按已有证据收口"));
+
+        long askId = agent.ask("tester", "测试用户", null, 0, "信息不足问题", null, null);
+        Map<String, Object> row = awaitDone(askId);
+
+        assertEquals(1, ((Number) row.get("ok")).intValue());
+        assertEquals("按已有证据收口", row.get("answer"));
+        // 挂起计入总预算：有效超时被剩余预算压到约 2s，总耗时 ≥ 2s（而非挂满 600s）
+        assertTrue(((Number) row.get("elapsed_ms")).longValue() >= 1900,
+                "反问挂起应计入总预算，实际 elapsed_ms=" + row.get("elapsed_ms"));
+        // 第二轮 chatRound 的 tool_result 应为未作答收口指引
+        ArgumentCaptor<List<Map<String, Object>>> captor =
+                (ArgumentCaptor) ArgumentCaptor.forClass((Class) List.class);
+        verify(ai, times(2)).chatRound(anyString(), anyString(),
+                captor.capture(), anyList(), anyInt());
+        List<Map<String, Object>> messages = captor.getAllValues().get(1);
+        List<Map<String, Object>> blocks =
+                (List<Map<String, Object>>) messages.get(messages.size() - 1).get("content");
+        assertEquals("用户未作答，请用已有证据收口并写明缺少哪些信息",
+                blocks.get(0).get("content"), "超时应回填未作答收口指引");
+    }
+
+    /** 无挂起时作答：answerAsk 抛 IllegalStateException「当前没有等待中的反问」（端点 400） */
+    @Test
+    void 无挂起时answerAsk抛当前没有等待中的反问() {
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> agent.answerAsk(987654321L, "无人等待的答案"));
+        assertTrue(ex.getMessage().contains("当前没有等待中的反问"));
     }
 
     // ---------- ④ 工具结果超长截断 ----------

@@ -37,6 +37,100 @@
         .support-session-del:disabled { visibility: hidden; }
         .support-empty-side { color: #767f8a; font-size: 12px; padding: 12px 6px; text-align: center; }
 
+        /* 待认领折叠区：转研发后的会话进入待认领池，任何登录用户可认领 */
+        .support-claim-toggle {
+            width: 100%; display: flex; align-items: center; gap: 6px;
+            text-align: left; font-size: 12px; font-family: inherit;
+            background: #fff7ec; border: 1px solid #f0dcc0; color: #b9770e;
+            border-radius: 6px; padding: 6px 10px; cursor: pointer;
+        }
+        .support-claim-toggle:hover { background: #fdefd8; }
+        .support-claim-chev { font-size: 10px; transition: transform .15s; }
+        .support-claim-toggle.open .support-claim-chev { transform: rotate(90deg); }
+        .support-claim-count {
+            background: #e67e22; color: #fff; border-radius: 8px;
+            padding: 1px 7px; font-size: 11px; font-weight: 600;
+        }
+        .support-claim-count.zero { background: #b6bfc8; }
+        .support-claim-list {
+            display: flex; flex-direction: column; gap: 4px;
+            max-height: 200px; overflow-y: auto;
+        }
+        .support-claim-item {
+            display: flex; align-items: center; gap: 6px;
+            font-size: 12px; color: #444; background: #fff;
+            border: 1px solid #e3e8ef; border-radius: 6px; padding: 6px 8px;
+        }
+        .support-claim-title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .support-claim-btn {
+            font-size: 12px; padding: 2px 10px; border-radius: 10px; cursor: pointer;
+            border: 1px solid #2980b9; background: #fff; color: #2980b9; flex-shrink: 0;
+        }
+        .support-claim-btn:hover { background: #2980b9; color: #fff; }
+        .support-claim-btn:disabled { opacity: .5; cursor: default; }
+        .support-claim-mine { font-size: 11px; color: #999; flex-shrink: 0; }
+
+        /* 会话状态徽标：open 灰 / escalated 橙 / claimed 蓝 / resolved 绿 */
+        .support-status-badge {
+            font-size: 12px; padding: 2px 10px; border-radius: 10px;
+            flex-shrink: 0; white-space: nowrap;
+        }
+        /* 「分析中…」直播标记：该会话有未完成的回答流（切走后仍提示） */
+        .support-live-mark { font-size: 11px; color: #2980b9; flex-shrink: 0; white-space: nowrap; }
+        .support-status-open { background: #eef1f5; color: #667f8a; }
+        .support-status-escalated { background: #fdebd0; color: #b9770e; }
+        .support-status-claimed { background: #d6eaf8; color: #21618c; }
+        .support-status-resolved { background: #d5f5e3; color: #1e8449; }
+
+        /* 会话头部工具条：状态 + 认领提示 + 关联工单 + 操作按钮 */
+        .support-head {
+            display: none; align-items: center; gap: 10px; flex-wrap: wrap;
+            padding: 10px 32px; border-bottom: 1px solid #e3e8ef; background: #fff;
+        }
+        .support-head-title {
+            font-weight: 600; font-size: 14px; color: #333; flex: 1; min-width: 120px;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .support-claimed-hint { font-size: 12px; color: #7d3c98; flex-shrink: 0; }
+        .support-linked-chip {
+            font-size: 12px; background: #eaf2f8; border: 1px solid #bcd8ec;
+            color: #1b5e8f; border-radius: 12px; padding: 2px 10px; flex-shrink: 0;
+        }
+        .support-head-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+        .support-head-actions .btn { font-size: 12px; padding: 4px 10px; }
+        .support-head-actions .btn:disabled { opacity: .5; cursor: default; }
+        .support-head-actions input {
+            width: 110px; font-size: 12px; padding: 4px 8px;
+            border: 1px solid #ccd6e0; border-radius: 6px; font-family: inherit;
+        }
+        .support-head-actions input:focus { outline: none; border-color: #2980b9; }
+
+        /* 反问卡片：AI ask_user_question 挂起等待用户作答 */
+        .support-question-card {
+            align-self: flex-start; max-width: 780px;
+            background: #fff; border: 1px solid #ecc98f; border-left: 4px solid #e67e22;
+            border-radius: 10px; padding: 10px 14px;
+        }
+        .support-question-tag { font-size: 12px; color: #b9770e; font-weight: 600; margin-bottom: 4px; }
+        .support-question-text { font-size: 14px; line-height: 1.7; color: #333; white-space: pre-wrap; margin-bottom: 8px; }
+        .support-question-row { display: flex; gap: 8px; }
+        .support-question-row input {
+            flex: 1; min-width: 0; border: 1px solid #ccd6e0; border-radius: 6px;
+            padding: 6px 10px; font-size: 13px; font-family: inherit;
+        }
+        .support-question-row input:focus { outline: none; border-color: #2980b9; }
+        .support-question-row .btn { font-size: 12px; min-width: 64px; flex-shrink: 0; }
+        .support-question-done {
+            font-size: 12px; color: #1e8449; background: #f0faf4;
+            border: 1px solid #d5f5e3; border-radius: 6px; padding: 6px 10px; line-height: 1.6;
+        }
+
+        /* 工单草稿弹层 */
+        .draft-modal { width: min(760px, calc(100vw - 48px)); }
+        .draft-body { font-size: 13px; color: #333; line-height: 1.8; padding-top: 10px; }
+        .draft-body h2 { font-size: 15px; margin: 10px 0 4px; }
+        .draft-body h3, .draft-body h4, .draft-body h5 { font-size: 14px; margin: 8px 0 4px; }
+
         .support-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
         .support-messages {
             flex: 1; overflow-y: auto; padding: 24px 32px;
@@ -152,12 +246,32 @@
     <!-- 左侧会话列表 -->
     <div class="support-side">
         <button id="support-new" class="btn btn-primary" type="button" style="width:100%;">+ 新建会话</button>
+        <!-- 待认领折叠区：转研发的会话在此出现，任何登录用户可认领协作 -->
+        <button id="support-claim-toggle" class="support-claim-toggle" type="button">
+            <span class="support-claim-chev">▸</span>待认领
+            <span id="support-claim-count" class="support-claim-count zero">0</span>
+        </button>
+        <div id="support-claim-list" class="support-claim-list" style="display:none;"></div>
         <div class="support-side-title">历史会话</div>
         <div id="support-session-list" class="support-session-list"></div>
     </div>
 
     <!-- 右侧对话区 -->
     <div class="support-main">
+        <!-- 会话头部工具条：状态徽标 / 认领提示 / 关联工单 / 状态与草稿操作 -->
+        <div id="support-head" class="support-head">
+            <span id="support-head-status" class="support-status-badge support-status-open"></span>
+            <span id="support-head-title" class="support-head-title"></span>
+            <span id="support-head-claimed" class="support-claimed-hint"></span>
+            <span id="support-head-linked" class="support-linked-chip" style="display:none;"></span>
+            <div class="support-head-actions">
+                <button id="support-escalate" class="btn btn-plain" type="button" title="转入待认领池，供其他同事认领协作">转研发</button>
+                <button id="support-resolve" class="btn btn-plain" type="button" title="标记已解决，AI 自动提炼排查知识">标记解决</button>
+                <button id="support-draft" class="btn btn-plain" type="button" title="按会话内容组装工单草稿（Markdown）">生成工单草稿</button>
+                <input id="support-ticket-no" type="text" placeholder="关联工单号">
+                <button id="support-link-ticket" class="btn btn-plain" type="button" title="校验工单号存在后回填关联">回填</button>
+            </div>
+        </div>
         <div id="support-messages" class="support-messages support-empty">
             <div>
                 <h2>智能支持</h2>
@@ -189,6 +303,22 @@
 
 <input type="file" id="support-file" multiple class="hidden" style="display:none;"
        accept=".jpg,.jpeg,.png,.webp,.gif,.zip,.7z,.tar,.tgz,.tar.gz,.tar.bz2,.tar.xz,.docx,.pptx,.xlsx,.txt,.log,.md,.json,.xml,.yaml,.yml,.csv,.properties,.conf,.ini,.sh,.bat,.sql,.java,.py,.html,.htm">
+
+<!-- 工单草稿弹层：Markdown 渲染 + 复制 -->
+<div class="dash-modal-mask" id="draft-mask" style="display:none;">
+    <div class="dash-modal draft-modal">
+        <div class="dash-modal-head">
+            <span>工单草稿</span>
+            <button type="button" class="dash-modal-close" id="draft-close">×</button>
+        </div>
+        <div class="dash-modal-body draft-body" id="draft-body"></div>
+        <div class="dash-modal-foot">
+            <button type="button" class="btn btn-primary" id="draft-copy">复制草稿</button>
+            <span class="dash-page-hint">复制后可粘贴到 ONES 建单</span>
+        </div>
+    </div>
+</div>
+
 <script src="/js/common.js"></script>
 <script src="/js/support.js"></script>
 </body>

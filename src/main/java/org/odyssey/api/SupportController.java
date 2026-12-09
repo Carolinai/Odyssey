@@ -2,11 +2,15 @@ package org.odyssey.api;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.odyssey.config.OdysseyProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.odyssey.service.AiGatewayClient;
+import org.odyssey.service.AuditService;
 import org.odyssey.service.AuthService;
 import org.odyssey.service.SseHub;
 import org.odyssey.service.SupportAgentService;
 import org.odyssey.service.SupportAttachmentService;
+import org.odyssey.service.SupportKnowledgeService;
 import org.odyssey.service.SupportPrompts;
 import org.odyssey.model.Environment;
 import org.odyssey.store.ChatStore;
@@ -46,14 +50,28 @@ import java.util.regex.Pattern;
  * - GET    /api/support/sessions                 会话列表（本人，kind=support）
  * - POST   /api/support/sessions                 新建会话
  * - DELETE /api/support/sessions/{id}            删除会话（级联删消息与附件目录）
- * - GET    /api/support/sessions/{id}/messages   会话消息（attachments 解析自 attachments_json；assistant 消息带 mark）
+ * - GET    /api/support/sessions/{id}/messages   会话消息（attachments 解析自 attachments_json；
+ *                                                assistant 消息附 askId，mark 按 askId 精确关联）
  * - POST   /api/support/sessions/{id}/ask        提问（AI 未配置提前拦截；user 消息先落库再交 agent 循环）
  * - GET    /api/support/asks/{askId}/events      提问事件 SSE 流（SseHub 断线回放）
  * - POST   /api/support/asks/{askId}/mark        标记问答结果（resolved/unresolved/not_issue 三档）
+ * - POST   /api/support/asks/{askId}/answer      反问作答（M2 Task 5：投递给挂起中的 agent 循环）
+ * 智能支持二期（M2）新增——会话状态机与双角色：
+ * - POST   /api/support/sessions/{id}/escalate   转研发（仅创建人、仅 open 态）→ escalated
+ * - GET    /api/support/claim-pool               待认领池（escalated 会话列表，任何登录用户可看）
+ * - POST   /api/support/sessions/{id}/claim      认领（仅非创建人；原子 UPDATE，被抢 409）→ claimed
+ * - POST   /api/support/sessions/{id}/resolve    标记解决（创建人或认领人）→ resolved；
+ *                                                终态知识沉淀联动 T3（AI 失败不阻断，附 knowledgeError）
+ * - POST   /api/support/sessions/{id}/draft      组装工单草稿（纯拼装不调 AI，M2 Task 4）
+ * - POST   /api/support/sessions/{id}/link-ticket 回填关联工单号（校验存在 + 审计，M2 Task 4）；
+ *                                                messages 响应附 linkedTicket（本地 ticket 表快照）
+ * 归属判定统一为 canParticipate（创建人或认领人）；open 态 claimed_by 为 null，天然退化为仅创建人。
  */
 @RestController
 @RequestMapping("/api/support")
 public class SupportController {
+
+    private static final Logger log = LoggerFactory.getLogger(SupportController.class);
 
     /** mark 合法取值（三档） */
     private static final List<String> MARK_VALUES = Arrays.asList("resolved", "unresolved", "not_issue");
@@ -64,6 +82,9 @@ public class SupportController {
 
     /** 单次提问图片上限（防 token 爆炸），超出截断并在附件清单注明 */
     private static final int MAX_IMAGES_PER_ASK = 6;
+
+    /** 会话标题最大长度（照 QaService.TITLE_MAX） */
+    private static final int TITLE_MAX = 30;
 
     /** 图片扩展名 → Anthropic image 块 media_type（Java 8 无 Map.of，用静态表） */
     private static final Map<String, String> IMAGE_MEDIA_TYPES;
@@ -84,6 +105,7 @@ public class SupportController {
     private final SupportAskStore askStore;
     private final SupportAttachmentService attachmentService;
     private final SupportAgentService agentService;
+    private final SupportKnowledgeService knowledgeService;
     private final SseHub sseHub;
     private final AiGatewayClient ai;
     private final SupportPrompts supportPrompts;
@@ -91,6 +113,7 @@ public class SupportController {
     private final TicketStore ticketStore;
     private final AuthService authService;
     private final OdysseyProperties properties;
+    private final AuditService auditService;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public SupportController(ChatStore chatStore, SupportAskStore askStore,
@@ -98,11 +121,14 @@ public class SupportController {
                              SupportAgentService agentService, SseHub sseHub,
                              AiGatewayClient ai, SupportPrompts supportPrompts,
                              EnvironmentStore environmentStore, TicketStore ticketStore,
-                             AuthService authService, OdysseyProperties properties) {
+                             AuthService authService, OdysseyProperties properties,
+                             AuditService auditService,
+                             SupportKnowledgeService knowledgeService) {
         this.chatStore = chatStore;
         this.askStore = askStore;
         this.attachmentService = attachmentService;
         this.agentService = agentService;
+        this.knowledgeService = knowledgeService;
         this.sseHub = sseHub;
         this.ai = ai;
         this.supportPrompts = supportPrompts;
@@ -110,6 +136,7 @@ public class SupportController {
         this.ticketStore = ticketStore;
         this.authService = authService;
         this.properties = properties;
+        this.auditService = auditService;
     }
 
     @GetMapping("/sessions")
@@ -149,38 +176,40 @@ public class SupportController {
 
     @GetMapping("/sessions/{id}/messages")
     public Map<String, Object> messages(@PathVariable long id, HttpServletRequest request) {
-        requireOwnSession(id, request);
-        // support_ask 与 assistant 消息按序一一对应；失败/空回答的 ask（agent 循环 update answer
-        // 为空、不落 assistant 消息）必须过滤掉，否则其后所有标注整体前移错位
-        List<Map<String, Object>> asks = new ArrayList<>();
+        Map<String, Object> session = requireParticipateSession(id, request);
+        // mark 按 chat_message.ask_id 精确关联（m2 根治 M1 按序映射错位问题）：
+        // agent 收口落 assistant 消息时带 ask_id，这里建 askId→mark 映射后逐条精确取；
+        // 失败/旧数据（无 ask_id 或 ask 无对应 assistant 消息）的关联为空，mark 置 null
+        Map<Long, String> markByAskId = new LinkedHashMap<>();
         for (Map<String, Object> ask : askStore.bySession(id)) {
-            Object answer = ask.get("answer");
-            if (answer == null || String.valueOf(answer).trim().isEmpty()) {
-                continue;
-            }
-            asks.add(ask);
+            Object v = ask.get("mark");
+            markByAskId.put(((Number) ask.get("id")).longValue(),
+                    v == null ? null : String.valueOf(v));
         }
-        int askIdx = 0;
         List<Map<String, Object>> messages = new ArrayList<>();
         for (Map<String, Object> m : chatStore.messages(id)) {
             Map<String, Object> out = new LinkedHashMap<>(m);
             out.remove("session_id");
             out.remove("attachments_json");
+            Object rawAskId = out.remove("ask_id");
             out.put("attachments", parseAttachments(m.get("attachments_json")));
             if ("assistant".equals(String.valueOf(m.get("role")))) {
-                // 标注按顺序对应；条数不齐时多余标注忽略，不报错
-                String mark = null;
-                if (askIdx < asks.size()) {
-                    Object v = asks.get(askIdx).get("mark");
-                    mark = v == null ? null : String.valueOf(v);
+                Long askId = rawAskId == null ? null : ((Number) rawAskId).longValue();
+                if (askId != null && askId > 0) {
+                    // 按本次提问的 askId 精确关联（该 ask 无 mark 时取到 null）
+                    out.put("askId", askId);
+                    out.put("mark", markByAskId.containsKey(askId) ? markByAskId.get(askId) : null);
+                } else {
+                    // 无 ask_id 的旧 assistant 消息：不参与任何 ask 的映射
+                    out.put("mark", null);
                 }
-                out.put("mark", mark);
-                askIdx++;
             }
             messages.add(out);
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("messages", messages);
+        // 会话级回填关联工单快照（M2 Task 4）：未关联或工单已删为 null
+        result.put("linkedTicket", linkedTicket(session));
         return result;
     }
 
@@ -193,7 +222,7 @@ public class SupportController {
                                    @RequestBody Map<String, Object> body,
                                    HttpServletRequest request) throws IOException {
         String user = authService.currentUser(request);
-        requireOwnSession(id, request);
+        requireParticipateSession(id, request);
 
         Map<String, Object> result = new LinkedHashMap<>();
         String question = body.get("question") == null ? "" : String.valueOf(body.get("question"));
@@ -231,6 +260,12 @@ public class SupportController {
         // /api/images 来源的截图（imageNames），追加在会话附件目录图片之后
         appendImageNames(body, imageBlocks, attachmentMetas, attachmentNames, manifest);
 
+        // 首问生成会话标题（照 QaService 模式，去空白截 30 字）：
+        // 修冒烟暴露问题——此前所有智能支持会话标题为 None，认领池不可分辨
+        if (chatStore.messageCount(id) == 0) {
+            chatStore.setTitle(id, truncateTitle(question.replaceAll("\\s+", " ").trim(), TITLE_MAX));
+        }
+
         // user 消息先落库：content_md = 提问文本 + 附件名清单；attachments_json = 附件元数据数组
         StringBuilder contentMd = new StringBuilder(question);
         if (!attachmentNames.isEmpty()) {
@@ -263,12 +298,21 @@ public class SupportController {
         return sseHub.subscribe(String.valueOf(askId), since);
     }
 
-    /** 标记问答结果：mark 三档枚举校验（非法 400）；他人提问 404 防泄露 */
+    /**
+     * 标记问答结果：mark 三档枚举校验（非法 400）。
+     * 归属校验（m2 放宽为会话参与人）：创建人或认领人均可标注本会话内的问答结果
+     * （认领人协作排查后同样可以标注，含创建人留下的历史回答）；
+     * 非参与人/不存在的提问 404 防泄露（照 canParticipate 口径，与 messages 一致）。
+     */
     @PostMapping("/asks/{askId}/mark")
     public Map<String, Object> mark(@PathVariable long askId,
                                     @RequestBody Map<String, Object> body,
                                     HttpServletRequest request) {
-        requireOwnAsk(askId, request);
+        Map<String, Object> row = askStore.get(askId);
+        if (row == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "提问记录不存在");
+        }
+        requireParticipateSession(((Number) row.get("session_id")).longValue(), request);
         String mark = body.get("mark") == null ? "" : String.valueOf(body.get("mark"));
         if (!MARK_VALUES.contains(mark)) {
             throw new IllegalArgumentException("mark 取值非法（仅支持 resolved / unresolved / not_issue）");
@@ -279,15 +323,282 @@ public class SupportController {
         return result;
     }
 
+    /**
+     * 反问作答（M2 Task 5）：把回答投递给挂起中的 agent 循环（SupportAgentService.answerAsk）。
+     * 仅提问本人可作答（requireOwnAsk，他人 404 防泄露）；无挂起/挂起已超时 → 400。
+     * 投递成功后向该 askId 总线发 question_answered 事件，前端据此收起反问卡片。
+     */
+    @PostMapping("/asks/{askId}/answer")
+    public Map<String, Object> answer(@PathVariable long askId,
+                                      @RequestBody Map<String, Object> body,
+                                      HttpServletRequest request) {
+        requireOwnAsk(askId, request);
+        String answer = body.get("answer") == null
+                ? "" : String.valueOf(body.get("answer")).trim();
+        if (answer.isEmpty()) {
+            throw new IllegalArgumentException("回答内容不能为空");
+        }
+        agentService.answerAsk(askId, answer);
+        sseHub.publish(String.valueOf(askId), "question_answered", answer);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("answered", true);
+        return result;
+    }
+
+    // ------------------------------------------------------------------
+    // 会话状态机（智能支持 M2）：open → escalated → claimed → resolved
+    // ------------------------------------------------------------------
+
+    /**
+     * 转研发：仅会话创建人、且仅 open 态可转（否则 400）；成功进入 escalated 待认领态。
+     */
+    @PostMapping("/sessions/{id}/escalate")
+    public Map<String, Object> escalate(@PathVariable long id, HttpServletRequest request) {
+        String user = authService.currentUser(request);
+        Map<String, Object> session = requireSession(id);
+        if (!String.valueOf(session.get("created_by")).equals(user)) {
+            throw new IllegalArgumentException("仅会话创建人可转研发");
+        }
+        if (!"open".equals(String.valueOf(session.get("status")))) {
+            throw new IllegalArgumentException("当前状态不可转研发");
+        }
+        chatStore.setStatus(id, "escalated");
+        auditService.record(user, authService.currentUserName(request),
+                "智能支持", AuditService.EVENT_UPDATE, "#" + id, "支持会话", "会话转研发，进入待认领池");
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("status", "escalated");
+        return result;
+    }
+
+    /** 待认领池：全部 escalated 态的支持会话（任何登录用户可看，字段照会话列表形态） */
+    @GetMapping("/claim-pool")
+    public Map<String, Object> claimPool(HttpServletRequest request) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("sessions", chatStore.listByStatus("escalated"));
+        return result;
+    }
+
+    /**
+     * 认领：仅非创建人的登录用户可认领；setClaimedBy 为原子 UPDATE（仅 escalated 态命中），
+     * 0 行说明状态已不是 escalated（已被他人认领/非待认领态）→ 409。
+     */
+    @PostMapping("/sessions/{id}/claim")
+    public Map<String, Object> claim(@PathVariable long id, HttpServletRequest request) {
+        String user = authService.currentUser(request);
+        Map<String, Object> session = requireSession(id);
+        if (String.valueOf(session.get("created_by")).equals(user)) {
+            throw new IllegalArgumentException("会话创建人不能认领自己的会话");
+        }
+        if (chatStore.setClaimedBy(id, user) == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "已被他人认领");
+        }
+        auditService.record(user, authService.currentUserName(request),
+                "智能支持", AuditService.EVENT_UPDATE, "#" + id, "支持会话", "认领会话，进入协作者角色");
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("status", "claimed");
+        return result;
+    }
+
+    /**
+     * 标记解决：创建人或认领人均可（canParticipate）；任意状态置为 resolved 终态。
+     * 终态知识沉淀联动（T3）：resolved 后触发 AI 提炼（防重复，已有条目直接返回既有）；
+     * AI 失败不阻断 resolve（Review Focus 4）——响应仍为 resolved，附 knowledgeError 供前端提示。
+     */
+    @PostMapping("/sessions/{id}/resolve")
+    public Map<String, Object> resolve(@PathVariable long id, HttpServletRequest request) {
+        requireParticipateSession(id, request);
+        String user = authService.currentUser(request);
+        chatStore.setStatus(id, "resolved");
+        auditService.record(user, authService.currentUserName(request),
+                "智能支持", AuditService.EVENT_UPDATE, "#" + id, "支持会话", "标记会话已解决");
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("status", "resolved");
+        try {
+            Map<String, Object> knowledge = knowledgeService.distill(user, id);
+            result.put("knowledgeId", knowledge.get("id"));
+        } catch (Exception e) {
+            // 提炼失败不影响 resolve 结果，错误信息透给前端提示「请手动编辑知识条目」
+            log.warn("会话 {} 知识提炼失败：{}", id, e.getMessage());
+            result.put("knowledgeError", e.getMessage());
+        }
+        return result;
+    }
+
+    // ------------------------------------------------------------------
+    // 工单草稿组装与回填关联（智能支持 M2 Task 4）
+    // ------------------------------------------------------------------
+
+    /**
+     * 组装工单草稿（纯拼装不调 AI）：标题（首条 user 消息首行截 60 字）/
+     * 问题描述（首条 user 消息原文）/附件清单（首条 user 消息 attachments_json 文件名列表，
+     * 无附件写「无」）/AI 已排查结论（最后一条 assistant 消息全文，无则兜底文案）/
+     * 备注（含会话 id，指引回 Odyssey 查看排查过程）。
+     */
+    @PostMapping("/sessions/{id}/draft")
+    public Map<String, Object> draft(@PathVariable long id, HttpServletRequest request) {
+        requireParticipateSession(id, request);
+        String firstUser = null;
+        String lastAssistant = null;
+        List<String> attachmentNames = new ArrayList<>();
+        for (Map<String, Object> m : chatStore.messages(id)) {
+            String role = String.valueOf(m.get("role"));
+            if ("user".equals(role)) {
+                if (firstUser == null) {
+                    // 首条 user 消息：原文作问题描述，attachments_json 提供附件清单
+                    firstUser = String.valueOf(m.get("content_md"));
+                    for (Map<String, Object> att : parseAttachments(m.get("attachments_json"))) {
+                        Object name = att.get("name");
+                        if (name != null && !String.valueOf(name).trim().isEmpty()) {
+                            attachmentNames.add(String.valueOf(name));
+                        }
+                    }
+                }
+            } else if ("assistant".equals(role)) {
+                lastAssistant = String.valueOf(m.get("content_md"));
+            }
+        }
+        StringBuilder draft = new StringBuilder();
+        draft.append("## 工单信息\n");
+        draft.append("标题：").append(draftTitle(firstUser)).append("\n\n");
+        draft.append("## 问题描述\n");
+        draft.append(firstUser == null || firstUser.trim().isEmpty() ? "待补充" : firstUser)
+                .append("\n\n");
+        draft.append("## 附件清单\n");
+        if (attachmentNames.isEmpty()) {
+            draft.append("无\n\n");
+        } else {
+            for (String name : attachmentNames) {
+                draft.append("- ").append(name).append('\n');
+            }
+            draft.append('\n');
+        }
+        draft.append("## AI 已排查结论\n");
+        draft.append(lastAssistant == null || lastAssistant.trim().isEmpty()
+                ? "（AI 未产出结论）" : lastAssistant).append("\n\n");
+        draft.append("## 备注\n");
+        draft.append("本工单由智能支持会话 #").append(id)
+                .append(" 生成，排查过程可在 Odyssey 智能支持查看。\n");
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("draft", draft.toString());
+        return result;
+    }
+
+    /**
+     * 回填关联工单号：工单号 parseInt 校验（非数字 400）；findByNumber 校验存在
+     * （不存在 400）；写入 chat_session.ticket_number 并审计。
+     * 工单转 done 后 InsightService 既有自动增量会产出解决经验（回流链路复用既有机制）。
+     */
+    @PostMapping("/sessions/{id}/link-ticket")
+    public Map<String, Object> linkTicket(@PathVariable long id,
+                                          @RequestBody Map<String, Object> body,
+                                          HttpServletRequest request) {
+        requireParticipateSession(id, request);
+        String raw = body.get("ticketNumber") == null
+                ? "" : String.valueOf(body.get("ticketNumber")).trim();
+        int number;
+        try {
+            number = Integer.parseInt(raw);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("工单号无效");
+        }
+        Map<String, Object> ticket = ticketStore.findByNumber(number);
+        if (ticket == null) {
+            throw new IllegalArgumentException("工单 #" + number + " 不存在");
+        }
+        chatStore.setTicketNumber(id, String.valueOf(number));
+        String user = authService.currentUser(request);
+        auditService.record(user, authService.currentUserName(request),
+                "智能支持", AuditService.EVENT_UPDATE, "#" + id, "支持会话",
+                "回填关联工单 #" + number);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("linked", number);
+        return result;
+    }
+
     // ------------------------------------------------------------------
     // 内部实现
     // ------------------------------------------------------------------
 
-    /** 会话存在且属于当前用户，否则 404（不泄露他人会话的存在性） */
-    private void requireOwnSession(long id, HttpServletRequest request) {
+    /**
+     * 草稿标题：取首条 user 消息首行（提问原文，[附件] 清单行不算标题），
+     * 超 60 字截断加省略号；无首问写「待补充」。
+     */
+    private static String draftTitle(String firstUser) {
+        if (firstUser == null || firstUser.trim().isEmpty()) {
+            return "待补充";
+        }
+        String firstLine = firstUser.split("\n", 2)[0].trim();
+        if (firstLine.length() <= 60) {
+            return firstLine;
+        }
+        return firstLine.substring(0, 60) + "…";
+    }
+
+    /**
+     * 会话回填关联的工单快照（M2 Task 4）：读本地 ticket 表快照透出
+     * number/name/status_name/customer_name；ticket_number 为空或工单已删返回 null。
+     */
+    private Map<String, Object> linkedTicket(Map<String, Object> session) {
+        Object raw = session.get("ticket_number");
+        if (raw == null) {
+            return null;
+        }
+        String text = String.valueOf(raw).trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+        int number;
+        try {
+            number = Integer.parseInt(text);
+        } catch (NumberFormatException e) {
+            // ticket_number 为历史脏数据（非数字）时按未关联处理
+            return null;
+        }
+        Map<String, Object> ticket = ticketStore.findByNumber(number);
+        if (ticket == null) {
+            // 本地快照中已无该工单（未同步/已删）按未关联处理
+            return null;
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("number", number);
+        out.put("name", ticket.get("name"));
+        out.put("status_name", ticket.get("status_name"));
+        out.put("customer_name", ticket.get("customer_name"));
+        return out;
+    }
+
+    /** 取会话行，不存在 404（不泄露他人会话的存在性） */
+    private Map<String, Object> requireSession(long id) {
         Map<String, Object> session = chatStore.findSession(id);
+        if (session == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "会话不存在");
+        }
+        return session;
+    }
+
+    /**
+     * 会话归属判定（M2 双角色）：创建人或认领人均视为可参与；
+     * open 态 claimed_by 为 null，user.equals(null) 恒为 false，表达式天然退化为仅创建人。
+     */
+    private static boolean canParticipate(Map<String, Object> session, String user) {
+        return String.valueOf(session.get("created_by")).equals(user)
+                || user.equals(session.get("claimed_by"));
+    }
+
+    /** 会话存在且当前用户可参与（创建人或认领人），否则 404（防泄露） */
+    private Map<String, Object> requireParticipateSession(long id, HttpServletRequest request) {
+        Map<String, Object> session = requireSession(id);
+        if (!canParticipate(session, authService.currentUser(request))) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "会话不存在");
+        }
+        return session;
+    }
+
+    /** 会话存在且属于当前用户（仅创建人，删除会话专用），否则 404（不泄露他人会话的存在性） */
+    private void requireOwnSession(long id, HttpServletRequest request) {
+        Map<String, Object> session = requireSession(id);
         String user = authService.currentUser(request);
-        if (session == null || !String.valueOf(session.get("created_by")).equals(user)) {
+        if (!String.valueOf(session.get("created_by")).equals(user)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "会话不存在");
         }
     }
@@ -452,6 +763,11 @@ public class SupportController {
             // 产品线查询失败不影响提问主流程
         }
         return hits;
+    }
+
+    /** 标题截断（照 QaService）：超长截断加省略号 */
+    private static String truncateTitle(String s, int max) {
+        return s.length() > max ? s.substring(0, max) + "…" : s;
     }
 
     /** attachments_json → 附件元数据对象列表（解析失败返回空列表） */

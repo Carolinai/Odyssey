@@ -63,6 +63,7 @@ class SupportPromptsTest {
         // 基座条款关键字样
         assertTrue(p.contains("一轮多查"), "应含工作方法「一轮多查」");
         assertTrue(p.contains("查够就停"), "应含工作方法「查够就停」");
+        assertTrue(p.contains("ask_user_question"), "应含反问工具 ask_user_question 引导");
         assertTrue(p.contains("请到客户环境取以下信息"), "应含客户环境信息清单字样");
         assertTrue(p.contains("路径:行号"), "应含证据链「路径:行号」");
         assertTrue(p.contains("#工单号"), "应含证据链「#工单号」");

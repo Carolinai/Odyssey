@@ -22,7 +22,7 @@ import java.util.Map;
  * POST /api/support/sessions/{sessionId}/attachments（multipart 字段 "file"）
  * 返回 {name, uuid, kind, files}；校验失败（空文件/超 100MB/类型不支持/归档越界）
  * 由 ApiExceptionHandler 统一转 400 {message}。
- * 会话归属校验：仅会话创建者可上传，否则 404 防泄露（与 SupportController 一致）。
+ * 会话归属校验：会话可参与人（创建人或认领人，M2 双角色）可上传，否则 404 防泄露（与 SupportController 一致）。
  */
 @RestController
 @RequestMapping("/api/support/sessions/{sessionId}/attachments")
@@ -44,15 +44,20 @@ public class SupportAttachmentController {
     public Map<String, Object> upload(@PathVariable long sessionId,
                                       @RequestParam("file") MultipartFile file,
                                       HttpServletRequest request) throws IOException {
-        requireOwnSession(sessionId, request);
+        requireParticipateSession(sessionId, request);
         return attachmentService.store(sessionId, file);
     }
 
-    /** 会话存在且属于当前用户，否则 404（不泄露他人会话的存在性，同 QaController/SupportController） */
-    private void requireOwnSession(long id, HttpServletRequest request) {
+    /**
+     * 会话存在且当前用户可参与（创建人或认领人，M2 双角色；open 态 claimed_by 为 null，
+     * 表达式天然退化为仅创建人），否则 404（不泄露他人会话的存在性，同 QaController/SupportController）。
+     */
+    private void requireParticipateSession(long id, HttpServletRequest request) {
         Map<String, Object> session = chatStore.findSession(id);
         String user = authService.currentUser(request);
-        if (session == null || !String.valueOf(session.get("created_by")).equals(user)) {
+        if (session == null
+                || !(String.valueOf(session.get("created_by")).equals(user)
+                        || user.equals(session.get("claimed_by")))) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "会话不存在");
         }
     }

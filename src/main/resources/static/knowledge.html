@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Odyssey - 排查知识</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/style.css">
+    <style>
+        /* 排查知识页：列表/检索/新增/编辑/删除（骨架照经验库页） */
+        .kn-toolbar { display: flex; gap: 8px; align-items: center; }
+        .kn-toolbar input[type="text"] {
+            width: 280px; border: 1px solid #ccd6e0; border-radius: 6px;
+            padding: 6px 10px; font-size: 13px; font-family: inherit;
+        }
+        .kn-toolbar input[type="text"]:focus { outline: none; border-color: #2980b9; }
+        .kn-src { font-size: 12px; padding: 2px 8px; border-radius: 10px; white-space: nowrap; }
+        .kn-src-session { background: #eaf2f8; color: #21618c; }
+        .kn-src-manual { background: #f7f3e3; color: #7d6608; }
+        .kn-modal { width: min(720px, calc(100vw - 48px)); }
+        .kn-form-label { display: block; font-size: 13px; color: #555; margin-bottom: 4px; }
+        .kn-form-input, .kn-form-area {
+            width: 100%; box-sizing: border-box; border: 1px solid #ccd6e0;
+            border-radius: 6px; padding: 8px 10px; font-size: 13px; font-family: inherit;
+        }
+        .kn-form-input:focus, .kn-form-area:focus { outline: none; border-color: #2980b9; }
+        .kn-form-area { resize: vertical; line-height: 1.7; min-height: 220px; }
+        .kn-form-hint { font-size: 12px; color: #999; margin-top: 4px; }
+        .kn-form-hint.over { color: #c0392b; }
+        .kn-view-meta { font-size: 12px; color: #888; margin-bottom: 8px; line-height: 1.7; }
+        .kn-view-body { font-size: 13px; color: #333; line-height: 1.8; padding-top: 10px; }
+    </style>
+</head>
+<body data-page="knowledge">
+<div class="layout">
+<aside class="sidebar" id="sidebar"></aside>
+
+<main class="container">
+    <h1>排查知识</h1>
+    <p class="page-hint">
+        会话标记解决时由 AI 自动提炼的排查知识（来源「会话提炼」），也可在此手动增编（来源「手动」）。<br>
+        智能支持助手排查问题时会自动检索本库作为参考经验。
+    </p>
+
+    <div class="form-section">
+        <div class="kn-toolbar">
+            <input type="text" id="kn-q" placeholder="搜标题 / 内容关键词">
+            <button id="kn-search" class="btn btn-primary" type="button">检索</button>
+            <button id="kn-new" class="btn" type="button" style="margin-left:auto;">+ 新增知识</button>
+        </div>
+    </div>
+
+    <div class="form-section">
+        <h2>知识列表</h2>
+        <div id="kn-list">尚未加载</div>
+    </div>
+</main>
+</div>
+
+<!-- 新增/编辑弹层（共用，显式保存按钮） -->
+<div class="dash-modal-mask" id="kn-edit-mask" style="display:none;">
+    <div class="dash-modal kn-modal">
+        <div class="dash-modal-head">
+            <span id="kn-edit-title">新增知识</span>
+            <button type="button" class="dash-modal-close" id="kn-edit-close">×</button>
+        </div>
+        <div class="dash-modal-body" style="padding-top:12px;">
+            <div style="margin-bottom:12px;">
+                <label class="kn-form-label" for="kn-f-title">标题（留空自动取正文首行）</label>
+                <input type="text" id="kn-f-title" class="kn-form-input" placeholder="如：XX 客户 Jenkins 构建卡排队的根因与处理">
+            </div>
+            <div>
+                <label class="kn-form-label" for="kn-f-content">内容（Markdown，≤2000 字）</label>
+                <textarea id="kn-f-content" class="kn-form-area" rows="12"
+                          placeholder="## 问题现象&#10;## 原因分析&#10;## 解决方式"></textarea>
+                <div class="kn-form-hint" id="kn-count">0 / 2000 字</div>
+            </div>
+        </div>
+        <div class="dash-modal-foot">
+            <button type="button" class="btn" id="kn-edit-cancel">取消</button>
+            <button type="button" class="btn btn-primary" id="kn-edit-save">保存</button>
+        </div>
+    </div>
+</div>
+
+<!-- 详情弹层 -->
+<div class="dash-modal-mask" id="kn-view-mask" style="display:none;">
+    <div class="dash-modal kn-modal">
+        <div class="dash-modal-head">
+            <span id="kn-view-title">知识</span>
+            <button type="button" class="dash-modal-close" id="kn-view-close">×</button>
+        </div>
+        <div class="dash-modal-body">
+            <div class="kn-view-meta" id="kn-view-meta"></div>
+            <div class="kn-view-body" id="kn-view-body"></div>
+        </div>
+    </div>
+</div>
+
+<script src="/js/common.js"></script>
+<script src="/js/knowledge.js"></script>
+</body>
+</html>

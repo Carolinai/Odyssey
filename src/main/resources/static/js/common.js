@@ -61,6 +61,7 @@ function toast(message) {
 // 子项结构与旧版平铺项一致（内置项带 key，自定义项只有 label/url）
 const DEFAULT_MENUS = [
     { key: 'support', label: '智能支持', url: '/support.html' },
+    { key: 'knowledge', label: '排查知识', url: '/knowledge.html' },
     { key: 'envs', label: '客户列表', url: '/' },
     { key: 'build-info', label: '构建信息', url: '/build-info.html' },
     { key: 'jenkins', label: 'Jenkins 视图', url: '/jenkins.html' },
@@ -83,7 +84,7 @@ const DEFAULT_MENUS = [
 
 const MENU_STORE_KEY = 'odyssey.menus.custom';
 /** 内置菜单版本：结构调整或新增内置菜单项时 +1，落后的个人存档会自动迁移/补入 */
-const MENU_VERSION = 7;
+const MENU_VERSION = 8;
 
 // 把 DEFAULT_MENUS 中个人存档缺失的内置项补入：平铺项追加到末尾，组子项补到对应组 children 末尾。
 // 按 key/url 判重，尊重用户已有的排序与改名；组节点在存档中不存在时不凭空生成（尊重用户已删除整组）
@@ -200,6 +201,16 @@ function loadMenuOverride() {
                     items.unshift(support);
                 }
             }
+            // v7→v8：「排查知识」为新增一级菜单，addMissingBuiltins 补入在末尾后，归位到「智能支持」下方
+            const knowledgeItem = items.find(m => m && (m.key === 'knowledge' || m.url === '/knowledge.html'));
+            if (knowledgeItem) {
+                const cur = items.indexOf(knowledgeItem);
+                const supportIdx = items.findIndex(m => m && (m.key === 'support' || m.url === '/support.html'));
+                if (supportIdx >= 0 && cur !== supportIdx + 1) {
+                    items.splice(cur, 1);
+                    items.splice(items.findIndex(m => m && (m.key === 'support' || m.url === '/support.html')) + 1, 0, knowledgeItem);
+                }
+            }
             saveMenuOverride(items); // 以当前版本重新存档
         }
         return items;
@@ -224,6 +235,7 @@ function currentMenus() {
 // 内置菜单图标（细线 SVG，颜色随菜单文字）；自定义菜单项统一用链环图标
 const MENU_ICONS = {
     support: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
+    knowledge: '<path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.9 10.6c.6.6.9 1.3.9 2.1v.3h6v-.3c0-.8.3-1.5.9-2.1A6 6 0 0 0 12 3z"/>',
     envs: '<path d="M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     jenkins: '<circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="8"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
     decrypt: '<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>',
@@ -253,6 +265,93 @@ function menuIconSvg(iconKey) {
     svg.classList.add('menu-svg');
     svg.innerHTML = MENU_ICONS[iconKey] || MENU_ICONS.custom;
     return svg;
+}
+
+// ---------- 菜单红点（badge）----------
+// 各页面可给菜单项挂待办数角标（当前仅「智能支持」挂待认领数）：
+// 数值存 localStorage（跨页面保持），DOM 上由 buildMenuLink 渲染 / setMenuBadge 就地更新。
+
+const MENU_BADGE_KEY = 'odyssey.menu.badges';
+
+/** 读取全部角标数值 {key: count}；存储缺失/损坏按空处理 */
+function menuBadgeMap() {
+    try {
+        const map = JSON.parse(localStorage.getItem(MENU_BADGE_KEY));
+        return (map && typeof map === 'object' && !Array.isArray(map)) ? map : {};
+    } catch (e) { return {}; }
+}
+
+/** 某菜单项当前角标数值（无角标为 0） */
+function menuBadgeCount(key) {
+    return menuBadgeMap()[key] || 0;
+}
+
+/** 构造角标元素（数量在 setMenuBadge / buildMenuLink 里填） */
+function buildMenuBadge() {
+    const b = document.createElement('span');
+    b.className = 'menu-badge';
+    return b;
+}
+
+/**
+ * 设置某菜单项的角标数值并同步侧栏 DOM。
+ * count ≤ 0 时移除角标；超过 99 显示 99+。存储失败不影响 DOM 更新。
+ */
+function setMenuBadge(key, count) {
+    count = Math.max(0, Number(count) || 0);
+    const map = menuBadgeMap();
+    map[key] = count;
+    try { localStorage.setItem(MENU_BADGE_KEY, JSON.stringify(map)); } catch (e) { /* 忽略存储失败 */ }
+    document.querySelectorAll('#sidebar [data-menu-key="' + key + '"]').forEach(link => {
+        let b = link.querySelector('.menu-badge');
+        if (count > 0) {
+            if (!b) { b = buildMenuBadge(); link.appendChild(b); }
+            b.textContent = count > 99 ? '99+' : String(count);
+        } else if (b) {
+            b.remove();
+        }
+    });
+}
+
+// 红点样式就地注入一次（角标属通用菜单能力，避免为此改动全站样式表）
+(function ensureMenuBadgeStyle() {
+    if (document.getElementById('odyssey-menu-badge-style')) return;
+    const st = document.createElement('style');
+    st.id = 'odyssey-menu-badge-style';
+    st.textContent = [
+        'a.menu-link { position: relative; }',
+        '.menu-badge {',
+        '    margin-left: auto; flex-shrink: 0;',
+        '    background: #e74c3c; color: #fff; font-size: 11px; line-height: 1;',
+        '    border-radius: 9px; padding: 3px 7px; font-weight: 600;',
+        '}',
+        '.menu-sub-link .menu-badge { margin-left: 6px; }',
+        '/* 收起态：角标缩为图标右上角小圆点数字 */',
+        'body.sidebar-collapsed .menu-badge {',
+        '    position: absolute; top: 1px; right: 3px; margin-left: 0;',
+        '    padding: 1px 4px; font-size: 10px;',
+        '}'
+    ].join('\n');
+    document.head.appendChild(st);
+})();
+
+// 待认领红点轮询：任何页面每 30s 拉一次 claim-pool，把待认领数挂到「智能支持」菜单项上
+let badgePollStarted = false;
+function startBadgePoll() {
+    if (badgePollStarted) return;
+    // 菜单被用户隐藏时不轮询
+    const hasSupport = currentMenus().some(m => m.key === 'support'
+        || (m.children || []).some(c => c && c.key === 'support'));
+    if (!hasSupport) return;
+    badgePollStarted = true;
+    const poll = async () => {
+        try {
+            const data = await api('/api/support/claim-pool');
+            setMenuBadge('support', (data.sessions || []).length);
+        } catch (e) { /* 瞬时失败保留上次数值 */ }
+    };
+    poll();
+    setInterval(poll, 30000);
 }
 
 // Odyssey 品牌 logo：罗盘造型（呼应「奥德赛」的航程主题），蓝渐变圆环 + 导航指针
@@ -289,11 +388,18 @@ function buildMenuLink(item, parent) {
     if (parent) link.classList.add('menu-sub-link');
     link.href = item.url;
     link.title = item.label || item.url; // 收起状态下悬停可看全名
+    if (item.key) link.dataset.menuKey = item.key; // 红点更新按 key 定位菜单项
     link.appendChild(menuIconSvg(item.key));
     const text = document.createElement('span');
     text.className = 'menu-text';
     text.textContent = item.label;
     link.appendChild(text);
+    // 有待办角标时挂上（数量为 0 不渲染）
+    if (item.key && menuBadgeCount(item.key) > 0) {
+        const badge = buildMenuBadge();
+        badge.textContent = menuBadgeCount(item.key) > 99 ? '99+' : String(menuBadgeCount(item.key));
+        link.appendChild(badge);
+    }
     // 当前页高亮：内置项按 key，自定义项按地址（带查询串与不带都试）
     const hit = item.key ? item.key === page
         : (item.url === location.pathname + location.search || item.url === location.pathname);
@@ -407,6 +513,9 @@ function renderSidebar() {
         if (!r || !r.user) return;
         side.appendChild(buildUserCard(r.name || r.user, r.user));
     }).catch(() => { /* 未登录：api() 已统一跳登录页 */ });
+
+    // 待认领红点轮询（有「智能支持」菜单才启动）
+    startBadgePoll();
 }
 
 /** 系统风格确认弹窗：页面居中，确定/取消，Esc 或点击遮罩等同取消；返回 Promise<boolean> */

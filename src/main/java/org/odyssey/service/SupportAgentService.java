@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import javax.annotation.PreDestroy;
+import org.odyssey.service.tools.AskUserTool;
 import org.odyssey.store.ChatStore;
 import org.odyssey.store.GlobalConfigStore;
 import org.odyssey.store.SupportAskStore;
@@ -15,10 +16,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -32,16 +36,23 @@ import java.util.concurrent.atomic.AtomicLong;
  *   统一替换为收口提示（不再执行工具），连续 {@link #BUDGET_TOLERANCE_ROUNDS} 轮准入后强制收口；
  * - assistant（含 tool_use）与 tool_result user 消息按 Anthropic 多轮协议回填 messages
  *   （assistant 只回传 type 为 text/tool_use 的块，剔除 thinking）；
- * - 收口后：答案落 chat_message（refs/attachments 均为 null）、SupportAskStore.update 回填、
+ * - 收口后：答案落 chat_message（refs/attachments 均为 null，带 askId 关联 support_ask，
+ *   供 mark 按 askId 精确映射）、SupportAskStore.update 回填、
  *   chatStore.touch、审计记录；content 事件按 {@link #CONTENT_SLICE} 字符切片模拟流式；
  * - {@link ExtractionWatch} 触发的防套取告警只追加进 note 与审计描述，不拦截；
  * - 思考预算（GlobalConfig.aiThinkingBudget，现读热更新）：工具轮启用 thinking 封顶防失控，
  *   收口轮（带 thinking 直接收口时去掉重发一次）、续写轮与准入强制收口轮不启用（保持完整推理深度）；
  *   带 thinking 的轮网关报错时自动去掉 thinking 重试一次，功能不回退；
- * - 同轮多个工具并发执行（4 线程池，工具均为只读查询），tool_result 按 tool_use 顺序对齐回填。
+ * - 同轮多个工具并发执行（4 线程池，工具均为只读查询），tool_result 按 tool_use 顺序对齐回填；
+ * - 反问卡片（m2 Task 5，{@link AskUserTool}）：ask_user_question 特判走专用路径
+ *   {@link #askAndPublish}——先发 question 事件，再在循环线程上内联挂起等待用户作答
+ *   （不占工具池线程，挂起只占用该 ask 自己的循环线程）；有效超时取 min(600s, 剩余预算)，
+ *   挂起等待计入 MAX_ASK_DURATION_MS 总预算，到点按「未作答」文本返回、循环继续；
+ *   挂起队列表 {@link #pendingAnswers} 由 {@link #answerAsk}（answer 端点）投递答案，
+ *   循环结束（含异常）在 finally 摘除，防止挂起泄漏。
  */
 @Service
-public class SupportAgentService {
+public class SupportAgentService implements AnswerBridge {
 
     private static final Logger log = LoggerFactory.getLogger(SupportAgentService.class);
 
@@ -49,8 +60,8 @@ public class SupportAgentService {
     public static final int MAX_TOOL_OUTPUT_CHARS = 40000;
     /** 单次提问时间预算（毫秒）；包级可变，测试注入负数即可模拟超时 */
     static volatile long maxAskDurationMs = 900_000L;
-    /** 时间预算剩余低于该值即进入收口准入 */
-    static final long BUDGET_NOTICE_THRESHOLD_MS = 60_000L;
+    /** 时间预算剩余低于该值即进入收口准入；包级可变（m2 Task 5 测试注入小值验证反问挂起计入预算） */
+    static volatile long budgetNoticeThresholdMs = 60_000L;
     /** 准入后容忍的轮数，连续达到即强制收口 */
     static final int BUDGET_TOLERANCE_ROUNDS = 2;
     /** 单轮 max_tokens（glm 思考消耗大，需给足正文预算） */
@@ -88,6 +99,9 @@ public class SupportAgentService {
     private final ExecutorService pool;
     /** 同轮多工具并发执行线程池（4 daemon；工具均为只读查询，并发安全） */
     private final ExecutorService toolPool;
+    /** 反问挂起队列注册表（askId→容量 1 的答案队列）：挂起时注册、作答端点投递、finally 摘除 */
+    private final ConcurrentHashMap<Long, ArrayBlockingQueue<String>> pendingAnswers =
+            new ConcurrentHashMap<>();
     private final AtomicLong threadSeq = new AtomicLong();
 
     public SupportAgentService(List<SupportTool> tools, AiGatewayClient ai,
@@ -237,18 +251,29 @@ public class SupportAgentService {
                 }
 
                 boolean budgetActive =
-                        maxAskDurationMs - (System.currentTimeMillis() - start) < BUDGET_NOTICE_THRESHOLD_MS;
-                // 同轮多个工具并发执行（4 线程池），futures 与 toolUses 一一对应
+                        maxAskDurationMs - (System.currentTimeMillis() - start) < budgetNoticeThresholdMs;
+                // 同轮多个工具并发执行（4 线程池），futures 与 toolUses 一一对应；
+                // inlineFlags 与 futures 平行对齐：true=ask_user_question 特判（循环线程内联挂起）
                 List<Future<ToolRun>> futures = new ArrayList<>();
+                List<Boolean> inlineFlags = new ArrayList<>();
                 for (Map<String, Object> toolUse : toolUses) {
                     if (budgetActive) {
                         futures.add(null); // 准入：预算到点不派发工具任务
+                        inlineFlags.add(false);
                         continue;
                     }
                     String name = String.valueOf(toolUse.get("name"));
                     Map<String, Object> input = toolInput(toolUse);
-                    futures.add(toolPool.submit(
-                            () -> runOneTool(topic, user, credential, sessionId, name, input)));
+                    if (AskUserTool.NAME.equals(name)) {
+                        // 反问卡片特判：不走工具池，在循环线程上内联挂起等待用户作答
+                        //（挂起只占用该 ask 自己的线程，不受工具池 4 线程容量约束）
+                        futures.add(null);
+                        inlineFlags.add(true);
+                    } else {
+                        futures.add(toolPool.submit(
+                                () -> runOneTool(topic, user, credential, sessionId, name, input)));
+                        inlineFlags.add(false);
+                    }
                 }
                 // 按 tool_use 顺序对齐取结果、截断、记追踪（主线程串行做，保证回填顺序确定）
                 List<Map<String, Object>> toolResults = new ArrayList<>();
@@ -264,13 +289,21 @@ public class SupportAgentService {
                         elapsedMs = 0;
                     } else {
                         ToolRun run;
-                        try {
-                            run = futures.get(i).get();
-                        } catch (InterruptedException ex) {
-                            Thread.currentThread().interrupt();
-                            run = new ToolRun("工具执行失败：等待被中断", 0);
-                        } catch (ExecutionException ex) {
-                            run = new ToolRun("工具执行失败：" + ex.getMessage(), 0);
+                        if (inlineFlags.get(i)) {
+                            // 反问卡片：循环线程内联挂起等待作答（askAndPublish 含 question 事件发布）
+                            long t0 = System.currentTimeMillis();
+                            String r = askAndPublish(askId, topic, start, user, credential,
+                                    sessionId, name, input);
+                            run = new ToolRun(r, System.currentTimeMillis() - t0);
+                        } else {
+                            try {
+                                run = futures.get(i).get();
+                            } catch (InterruptedException ex) {
+                                Thread.currentThread().interrupt();
+                                run = new ToolRun("工具执行失败：等待被中断", 0);
+                            } catch (ExecutionException ex) {
+                                run = new ToolRun("工具执行失败：" + ex.getMessage(), 0);
+                            }
                         }
                         result = run.result;
                         elapsedMs = run.elapsedMs;
@@ -318,7 +351,8 @@ public class SupportAgentService {
 
             // 收口/强制终止后落库与事件
             if (!answer.trim().isEmpty() && sessionId > 0) {
-                chatStore.insertMessage(sessionId, "assistant", answer, null);
+                // assistant 消息带 askId（m2）：messages 端点按它精确关联 mark，替代 M1 的按序映射
+                chatStore.insertMessage(sessionId, "assistant", answer, null, null, askId);
             }
             boolean ok = !answer.trim().isEmpty();
             long elapsed = System.currentTimeMillis() - start;
@@ -364,6 +398,10 @@ public class SupportAgentService {
                 log.error("智能支持 ask={} 异常兜底落库失败", askId, ex);
             }
             sseHub.publish(topic, "error", msg);
+        } finally {
+            // 防御性摘除：异常路径残留的反问挂起队列也清掉（正常路径 waitForAnswer 已自摘），
+            // 保证循环结束后该 askId 的 answer 端点必得「当前没有等待中的反问」
+            pendingAnswers.remove(askId);
         }
     }
 
@@ -484,6 +522,74 @@ public class SupportAgentService {
             log.warn("工具 {} 执行失败：{}", name, msg);
             return "工具执行失败：" + msg;
         }
+    }
+
+    /**
+     * 反问卡片专用路径（m2 Task 5，仅 ask_user_question 走此路径，循环线程调用）：
+     * 先向该 askId 的 SSE 总线发 question 事件（前端渲染反问卡片），再把 askId 与剩余
+     * 预算经 AskUserTool.beginAsk 注入 ThreadLocal，内联执行工具挂起等待用户作答。
+     * question 缺失/为空直接返回参数提示文本（不挂起、不发事件）。
+     */
+    private String askAndPublish(long askId, String topic, long start, String user, String credential,
+                                 long sessionId, String name, Map<String, Object> input) {
+        String question = strArg(input, "question");
+        if (question == null) {
+            return AskUserTool.ARG_HINT;
+        }
+        // 有效超时的预算上限：剩余预算秒（向下取整，保证挂起不越过 MAX_ASK_DURATION_MS）；
+        // 剩余已耗尽（≤0）时传 0，AskUserTool 侧立即按未作答返回
+        long remainingMs = maxAskDurationMs - (System.currentTimeMillis() - start);
+        long remainingSec = remainingMs <= 0 ? 0 : remainingMs / 1000;
+        // 队列预注册（终审 I-3）：先挂上答案队列再发 question 事件，消除
+        // 「事件已到前端、作答时队列尚未注册」毫秒窗口内的 400 竞态
+        pendingAnswers.computeIfAbsent(askId, k -> new ArrayBlockingQueue<>(1));
+        sseHub.publish(topic, "question", question);
+        AskUserTool.beginAsk(askId, remainingSec);
+        try {
+            return execTool(registry.get(name), name, user, credential, sessionId, input);
+        } finally {
+            AskUserTool.endAsk();
+        }
+    }
+
+    /**
+     * 用户作答挂起桥（AnswerBridge 实现）：取用 askId→容量 1 的答案队列（askAndPublish
+     * 已在发 question 事件前预注册，这里 computeIfAbsent 兜底）并阻塞 poll。
+     * 返回用户回答原文；null=超时/被中断。finally 摘除注册——摘除后 answer 端点
+     * 必得「当前没有等待中的反问」，不会出现晚到答案串进下一次反问。
+     */
+    @Override
+    public String waitForAnswer(long askId, long timeoutSec) {
+        ArrayBlockingQueue<String> queue =
+                pendingAnswers.computeIfAbsent(askId, k -> new ArrayBlockingQueue<>(1));
+        try {
+            return queue.poll(timeoutSec, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } finally {
+            pendingAnswers.remove(askId);
+        }
+    }
+
+    /**
+     * 用户作答入口（answer 端点调用）：向挂起中的队列投递答案。
+     * 无挂起/投递失败（挂起已超时摘除）抛 IllegalStateException「当前没有等待中的反问」→ 端点 400。
+     */
+    public void answerAsk(long askId, String text) {
+        ArrayBlockingQueue<String> queue = pendingAnswers.get(askId);
+        if (queue == null || !queue.offer(text)) {
+            throw new IllegalStateException("当前没有等待中的反问");
+        }
+    }
+
+    /** 从工具入参取字符串（缺失/空返回 null，语义与 TicketSearchTool.strArg 一致） */
+    private static String strArg(Map<String, Object> args, String key) {
+        if (args == null || !args.containsKey(key) || args.get(key) == null) {
+            return null;
+        }
+        String s = String.valueOf(args.get(key)).trim();
+        return s.isEmpty() || "null".equals(s) ? null : s;
     }
 
     private String traceJson(List<Map<String, Object>> trace) {

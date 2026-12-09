@@ -41,6 +41,12 @@ public class ApiExceptionHandler {
         return body(HttpStatus.BAD_REQUEST, e.getMessage());
     }
 
+    /** 状态类校验失败（如反问作答时「当前没有等待中的反问」）按 400 返回，避免误报 500 */
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<Map<String, String>> illegalState(IllegalStateException e) {
+        return body(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+
     @ExceptionHandler(UncheckedIOException.class)
     public ResponseEntity<Map<String, String>> ioError(UncheckedIOException e) {
         log.error("IO 错误", e);

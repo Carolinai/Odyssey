@@ -19,6 +19,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * - publish：事件带全局递增 seq（每 askId 独立），推给该 askId 的所有在线订阅者，
  *   并写入环形缓冲（每 askId 上限 {@link #MAX_BUFFER_EVENTS} 条，超出丢最旧）；
+ *   M2 新增事件类型（复用同一 publish 通道，无结构变化）：question（反问卡片内容）、
+ *   question_answered（用户作答，前端收起卡片）；
  * - subscribe：从缓冲回放 seq &gt; sinceSeq 的事件（断线重连不丢事件），再注册为在线订阅者；
  * - 缓冲超 2 小时（无在线订阅者）惰性清理。
  *

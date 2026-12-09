@@ -74,6 +74,34 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
             jdbc.execute("ALTER TABLE chat_message ADD COLUMN attachments_json TEXT");
             log.info("chat_message 表已迁移：新增 attachments_json 列");
         }
+        // chat_session 增加 status/claimed_by/ticket_number 列（智能支持 m2）：
+        // 协作状态机（open/escalated/claimed/resolved）、认领人与回填工单号
+        try {
+            jdbc.queryForList("SELECT status FROM chat_session LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE chat_session ADD COLUMN status TEXT DEFAULT 'open'");
+            log.info("chat_session 表已迁移：新增 status 列（存量会话视为 open）");
+        }
+        try {
+            jdbc.queryForList("SELECT claimed_by FROM chat_session LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE chat_session ADD COLUMN claimed_by TEXT");
+            log.info("chat_session 表已迁移：新增 claimed_by 列");
+        }
+        try {
+            jdbc.queryForList("SELECT ticket_number FROM chat_session LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE chat_session ADD COLUMN ticket_number TEXT");
+            log.info("chat_session 表已迁移：新增 ticket_number 列");
+        }
+        // chat_message 增加 ask_id 列（智能支持 m2）：assistant 消息关联 support_ask.id，
+        // mark 标注改按 askId 精确映射（根治 M1 按序映射错位问题）
+        try {
+            jdbc.queryForList("SELECT ask_id FROM chat_message LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE chat_message ADD COLUMN ask_id INTEGER");
+            log.info("chat_message 表已迁移：新增 ask_id 列");
+        }
     }
 
     /** 排在所有其他 ApplicationRunner 之前：先建表，后跑依赖表的启动逻辑 */
@@ -235,22 +263,31 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
             "CREATE INDEX IF NOT EXISTS idx_task_status ON task(status)",
             "CREATE INDEX IF NOT EXISTS idx_task_created_at ON task(created_at)",
 
-            // 工单问答会话（spec-phase2 §4.3；会话按创建者隔离，updated_at 供列表排序）
+            // 工单问答会话（spec-phase2 §4.3；会话按创建者隔离，updated_at 供列表排序。
+            // kind 为智能支持 m1 会话类型列（qa/support）；status/claimed_by/ticket_number
+            // 为智能支持 m2 协作状态机与工单回填列）
             "CREATE TABLE IF NOT EXISTS chat_session (" +
                     "id INTEGER PRIMARY KEY AUTOINCREMENT," +
                     "title TEXT," +
                     "created_by TEXT," +
                     "created_at INTEGER," +
-                    "updated_at INTEGER)",
+                    "updated_at INTEGER," +
+                    "kind TEXT DEFAULT 'qa'," +           // 会话类型：qa（工单问答）/ support（智能支持）
+                    "status TEXT DEFAULT 'open'," +       // 会话状态：open / escalated / claimed / resolved
+                    "claimed_by TEXT," +                  // 认领人（escalated / claimed 态）
+                    "ticket_number TEXT)",                // 回填关联的工单号
             "CREATE INDEX IF NOT EXISTS idx_chat_session_updated ON chat_session(updated_at)",
 
-            // 工单问答消息（多轮持久化；refs_json 为引用工单 uuid 列表 JSON）
+            // 工单问答消息（多轮持久化；refs_json 为引用工单 uuid 列表 JSON；
+            // ask_id 为智能支持 m2 新增：assistant 消息关联 support_ask.id，mark 精确映射用）
             "CREATE TABLE IF NOT EXISTS chat_message (" +
                     "id INTEGER PRIMARY KEY AUTOINCREMENT," +
                     "session_id INTEGER NOT NULL," +
                     "role TEXT NOT NULL," +             // user / assistant
                     "content_md TEXT," +
                     "refs_json TEXT," +
+                    "attachments_json TEXT," +
+                    "ask_id INTEGER," +
                     "created_at INTEGER)",
             "CREATE INDEX IF NOT EXISTS idx_chat_message_session ON chat_message(session_id)",
 
@@ -287,6 +324,19 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
                     "scope_key TEXT," +
                     "content TEXT," +
                     "updated_by TEXT," +
-                    "updated_at INTEGER)"
+                    "updated_at INTEGER)",
+
+            // 排查知识库（智能支持 m2）：问答终态 AI 提炼（source=session）与手动增编
+            // （source=manual）共用的知识条目；updated_at 供列表排序
+            "CREATE TABLE IF NOT EXISTS knowledge (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                    "session_id INTEGER," +         // 来源支持会话 id（手动新增可不关联，存 NULL）
+                    "title TEXT," +
+                    "content_md TEXT," +
+                    "source TEXT," +                // session = AI 提炼 / manual = 手动增编
+                    "created_by TEXT," +
+                    "created_at INTEGER," +
+                    "updated_at INTEGER)",
+            "CREATE INDEX IF NOT EXISTS idx_knowledge_session ON knowledge(session_id)"
     };
 }

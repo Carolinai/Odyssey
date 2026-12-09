@@ -41,19 +41,54 @@ public class ChatStore {
         return listSessions(user, "qa");
     }
 
-    /** 某用户指定类型（kind）的会话列表（新更新的在前） */
+    /**
+     * 某用户指定类型（kind）的会话列表（新更新的在前）。
+     * m2 双角色：认领人（claimed_by = 本人）的会话同样出现在其列表中，可续聊；
+     * 列表级透出 status/created_by/claimed_by，供前端渲染状态徽标与「已由 xx 认领」提示。
+     */
     public List<Map<String, Object>> listSessions(String user, String kind) {
-        return jdbc.queryForList("SELECT id, title, created_at, updated_at"
-                + " FROM chat_session WHERE created_by = ? AND kind = ?"
-                + " ORDER BY updated_at DESC, id DESC", user, kind);
+        return jdbc.queryForList("SELECT id, title, created_at, updated_at,"
+                        + " status, created_by, claimed_by"
+                        + " FROM chat_session WHERE (created_by = ? OR claimed_by = ?) AND kind = ?"
+                        + " ORDER BY updated_at DESC, id DESC", user, user, kind);
     }
 
-    /** 单个会话（不存在返回 null） */
+    /**
+     * 待认领池查询：指定状态的 support 会话列表（新更新的在前）；
+     * 仅透出列表级字段（id/title/created_at/updated_at/status/created_by），不泄露消息等无关内容。
+     */
+    public List<Map<String, Object>> listByStatus(String status) {
+        return jdbc.queryForList("SELECT id, title, created_at, updated_at, status, created_by"
+                + " FROM chat_session WHERE status = ? AND kind = 'support'"
+                + " ORDER BY updated_at DESC, id DESC", status);
+    }
+
+    /** 单个会话（不存在返回 null）；含 m2 协作状态机列（status/claimed_by/ticket_number） */
     public Map<String, Object> findSession(long id) {
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT id, title, created_by, created_at, updated_at"
+                "SELECT id, title, created_by, created_at, updated_at,"
+                        + " status, claimed_by, ticket_number"
                         + " FROM chat_session WHERE id = ?", id);
         return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** 更新会话状态（open / escalated / claimed / resolved；流转约束由服务层负责） */
+    public void setStatus(long id, String status) {
+        jdbc.update("UPDATE chat_session SET status = ? WHERE id = ?", status, id);
+    }
+
+    /**
+     * 认领（原子操作）：仅 escalated 态可认领，一次 UPDATE 同时置 status='claimed' 与 claimed_by；
+     * 返回受影响行数（1 = 认领成功，0 = 状态已不是 escalated，即已被他人认领/非待认领态）。
+     */
+    public int setClaimedBy(long id, String user) {
+        return jdbc.update("UPDATE chat_session SET status = 'claimed', claimed_by = ?"
+                + " WHERE id = ? AND status = 'escalated'", user, id);
+    }
+
+    /** 回填关联工单号（智能支持 m2 工单草稿→回填链路） */
+    public void setTicketNumber(long id, String number) {
+        jdbc.update("UPDATE chat_session SET ticket_number = ? WHERE id = ?", number, id);
     }
 
     /** 首条提问后补会话标题 */
@@ -73,9 +108,10 @@ public class ChatStore {
         jdbc.update("DELETE FROM chat_session WHERE id = ?", id);
     }
 
-    /** 会话内消息（时间正序）；refs_json/attachments_json 为原始 JSON 字符串，解析在服务/接口层 */
+    /** 会话内消息（时间正序）；refs_json/attachments_json 为原始 JSON 字符串，解析在服务/接口层；
+     * ask_id 为 assistant 消息关联的 support_ask.id（智能支持 m2，其余消息为 NULL） */
     public List<Map<String, Object>> messages(long sessionId) {
-        return jdbc.queryForList("SELECT id, role, content_md, refs_json, attachments_json, created_at"
+        return jdbc.queryForList("SELECT id, role, content_md, refs_json, attachments_json, ask_id, created_at"
                 + " FROM chat_message WHERE session_id = ? ORDER BY id", sessionId);
     }
 
@@ -90,6 +126,16 @@ public class ChatStore {
      */
     public long insertMessage(long sessionId, String role, String contentMd,
                               List<String> refs, String attachmentsJson) {
+        return insertMessage(sessionId, role, contentMd, refs, attachmentsJson, 0L);
+    }
+
+    /**
+     * 追加一条消息，可携带附件元数据 JSON 与关联的 askId（智能支持 m2 六参重载）：
+     * agent 收口落 assistant 消息时带上本次提问的 support_ask.id，供 mark 按 askId 精确映射；
+     * askId ≤ 0（user 消息/工单问答等无关联场景）存 NULL，返回消息 id
+     */
+    public long insertMessage(long sessionId, String role, String contentMd,
+                              List<String> refs, String attachmentsJson, long askId) {
         String refsJson = null;
         if (refs != null && !refs.isEmpty()) {
             try {
@@ -98,9 +144,10 @@ public class ChatStore {
                 throw new IllegalStateException("refs 序列化失败", e);
             }
         }
-        jdbc.update("INSERT INTO chat_message(session_id, role, content_md, refs_json, attachments_json, created_at)"
-                        + " VALUES (?, ?, ?, ?, ?, ?)",
-                sessionId, role, contentMd, refsJson, attachmentsJson, System.currentTimeMillis());
+        jdbc.update("INSERT INTO chat_message(session_id, role, content_md, refs_json, attachments_json, ask_id, created_at)"
+                        + " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                sessionId, role, contentMd, refsJson, attachmentsJson,
+                askId > 0 ? askId : null, System.currentTimeMillis());
         return jdbc.queryForObject("SELECT MAX(id) FROM chat_message", Long.class);
     }
 
