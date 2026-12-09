@@ -74,13 +74,14 @@ class QaControllerTest {
     }
 
     private void configureAi() {
-        org.odyssey.model.UserConfig c = new org.odyssey.model.UserConfig();
+        // AI 配置已全局化：保存到全局配置（服务器专用 Key 形态）
+        org.odyssey.model.GlobalConfig c = new org.odyssey.model.GlobalConfig();
         c.setAiBaseUrl("http://127.0.0.1:" + aiPort + "/");
         c.setAiApiKey("k");
         c.setAiModel("m");
         c.setAiCallIntervalMs(0);
         c.setAiMaxRetries(1);
-        new org.odyssey.store.UserConfigStore(tempDir).save("tester", c);
+        new org.odyssey.store.GlobalConfigStore(tempDir).save(c);
     }
 
     @Test

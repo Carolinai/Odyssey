@@ -1,0 +1,237 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>2.7.18</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.wms</groupId>
+    <artifactId>wms-analyzer</artifactId>
+    <version>1.1.0</version>
+    <name>wms-analyzer</name>
+    <description>多项目代码 + 日志 AI 分析平台（只读）</description>
+
+    <properties>
+        <java.version>1.8</java.version>
+        <maven.compiler.source>1.8</maven.compiler.source>
+        <maven.compiler.target>1.8</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+        <jgit.version>5.13.3.202401111512-r</jgit.version>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+        <!-- 纯 Java 嵌入式数据库，零安装 -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- Git 操作（纯 Java 实现，不依赖本机安装 git） -->
+        <dependency>
+            <groupId>org.eclipse.jgit</groupId>
+            <artifactId>org.eclipse.jgit</artifactId>
+            <version>${jgit.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.eclipse.jgit</groupId>
+            <artifactId>org.eclipse.jgit.ssh.jsch</artifactId>
+            <version>${jgit.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.jcraft</groupId>
+            <artifactId>jsch</artifactId>
+            <version>0.1.55</version>
+        </dependency>
+
+        <!-- 日志压缩包的上传即解包（zip / 7z / tar / gz / bz2 / xz）。
+             为什么不用 JDK 自带的 java.util.zip：它只有 zip 与 gzip，而现场传上来的包
+             什么格式都有（7z 在国内尤其常见），tar 还得自己按 512 字节头解析。
+             xz 是 commons-compress 的可选依赖（.xz / .txz 要用到），所以显式带上。
+             两个包只有首次构建时需要联网拉一次，之后本机仓库里有就能离线构建。 -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-compress</artifactId>
+            <version>1.21</version>
+        </dependency>
+        <dependency>
+            <groupId>org.tukaani</groupId>
+            <artifactId>xz</artifactId>
+            <version>1.9</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <finalName>wms-analyzer</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                        </exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <encoding>UTF-8</encoding>
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                            <version>${lombok.version}</version>
+                        </path>
+                    </annotationProcessorPaths>
+                </configuration>
+            </plugin>
+            <!-- 把 scripts/ 下的启动脚本一并复制到 target/，与 jar 放在一起：
+                 mvn package 之后 target/ 里的内容可以直接拷到服务器上运行。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>copy-launch-scripts</id>
+                        <phase>prepare-package</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.directory}</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>scripts</directory>
+                                    <filtering>false</filtering>
+                                </resource>
+                                <!-- GitLab 的自签证书也一起发出去：放到 target/certs/，
+                                     服务启动时会自动信任这个目录里的证书，服务器上不用再 keytool -->
+                                <resource>
+                                    <directory>certs</directory>
+                                    <targetPath>certs</targetPath>
+                                    <filtering>false</filtering>
+                                </resource>
+                                <!-- 内核的只读覆盖层也一起发出去：放到 target/dsh/。
+                                     内核启动时按 app.dsh.overlay（默认 ./dsh/dsh-readonly.patch.yml）
+                                     相对进程工作目录找它，找不到就直接报错拒绝分析。
+                                     漏了它，交付包能起服务、能登录、能拉代码，但第一次提问就失败
+                                     （踩过：只拷 jar + 脚本 + certs/ 的部署全部命中）。
+                                     同一目录里还有内核侧的回答方插件 wms-ask-bridge/（反问用户用，
+                                     见 docs/adr/0007-ask-user-over-acp.md）—— 整个目录一起拷，
+                                     插件才跟着补丁走（jar 里另有一份兜底副本，见下面那个 execution）。 -->
+                                <resource>
+                                    <directory>dsh</directory>
+                                    <targetPath>dsh</targetPath>
+                                    <filtering>false</filtering>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+
+                    <!-- 回答方插件再往 jar 里塞一份兜底副本（BOOT-INF/classes/dsh/wms-ask-bridge/）。
+                         为什么除了 target/dsh/ 之外还要这一份：覆盖层旁边那份是**可现场替换的交付副本**，
+                         而 jar 里这份是"这台机器上一定有"的那一份 —— 部署时只拷了 wms-analyzer.jar、
+                         或者 dsh/ 目录只补进了补丁文件（README 里那句"补上文件"就是这么把人带沟里的），
+                         内核都会因为解析不到 wms-ask-bridge 而直接起不来，整个平台的提问全废。
+                         DshAcpClient 先看覆盖层旁边、再看类路径，所以磁盘那份仍是可现场覆盖的来源，
+                         而两处都出自 dsh/wms-ask-bridge/ 这一个源目录，不存在"两份要同步"的说法。
+                         往插件里加文件时，记得同步 DshAcpClient.ASK_BRIDGE_FILES（那份清单只给这条兜底用）。 -->
+                    <execution>
+                        <id>copy-ask-bridge-into-classes</id>
+                        <phase>process-resources</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.outputDirectory}/dsh/wms-ask-bridge</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>dsh/wms-ask-bridge</directory>
+                                    <filtering>false</filtering>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+    <!-- 便携内核（免预装 Node）。
+         先跑 scripts/make-portable-harness.ps1，把 portable Node 与一份装好的 dsh 放进 harness-dist/；
+         再用 mvn -Pportable -DskipTests package —— 这里会把 harness-dist/ 复制成 target/harness/，
+         和 jar 放在一起交付，目标机器上就不需要装 Node 了（start-jar 脚本会自动指过去）。
+
+         为什么做成 profile 而不是默认行为：这个目录上百 MB，而且开发态（源码 + start.bat）
+         与普通打包都用不到它。不加 -Pportable 时打包结果和以前完全一样。
+         注意：harness-dist/ 不存在时这一档只会打一行 warning、不会让构建失败 ——
+         很容易出现"以为打进去了其实没有"，所以 start-jar 脚本在启动时会把有没有内核打在屏幕上。 -->
+    <profiles>
+        <profile>
+            <id>portable</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-resources-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>copy-portable-harness</id>
+                                <phase>prepare-package</phase>
+                                <goals>
+                                    <goal>copy-resources</goal>
+                                </goals>
+                                <configuration>
+                                    <outputDirectory>${project.build.directory}/harness</outputDirectory>
+                                    <resources>
+                                        <resource>
+                                            <directory>harness-dist</directory>
+                                            <filtering>false</filtering>
+                                        </resource>
+                                    </resources>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+</project>

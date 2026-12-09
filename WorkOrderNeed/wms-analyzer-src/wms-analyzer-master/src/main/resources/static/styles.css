@@ -1,0 +1,2777 @@
+/* ============================================================ 设计令牌
+   整站的配色、圆角、阴影都从这里取：改主题只改这一段，组件里不再写死颜色。
+   新增色都成对出现（--x-soft 浅底 + --x-line 描边），徽标 / 提示条统一取这三件套，
+   不要再各自写 #fef3c7 这种一次性色值 —— 那正是以前同一个"黄"出现三种深浅的原因。 */
+:root {
+    /* ---- 底色与面 ---- */
+    --bg: #f4f6fb;
+    --panel: #ffffff;
+    --panel-soft: #f8fafc;
+    --panel-hover: #f1f5f9;
+    --border: #e5eaf1;
+    --border-soft: #eef2f7;
+    --border-strong: #d6dee9;
+
+    /* ---- 文字 ---- */
+    --text: #1b2432;
+    --muted: #667892;
+    --muted-soft: #93a1b5;
+
+    /* ---- 主色 ---- */
+    --primary: #2563eb;
+    --primary-dark: #1d4ed8;
+    --primary-soft: #eff5ff;
+    --primary-line: #dbe7fe;
+
+    /* ---- 语义色 ---- */
+    --success: #16a34a;
+    --success-soft: #ecfdf3;
+    --success-line: #bbf7d0;
+    --danger: #dc2626;
+    --danger-soft: #fef2f2;
+    --danger-line: #fecaca;
+    --warn: #d97706;
+    --warn-soft: #fffbeb;
+    --warn-line: #fde68a;
+    /* 琥珀色当"文字色"用时压得住浅底的那一档（#d97706 压 #fffbeb 只有 3:1，小字看不清）；
+       浅底 + 描边仍用上面两件套，别把它当成第四个语义色去铺满整块 */
+    --warn-ink: #b45309;
+
+    /* ---- 圆角 ---- */
+    --radius: 12px;
+    --radius-sm: 8px;
+    --radius-xs: 6px;
+    --radius-pill: 999px;
+
+    /* ---- 阴影：三层，越往上越"浮" ---- */
+    --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 1px 3px rgba(16, 24, 40, .06);
+    --shadow-md: 0 4px 12px -2px rgba(16, 24, 40, .10), 0 2px 6px -2px rgba(16, 24, 40, .06);
+    --shadow-lg: 0 24px 56px -16px rgba(16, 24, 40, .34);
+
+    /* ---- 焦点环：输入框聚焦统一画这个，不要各自写 box-shadow ---- */
+    --ring: 0 0 0 3px rgba(37, 99, 235, .14);
+}
+
+* {
+    box-sizing: border-box;
+}
+
+/* 整页高度固定、页面自身不滚动：滚动统一交给 main，
+   智能问答页再把滚动交给消息区 —— 这样只会有一个滚动条，滚轮不会「滚不动」 */
+html, body {
+    height: 100%;
+    overflow: hidden;
+}
+
+body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.6;
+    display: flex;
+    flex-direction: column;
+    /* 中文在 Windows 上按原生粗细渲染会偏糊，这两条让 12–13px 的说明文字清爽一点 */
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+    background: rgba(37, 99, 235, .16);
+}
+
+button, input, select, textarea {
+    font-family: inherit;
+    font-size: 14px;
+}
+
+/* 勾选框 / 单选跟着主题色走：角色、项目那一堆勾选不再是系统默认蓝 */
+input[type="checkbox"], input[type="radio"] {
+    accent-color: var(--primary);
+}
+
+/* 只有键盘操作才画焦点环：鼠标点按钮不留一圈蓝边。
+   输入框不在此列 —— 它有自己的边框 + 焦点环（见下面 input:focus） */
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+/* 细滚动条：默认那条又宽又灰，在消息区、会话名单里很抢眼。
+   透明边 + background-clip 是为了让滑块比轨道窄、看起来是"浮"在上面的。
+   .table-scroll 自己那条 width 更小（8px），优先级更高，照旧生效 */
+::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #cdd7e4;
+    border: 2px solid transparent;
+    background-clip: content-box;
+    border-radius: var(--radius-pill);
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #aab8ca;
+    background-clip: content-box;
+}
+
+::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+.hidden {
+    display: none !important;
+}
+
+/* ---------------------------------------------------------------- 顶栏 */
+
+header {
+    flex: 0 0 auto;
+    background: #fff;
+    border-bottom: 1px solid var(--border);
+    padding: 0 24px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    height: 56px;
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    /* 顶栏与页签条贴在一起，靠一点投影把「头」和「内容」分开 */
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .04);
+}
+
+/* 左上角品牌位：公司横版 logo + 平台名 */
+header .logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 16px;
+    color: var(--text);
+    white-space: nowrap;
+    letter-spacing: -.01em;
+}
+
+header .logo .brand-logo {
+    display: block;
+    width: auto;
+    height: 44px;
+    flex: 0 0 auto;
+}
+
+header .logo .logo-text {
+    display: block;
+}
+
+header .spacer {
+    flex: 1;
+}
+
+header .userbox {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--muted);
+}
+
+.badge {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: var(--radius-pill);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 17px;
+    white-space: nowrap;
+    background: var(--primary-soft);
+    color: var(--primary);
+    border: 1px solid var(--primary-line);
+}
+
+.badge.admin {
+    background: var(--warn-soft);
+    color: #b45309;
+    border-color: var(--warn-line);
+}
+
+.badge.ok {
+    background: var(--success-soft);
+    color: #15803d;
+    border-color: var(--success-line);
+}
+
+.badge.err {
+    background: var(--danger-soft);
+    color: #b91c1c;
+    border-color: var(--danger-line);
+}
+
+.badge.warn {
+    background: var(--warn-soft);
+    color: #b45309;
+    border-color: var(--warn-line);
+}
+
+/* ---------------------------------------------------------------- 导航 */
+
+nav.tabs {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 4px;
+    padding: 10px 24px 0;
+    background: #fff;
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 56px;
+    z-index: 30;
+}
+
+nav.tabs button {
+    border: none;
+    background: transparent;
+    padding: 8px 15px 9px;
+    cursor: pointer;
+    color: var(--muted);
+    border-bottom: 2px solid transparent;
+    font-size: 14px;
+    font-weight: 500;
+    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+    transition: background .15s, color .15s;
+}
+
+nav.tabs button:hover {
+    background: var(--panel-hover);
+    color: var(--text);
+}
+
+/* 当前页签：浅底 + 主色下划线，比只有一条下划线更容易一眼看出在哪一页 */
+nav.tabs button.active {
+    color: var(--primary);
+    background: var(--primary-soft);
+    border-bottom-color: var(--primary);
+    font-weight: 600;
+}
+
+main {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+/* 宽度与内边距都归 section：main 是满宽的滚动容器（滚动条贴窗口右侧），内容**铺满整个宽度**。
+   原先 1400px 的居中栏在宽屏上左右各留一大片白（用户反馈"利用率不高"），这里去掉限宽，
+   只留一点左右内边距当安全边。整屏不滚的表页（main > section.fill）不受影响：它只用
+   height / flex / padding-bottom，不关心宽度。 */
+main > section {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 16px 20px 44px;
+}
+
+/* 「操作审计」「项目与分支」这类"一屏一张表"的页：整块占满一屏，滚动只发生在表格里 ——
+   筛选条、说明、分页条、面板标题都不跟着滚。
+   main 的高度是确定的（html/body 100% + flex 撑开），所以这里不用写死像素：面板体是一根 flex 列，
+   按内容占高的块不伸缩，剩下的高度整块给 .table-scroll。
+   窗口太矮、实在放不下时表格保底 140px，多出来的内容由 main 接手滚（退化成整页滚），
+   而不是把表格压成一条缝、或者把内容裁掉 */
+main > section.fill {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 20px;
+}
+
+main > section.fill > .panel {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 0;
+}
+
+main > section.fill > .panel > .panel-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+main > section.fill > .panel > .panel-body > * {
+    flex: 0 0 auto;
+}
+
+main > section.fill > .panel > .panel-body > .table-scroll {
+    flex: 1 1 auto;
+    /* 块自己那几条（min-height 兜底 / max-height: none / overflow / 圆角）写在后面
+       「表格块」那一段的同一选择器里 —— 分两处是为了让这条链读起来是完整的一根。 */
+}
+
+/* ---------------------------------------------------------------- 通用 */
+
+.panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    margin-bottom: 16px;
+}
+
+/* 标题栏比面板底浅一档，视觉上把"表头"和"内容"分层；
+   注意别把它写成 flex:1 —— 整屏页（main > section.fill）里它是按内容占高的那一段 */
+.panel > .panel-head {
+    padding: 13px 18px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    background: #fcfdff;
+}
+
+.panel > .panel-head h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -.01em;
+}
+
+.panel > .panel-body {
+    padding: 18px;
+}
+
+/* 问答面板的标题栏只剩右上角一颗全屏图标（.panel-head.mini）：标题「提问分析」、只读告示、
+   「拉取代码」都挪走了（见「提问输入区」那一段），所以这一条只占一颗图标的高度；
+   标题栏原来那条分隔线也去掉 —— 一条空标题栏再加一条线，更占眼睛。 */
+.panel > .panel-head.mini {
+    padding: 4px 8px 0;
+    border-bottom: none;
+    background: transparent;
+}
+
+/* 那颗全屏图标（#btn-fullscreen）：铺满时挂 .active 染主色（见 app.js 的 syncFullscreenButton）。
+   它是"幽灵图标按钮"：没有文字，所以别再往里写 textContent。 */
+.icon-btn {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    line-height: 1;
+    cursor: pointer;
+    border-radius: var(--radius-xs);
+}
+
+.icon-btn:hover {
+    background: var(--panel-hover);
+    color: var(--primary-dark);
+}
+
+/* 轻量圆形图标按钮：给“拉取代码 / 切分支 / 折叠输入区”用。
+   22px、透明底、圆形 hover，不做边框 —— 输入区那组按钮才不会显得一排“小方块”。 */
+.icon-btn.mini {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+}
+
+.icon-btn.mini svg {
+    width: 12px;
+    height: 12px;
+    display: block;
+}
+
+.icon-btn.mini:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+
+.icon-btn.mini.syncing svg {
+    animation: spin 1s linear infinite;
+}
+
+/* 「拉取代码」这颗按钮兼作代码新鲜度指示灯（ADR 0018）：
+   26px 与标题栏那两颗同高，图标 14px（原来 12px 太小）；右下角 6px 圆点是状态。
+   绿 = 已最新、黄 = 落后、红 = 读取/拉取失败、灰 = 未知/还没有副本，转圈 = 正在同步。
+   颜色只染圆点、不染整颗：线条图标整颗染色会糊成一团。 */
+#btn-sync-code {
+    width: 26px;
+    height: 26px;
+    position: relative;
+}
+
+#btn-sync-code svg {
+    width: 14px;
+    height: 14px;
+}
+
+#btn-sync-code::after {
+    content: '';
+    position: absolute;
+    right: 1px;
+    bottom: 1px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--muted-soft);
+    /* 用面板色描一圈，避免圆点直接贴着图标线条 */
+    box-shadow: 0 0 0 2px var(--panel);
+}
+
+#btn-sync-code.st-latest::after { background: var(--success); }
+#btn-sync-code.st-stale::after { background: var(--warn); }
+#btn-sync-code.st-error::after { background: var(--danger); }
+#btn-sync-code.st-missing::after,
+#btn-sync-code.st-unknown::after { background: var(--muted-soft); }
+
+/* 分支弹层里的逐仓库代码版本：一行一个仓库，圆点同上 */
+.branch-fresh {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--border);
+}
+
+.branch-fresh .fr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--muted);
+}
+
+.branch-fresh .dot {
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--muted-soft);
+}
+
+.branch-fresh .fr.st-latest .dot { background: var(--success); }
+.branch-fresh .fr.st-stale .dot { background: var(--warn); }
+.branch-fresh .fr.st-stale { color: var(--warn); }
+.branch-fresh .fr b { color: var(--text); font-weight: 500; }
+
+/* 输入框上方那行告示：落后时变成告警色（文案见 app.js 的 renderFreshness） */
+.composer-hint.stale {
+    color: var(--warn);
+    /* 这行是 nowrap：长文案要靠省略号收口，别把右边那颗发送键挤走 */
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.panel-fs {
+    width: 26px;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+}
+
+.panel-fs.active {
+    background: var(--primary-soft);
+    color: var(--primary-dark);
+}
+
+.panel-head.mini {
+    position: relative;
+    gap: 4px;
+}
+
+.panel-head.mini .panel-fs {
+    border-radius: 50%;
+}
+
+.panel-head.mini .panel-fs svg {
+    width: 14px;
+    height: 14px;
+    display: block;
+}
+
+.panel .spacer {
+    flex: 1;
+}
+
+.btn {
+    border: 1px solid var(--border-strong);
+    background: #fff;
+    color: var(--text);
+    padding: 6px 14px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: background .15s, border-color .15s, color .15s, box-shadow .15s;
+    white-space: nowrap;
+    font-weight: 500;
+}
+
+.btn:hover:not(:disabled) {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: var(--primary-soft);
+}
+
+.btn:active:not(:disabled) {
+    transform: translateY(.5px);
+}
+
+.btn:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+
+.btn.primary {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+    box-shadow: 0 1px 2px rgba(37, 99, 235, .28);
+}
+
+.btn.primary:hover:not(:disabled) {
+    background: var(--primary-dark);
+    border-color: var(--primary-dark);
+    color: #fff;
+    box-shadow: 0 2px 8px -2px rgba(37, 99, 235, .5);
+}
+
+.btn.danger {
+    color: var(--danger);
+    border-color: var(--danger-line);
+}
+
+.btn.danger:hover:not(:disabled) {
+    background: var(--danger-soft);
+    border-color: var(--danger);
+    color: var(--danger);
+}
+
+.btn.sm {
+    padding: 3px 10px;
+    font-size: 12px;
+    border-radius: var(--radius-xs);
+}
+
+/* input[type=search] 原先不在下面这条里：会话搜索框、仓库过滤框一直是浏览器默认长相，
+   跟旁边的输入框不是一套。既然要统一，就一起收进来 */
+input[type=text], input[type=password], input[type=number], input[type=search], select, textarea {
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    padding: 7px 11px;
+    width: 100%;
+    background: #fff;
+    color: var(--text);
+    outline: none;
+    transition: border-color .15s, box-shadow .15s, background .15s;
+}
+
+input::placeholder, textarea::placeholder {
+    color: var(--muted-soft);
+}
+
+input[type=text]:hover:not(:focus):not(:disabled),
+input[type=password]:hover:not(:focus):not(:disabled),
+input[type=number]:hover:not(:focus):not(:disabled),
+input[type=search]:hover:not(:focus):not(:disabled),
+select:hover:not(:focus),
+textarea:hover:not(:focus) {
+    border-color: var(--muted-soft);
+}
+
+/* 焦点态只给这几类：勾选框有自己的原生焦点框，别往它身上套 box-shadow */
+input[type=text]:focus,
+input[type=password]:focus,
+input[type=number]:focus,
+input[type=search]:focus,
+select:focus,
+textarea:focus {
+    border-color: var(--primary);
+    box-shadow: var(--ring);
+}
+
+input[type=text]:disabled,
+input[type=password]:disabled,
+input[type=number]:disabled,
+input[type=search]:disabled,
+select:disabled,
+textarea:disabled {
+    background: var(--panel-soft);
+    color: var(--muted);
+    cursor: not-allowed;
+}
+
+label.field {
+    display: block;
+    margin-bottom: 12px;
+}
+
+label.field > span {
+    display: block;
+    margin-bottom: 5px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: .01em;
+}
+
+label.field > span b {
+    color: var(--danger);
+}
+
+.row {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.row > * {
+    flex: 1;
+    min-width: 160px;
+}
+
+.hint {
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+/* 说明文字里的 <b>：只加粗会跟正文糊在一起，顺带提一档颜色 */
+.hint b, p.sub b {
+    color: var(--text);
+    font-weight: 600;
+}
+
+.mono {
+    font-family: Consolas, "Cascadia Mono", Menlo, monospace;
+}
+
+/* ---------------------------------------------------------------- 仓库卡片 */
+
+.repo-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+    gap: 16px;
+}
+
+.repo-card {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: box-shadow .18s, border-color .18s;
+}
+
+/* 悬停时轻轻抬起：这一页是一堆卡片，一眼就能看出鼠标落在哪一张 */
+.repo-card:hover {
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-md);
+}
+
+.repo-card .repo-head {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.repo-card .repo-head .name {
+    font-weight: 600;
+}
+
+.repo-card .repo-head .repo-key {
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--panel-hover);
+    border-radius: var(--radius-xs);
+    padding: 1px 6px;
+    font-family: Consolas, Menlo, monospace;
+}
+
+.repo-card .repo-head .repo-branch {
+    font-size: 12px;
+    color: var(--primary);
+    background: var(--primary-soft);
+    border: 1px solid var(--primary-line);
+    border-radius: var(--radius-pill);
+    padding: 1px 9px;
+    max-width: 170px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.repo-card .repo-body {
+    padding: 12px 14px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.repo-card .repo-url {
+    color: var(--muted);
+    font-size: 12px;
+    font-family: Consolas, Menlo, monospace;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.repo-card .repo-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.repo-card .repo-actions .btn {
+    flex: 0 0 auto;
+}
+
+.repo-card .repo-actions input[type="search"] {
+    flex: 1 1 auto;
+    min-width: 130px;
+}
+
+.repo-empty {
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--panel-soft);
+    padding: 20px 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    text-align: center;
+}
+
+.repo-empty .t {
+    font-weight: 600;
+}
+
+.repo-empty .btn {
+    margin-top: 6px;
+}
+
+.repo-status {
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--panel-soft);
+    border-radius: var(--radius-xs);
+    padding: 6px 9px;
+    border: 1px dashed var(--border-strong);
+    word-break: break-all;
+}
+
+.branch-list {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    max-height: 190px;
+    overflow-y: auto;
+    background: #fff;
+}
+
+.branch-item {
+    padding: 6px 10px;
+    cursor: pointer;
+    border-bottom: 1px solid var(--border-soft);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+}
+
+.branch-item:last-child {
+    border-bottom: none;
+}
+
+.branch-item:hover {
+    background: var(--primary-soft);
+}
+
+.branch-item.selected {
+    background: var(--primary-soft);
+    color: var(--primary);
+    font-weight: 600;
+}
+
+.branch-item.selected .bname::before {
+    content: "✓ ";
+}
+
+.branch-item .bmeta {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 400;
+    margin-left: auto;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 55%;
+}
+
+.branch-item .bname {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- 问答 */
+
+/* 问答页撑满 main 的可用高度：面板本身不滚，只有消息区滚，
+   输入框固定在面板底部（占真实高度，不会压住消息结尾） */
+#tab-ask {
+    height: 100%;
+}
+
+.chat-layout {
+    display: grid;
+    /* 列宽必须锁死可用宽度：1fr 的自动最小值 = 内容最小宽度，长日志行、长附件名、
+       不换行的配置摘要都会把右边这列撑宽，撑宽后面板头那排（只读提示 / 拉取代码 / 全屏）
+       就被顶出可视区。
+       minmax(0, 1fr) 让这一列永远等于「剩下的宽度」，宽内容交给消息气泡自己折行/滚动。 */
+    grid-template-columns: 260px minmax(0, 1fr);
+    /* 行高必须被容器锁死：否则网格行会被长回答撑到内容高度，main 就又滚起来了 */
+    grid-template-rows: minmax(0, 1fr);
+    gap: 16px;
+    align-items: stretch;
+    height: 100%;
+    min-height: 0;
+}
+
+/* 网格项 / 弹性项的最小宽度一律归零：不然内容会按 "最小内容宽度" 把布局撑宽 */
+.chat-layout > .panel,
+.chat-layout > .panel > .panel-body,
+.chat-layout > .panel .panel-head,
+.chat-layout > .panel .askbox,
+.chat-layout .msg {
+    min-width: 0;
+}
+
+.chat-layout > .panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    margin-bottom: 0;
+}
+
+.chat-layout > .panel > .panel-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+/* 窄屏放不下并排两栏：改成上下堆叠，但仍然只有消息区滚动、页面不滚
+   （会话列表限高，问答面板吃掉剩下的高度） */
+@media (max-width: 1000px) {
+    .chat-layout {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
+    }
+
+    .session-list {
+        max-height: 180px;
+    }
+}
+
+.session-list {
+    overflow-y: auto;
+}
+
+.session-list .session-item {
+    flex: 0 0 auto;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: background .12s, border-color .12s;
+}
+
+.session-list .session-item:hover {
+    background: var(--panel-hover);
+}
+
+.session-list .session-item.active {
+    background: var(--primary-soft);
+    border-color: var(--primary-line);
+}
+
+.session-list .session-item .t {
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.session-list .session-item .d {
+    font-size: 11px;
+    color: var(--muted);
+}
+
+/* 会话栏只有 260px 宽：搜索框跟着列宽走（不套用标题栏那条 230px），整行换到标题栏第二行 */
+#tab-ask .panel > .panel-head input.search {
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+}
+
+/* 会话改名 / 删除：整行可点开，右上角这两个图标单独响应 */
+.session-list .session-item {
+    position: relative;
+}
+
+/* 标题右侧给两个图标留位置（重命名 + 删除），别让长标题压到图标底下 */
+.session-list .session-item .t {
+    padding-right: 42px;
+}
+
+.session-list .session-acts {
+    position: absolute;
+    top: 5px;
+    right: 7px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.session-list .session-act {
+    font-size: 12px;
+    line-height: 1;
+    color: var(--muted);
+    opacity: 0.35;
+    cursor: pointer;
+}
+
+.session-list .session-item:hover .session-act {
+    opacity: 1;
+}
+
+.session-list .session-item:hover .session-rename-btn {
+    color: var(--primary);
+}
+
+.session-list .session-item:hover .session-del-btn {
+    color: var(--danger);
+}
+
+/* 正在改名：两个图标藏在输入框底下只会碍事，先让开 */
+.session-list .session-item.renaming .session-acts {
+    display: none;
+}
+
+.session-list .session-rename {
+    width: 100%;
+    box-sizing: border-box;
+    font-size: 13px;
+    padding: 2px 6px;
+    border: 1px solid var(--primary);
+    border-radius: 5px;
+    outline: none;
+}
+
+.chips {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.chip-pick {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--panel-hover);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    padding: 2px 4px 2px 11px;
+    font-size: 12px;
+}
+
+.chip-pick-label {
+    color: var(--muted);
+}
+
+.chip-pick-select {
+    border: none;
+    background: transparent;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--primary);
+    outline: none;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: var(--radius-pill);
+    max-width: 170px;
+}
+
+.chip-pick-select:hover {
+    background: var(--border);
+}
+
+.chip-pick-none {
+    border-color: var(--warn-line);
+    background: var(--warn-soft);
+}
+
+.chip-pick-none .chip-pick-label {
+    color: #b45309;
+}
+
+.chip-pick-none .chip-pick-select {
+    color: #b45309;
+}
+
+/* 问答配置浮层：从"消息区上面那条可折叠的配置栏"挪到输入框右下角那颗「问答配置」的上方 ——
+   用户要的就是"把配置收到输入框右下角"（参考 DeepSeek Harness），所以它现在只是个浮层，
+   不再占消息区的高度，也就不用再靠"铺满时藏起来"来省地方了（见下面那条注释）。
+   .cfg-wrap 是锚点（position: relative），.cfg-pop 挂在它上方、右对齐。 */
+.cfg-wrap {
+    position: relative;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.cfg-pop {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    width: 340px;
+    max-width: calc(100vw - 60px);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow-lg);
+    padding: 12px 14px;
+    z-index: 40;
+}
+
+/* 右上角的分支弹层：挂在面板标题栏下面，右对齐；内容和问答配置浮层一致，只是位置不同 */
+.branch-pop {
+    position: absolute;
+    top: 34px;
+    bottom: auto;
+    right: 8px;
+    width: min(380px, calc(100vw - 48px));
+    z-index: 60;
+}
+
+/* 模型配置浮层只放两行：模型、思考级别；分支不在这里，见右上角的 branch-pop */
+/* 全屏看问答 = 页面内的铺满层，只铺满**浏览器内容区**：
+   页签 / 地址栏 / 系统任务栏都还在，想切页签不用先退出全屏（原生全屏会连它们一起吞掉，见 app.js 的 toggleFullscreen）。
+   z-index 低于各弹窗（.mask 100），登录 / 改密 / 选项目弹窗仍能盖上来。 */
+#ask-panel.panel-full {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 90;
+    margin: 0;
+    background: #fff;
+    border: none;
+    border-radius: 0;
+}
+
+/* 铺满看回答时**不再**收走问答配置：它已经不是消息区上面那一块，而是输入框右下角的一颗按钮
+   （见 .cfg-wrap / .cfg-pop），铺满时并不占消息区高度 —— 原先那条"铺满就把配置藏掉"的规则
+   随之删掉。要改就改这一句注释，别把 display: none 加回去。 */
+
+.cfg-pop .row {
+    margin-top: 10px;
+}
+
+.cfg-pop label.field {
+    margin-bottom: 0;
+}
+
+.cfg-pop .row > * {
+    flex: 0 1 190px;
+}
+
+.messages {
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    overflow-y: auto;
+    /* 历史会话里的长内容不允许把消息区（乃至整页）横向撑开：
+       真遇到超宽内容，滚动条归消息气泡自己（.msg .bubble 是 overflow-x: auto） */
+    overflow-x: hidden;
+    margin-top: 14px;
+    padding: 4px 2px;
+}
+
+/* ---------------------------------------------------- 轮次导航（消息区右侧的刻度条）
+
+   一次提问 = 一个刻度：hover / 聚焦出一个预览卡（问题一行 + 回答至多三行），点一下滚到那一问。
+   三个位置上的讲究（都在占用的槽位与滚动上，改之前先看 docs/adr/0016-session-turn-rail.md）：
+
+   ① 刻度条**不放在 #messages 里面**：它是 .msg-area 的第二个子节点，和消息区并排。
+      放在消息容器里就会被 overflow 裁掉、还得自己追滚动；并排则天然跟着消息区的高度走。
+      代价是右侧**恒定留出 22px 的沟槽**（消息气泡因此窄了 22px）—— 换来的是刻度永不压住气泡
+      与消息区自己的滚动条。窗口太窄 / 太矮时整条藏掉（JS 里的 TURN_RAIL_MIN_WIDTH、TURN_RAIL_MIN_HEIGHT，
+      不是媒体查询：判据是"消息区实际有多少地方"，不是浏览器视口）。
+   ② 刻度间距**固定 10px**（一个刻度就是一个 10px 高的块，不写 gap）——从 DSH 的轮次轨道搬来的口径：
+      刻度按固定间距排，位置不随每轮回答多长而变，所以一眼扫过去就能看出"这一问在哪儿"。
+   ③ 刻度多于沟槽高度时**在框内滚**，两端用渐变淡出表示还能往那个方向滚（can-up / can-down）。
+      不用滚动条：沟槽只有 22px，塞一根滚动条刻度就没地方站了。 */
+.msg-area {
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    position: relative;
+}
+
+.turn-rail {
+    flex: 0 0 auto;
+    width: 22px;
+    /* 与 #messages 的上外边距对齐：两者的"顶"指的是同一条线 */
+    margin-top: 14px;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.turn-rail-track {
+    width: 100%;
+    max-height: 100%;
+    padding: 2px 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+}
+
+.turn-rail-track::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+}
+
+/* 还能往上 / 往下滚时把那一端淡出去（方向指示就是这条渐变） */
+.turn-rail-track.can-up {
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14px);
+    mask-image: linear-gradient(to bottom, transparent, #000 14px);
+}
+
+.turn-rail-track.can-down {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+}
+
+.turn-rail-track.can-up.can-down {
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+    mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+}
+
+/* 一个刻度：10px 高的块（于是相邻刻度中心正好相隔 10px），中间那条短横就是刻度本身 */
+.turn-tick {
+    flex: 0 0 auto;
+    width: 100%;
+    height: 10px;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.turn-tick .mk {
+    display: block;
+    width: 10px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--border-strong);
+    transition: width .12s, height .12s, background .12s;
+}
+
+.turn-tick:hover .mk,
+.turn-tick:focus-visible .mk {
+    width: 14px;
+    background: var(--primary);
+}
+
+/* 当前阅读位置落在哪一问上（见 app.js 的 turnRailUpdateActive） */
+.turn-tick.active .mk {
+    width: 16px;
+    height: 4px;
+    background: var(--primary-dark);
+}
+
+.turn-tick:focus-visible {
+    outline: none;
+}
+
+.turn-tick:focus-visible .mk {
+    box-shadow: 0 0 0 2px var(--primary-line);
+}
+
+/* 预览卡：浮在刻度左边（盖在消息区上，与 DSH 的轮次预览同一种做法）。
+   pointer-events: none —— 指针要一直落在刻度上，卡片跟着指针走才不会被"穿过卡片"打断。 */
+.turn-rail-preview {
+    position: absolute;
+    right: calc(100% + 8px);
+    width: 320px;
+    max-width: 60vw;
+    padding: 8px 11px;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow);
+    pointer-events: none;
+    z-index: 5;
+}
+
+.turn-rail-preview .n {
+    font-size: 11px;
+    color: var(--muted-soft);
+    margin-bottom: 3px;
+}
+
+.turn-rail-preview .q {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.turn-rail-preview .a {
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.turn-rail-preview .a.typing {
+    opacity: .75;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .turn-tick .mk {
+        transition: none;
+    }
+}
+
+.msg {
+    margin-bottom: 16px;
+    display: flex;
+    gap: 10px;
+}
+
+.msg .avatar {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-size: 12px;
+    flex-shrink: 0;
+    margin-top: 3px;
+    box-shadow: 0 1px 3px rgba(16, 24, 40, .18);
+}
+
+.msg.user .avatar {
+    background: linear-gradient(135deg, #7c8ca3, #55637a);
+}
+
+.msg.assistant .avatar {
+    background: linear-gradient(135deg, #3b82f6, var(--primary-dark));
+}
+
+.msg .bubble {
+    flex: 1;
+    min-width: 0;
+    border-radius: var(--radius);
+    padding: 11px 15px;
+    border: 1px solid var(--border);
+    background: #fff;
+    overflow-x: auto;
+}
+
+.msg.assistant .bubble {
+    box-shadow: var(--shadow);
+}
+
+.msg.user .bubble {
+    background: var(--panel-soft);
+}
+
+.msg .bubble .r-status {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 8px;
+}
+
+/* 状态行后半段：已耗时、思考/正文已输出多少字 */
+.msg .bubble .r-status .s-extra {
+    opacity: .8;
+}
+
+.msg .bubble .r-foot {
+    margin-top: 9px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--border);
+    font-size: 11px;
+    color: var(--muted);
+}
+
+/* 「这一次提问解决了没有」那一排：一句状态 + 三颗按钮（已解决 / 未解决 / 不算问题）。
+   它挂在回答下面（每一问各有一排，不归组），口径见 docs/adr/0010-ask-resolution-mark.md。
+   行少时按钮不会被状态文字挤走（状态占剩余宽度、按钮不缩），窄窗口下整排换行 */
+.msg .bubble .r-mark {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 9px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border);
+    font-size: 12.5px;
+    color: var(--muted);
+}
+
+.msg .bubble .r-mark .mark-state {
+    flex: 1 1 170px;
+    min-width: 0;
+}
+
+.msg .bubble .r-mark .mark-buttons {
+    display: flex;
+    gap: 6px;
+    flex: 0 0 auto;
+}
+
+/* 「没解决 → 继续问」：不缩、跟在三颗标注后面；窄窗口下整排一起换行 */
+.msg .bubble .r-mark .mark-follow {
+    flex: 0 0 auto;
+}
+
+/* 每条完成回答下面单独一排（导出 Markdown / 导出图片）；放在解决标注之后再让"导出"成为最后一个动作。
+   两颗按钮并排、右对齐 —— 别改成竖排或塞进标注那一排（标注是"这次提问解决了没有"，与导出无关）。 */
+.msg .bubble .r-export {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.msg .bubble .md {
+    word-wrap: break-word;
+    /* anywhere 会参与 "最小内容宽度" 计算：长路径、长 URL、整段日志（没有空格）
+       自动折行，而不是把气泡和布局一起撑宽 */
+    overflow-wrap: anywhere;
+}
+
+.md h1, .md h2, .md h3, .md h4 {
+    margin: 14px 0 6px;
+    font-size: 15px;
+}
+
+.md h1:first-child, .md h2:first-child, .md h3:first-child {
+    margin-top: 0;
+}
+
+.md p {
+    margin: 6px 0;
+}
+
+.md ul, .md ol {
+    margin: 6px 0;
+    padding-left: 22px;
+}
+
+.md li {
+    margin: 3px 0;
+}
+
+.md code {
+    background: var(--panel-hover);
+    padding: 1px 5px;
+    border-radius: var(--radius-xs);
+    font-family: Consolas, Menlo, monospace;
+    font-size: 12.5px;
+    color: #be123c;
+}
+
+.md pre {
+    background: #0f172a;
+    color: #e2e8f0;
+    padding: 12px 14px;
+    border-radius: 10px;
+    box-shadow: var(--shadow-md);
+    overflow-x: auto;
+    max-width: 100%;
+    margin: 8px 0;
+}
+
+.md pre code {
+    background: transparent;
+    color: inherit;
+    padding: 0;
+    font-size: 12.5px;
+    line-height: 1.55;
+}
+
+.md blockquote {
+    margin: 8px 0;
+    padding: 4px 12px;
+    border-left: 3px solid var(--primary);
+    background: var(--primary-soft);
+    color: #334155;
+}
+
+.md table {
+    border-collapse: collapse;
+    margin: 8px 0;
+    max-width: 100%;
+}
+
+.md th, .md td {
+    border: 1px solid var(--border);
+    padding: 4px 9px;
+    font-size: 13px;
+    vertical-align: top;
+    /* 出处列是 backend:wms-common/src/main/java/.../PutRulEnum.java:13-17 这种长串，
+       不许任意断行的话整张表会被撑成横向滚动条 */
+    overflow-wrap: anywhere;
+}
+
+.md th {
+    background: var(--panel-soft);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.md hr {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 12px 0;
+}
+
+.reasoning-box {
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--panel-soft);
+    margin-bottom: 10px;
+    font-size: 12.5px;
+    color: #475569;
+}
+
+.reasoning-box summary {
+    cursor: pointer;
+    padding: 6px 11px;
+    color: var(--muted);
+    user-select: none;
+}
+
+.reasoning-box .inner {
+    padding: 0 11px 9px;
+    white-space: pre-wrap;
+    max-height: 340px;
+    overflow-y: auto;
+    font-family: Consolas, Menlo, monospace;
+}
+
+/* ---- 回答 / 过程：首屏只铺结论，过程折在下面（见 docs/adr/0019-answer-vs-narrative.md） ---- */
+
+.answer-box,
+.narrative-box {
+    border-radius: var(--radius-sm);
+    margin-bottom: 10px;
+}
+
+.answer-box {
+    border: 1px solid var(--border);
+}
+
+.narrative-box {
+    border: 1px dashed var(--border-strong);
+    background: var(--panel-soft);
+    font-size: 12.5px;
+    color: #475569;
+}
+
+.answer-box summary,
+.narrative-box summary {
+    cursor: pointer;
+    padding: 6px 11px;
+    color: var(--muted);
+    user-select: none;
+}
+
+.answer-box > .md,
+.narrative-box > .md {
+    padding: 0 11px 7px;
+}
+
+/* ---- 反问卡片：内核在问用户（决策见 docs/adr/0007-ask-user-over-acp.md） ---- */
+
+/* 没在反问时这一格不占位（.qa-slot 一直挂在气泡里） */
+.qa-slot:empty {
+    display: none;
+}
+
+.qa-card {
+    border: 1px solid var(--primary-line);
+    background: var(--primary-soft);
+    border-radius: var(--radius);
+    padding: 11px 13px;
+    margin: 10px 0 4px;
+}
+
+/* 已作答：不再可改，收敛成一张"我答了什么"的回执 */
+.qa-card.done {
+    border-color: var(--border);
+    background: #fff;
+}
+
+.qa-head {
+    font-weight: 600;
+    color: var(--primary-dark);
+    margin-bottom: 8px;
+}
+
+/* 答完的问卷会自动收起（见 app.js 的 submitQuestion）：标题这一行兼作展开 / 收起的开关，
+   整行可点；收起的是问题 × 选项 × 提交行（连"我答了什么"的回执一起），展开才看得见 ——
+   于是一张答完的卡片只占一行，不再把消息区顶下去 */
+.qa-card.done .qa-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+}
+
+.qa-head-note {
+    font-weight: 400;
+    font-size: 12px;
+}
+
+.qa-toggle {
+    margin-left: auto;
+    flex: 0 0 auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 12px;
+    color: var(--primary);
+    cursor: pointer;
+}
+
+.qa-toggle:hover {
+    text-decoration: underline;
+}
+
+.qa-card.collapsed .qa-q,
+.qa-card.collapsed .qa-row {
+    display: none;
+}
+
+/* 只剩标题一行时不留多余的下边距 */
+.qa-card.collapsed .qa-head {
+    margin-bottom: 0;
+}
+
+.qa-q + .qa-q {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px dashed var(--border);
+}
+
+.qa-title {
+    margin-bottom: 7px;
+    line-height: 1.6;
+}
+
+.qa-opts {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.qa-opt {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 7px 10px;
+    cursor: pointer;
+    transition: border-color .15s, box-shadow .15s;
+}
+
+.qa-opt:hover {
+    border-color: var(--primary);
+    box-shadow: var(--shadow);
+}
+
+.qa-desc {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.qa-custom {
+    margin-top: 7px;
+}
+
+.qa-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 11px;
+}
+
+.qa-tip {
+    color: var(--muted);
+    font-size: 12px;
+    min-width: 0;
+}
+
+.qa-said {
+    margin-top: 6px;
+    color: var(--success);
+    font-size: 12px;
+}
+
+.askbox {
+    flex: 0 0 auto;
+    border-top: 1px solid var(--border);
+    padding: 12px 14px;
+    background: var(--panel-soft);
+    /* 输入框固定在面板底部：它占的是面板的真实高度，不覆盖消息区。
+       原先用 position:sticky 贴视口底，会把长回答的最后一段压在下面，滚到底也看不见 */
+    box-shadow: 0 -4px 14px rgba(16, 24, 40, .05);
+}
+
+/* 提问输入区是**一条框**：问题、附件、工具行都在框里（见 index.html 的 #composer）。
+   用户明确要的是"底部的问题输入栏下方不要有任何按钮"，所以工具行放进框里、附件也挂框内顶部。
+   焦点环挪到框上（:focus-within），里面的 textarea 自己不带边框、也不带焦点环。
+   高度只要两三行：min-height 54px 起，嫌小自己拖右下角（textarea 仍是 resize: vertical） */
+.composer {
+    /* 折叠开关（#btn-collapse）绝对定位在框的右上角，所以这一层得是它的定位祖先 */
+    position: relative;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: #fff;
+    transition: border-color .15s, box-shadow .15s;
+}
+
+.composer:hover {
+    border-color: var(--muted-soft);
+}
+
+.composer:focus-within {
+    border-color: var(--primary);
+    box-shadow: var(--ring);
+}
+
+.composer textarea {
+    /* 上面那条全局 textarea 规则给了边框与内边距：这里全撤掉，边框归 .composer 这一层 */
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+    /* 右边留 34px：右上角那颗 22px 折叠开关压不到正文 */
+    padding: 7px 34px 1px 11px;
+    resize: vertical;
+    min-height: 54px;
+}
+
+/* 鼠标停在框上 / 焦点落在框里时，别再给里面那层描一次边（全局那条 hover 规则是给独立输入框的） */
+.composer textarea:hover:not(:focus),
+.composer textarea:focus {
+    border-color: transparent;
+    box-shadow: none;
+}
+
+/* 附件挂在框内顶部（它们自己带一颗能删的 ×，放框外下方就又变成"输入栏下面挂东西"）；
+   一个都没有时整块不占高度 */
+.composer .attach-list {
+    /* 左边距照旧，右边同样给那颗折叠开关让位（chips 不会钻到它下面） */
+    margin: 6px 34px 0 9px;
+}
+
+.composer .attach-list:empty {
+    display: none;
+}
+
+/* 工具行：上传日志 + 发送提示 + 那颗圆按钮 —— 全在框的里面，框下面什么都不留 */
+.composer-tools {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 8px 5px;
+    min-width: 0;
+}
+
+/* 输入框右下角那两颗（拉取代码 / 问答配置）：仍是幽灵按钮，但带一层浅描边、浅底 ——
+   挤在一起时一眼能分出哪颗是哪颗，又不跟"发送"那颗圆抢视觉重量。 */
+.composer-btn.cfg {
+    border: 0;
+    background: transparent;
+    padding: 3px 7px;
+}
+
+.composer-btn.cfg:hover {
+    background: var(--primary-soft);
+    color: var(--primary-dark);
+}
+
+/* 上传日志：无边框幽灵按钮，不跟"发送"那颗圆抢视觉重量 */
+.composer-btn {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12.5px;
+    padding: 4px 7px;
+    border-radius: var(--radius-xs);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.composer-btn:hover {
+    background: var(--primary-soft);
+    color: var(--primary-dark);
+}
+
+.composer-btn:focus-visible {
+    outline: none;
+    box-shadow: var(--ring);
+}
+
+.composer-hint {
+    color: var(--muted-soft);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.composer-collapse {
+    flex: 0 0 auto;
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    z-index: 3;
+}
+
+.askbox.collapsed .composer-collapse {
+    position: static;
+    background: var(--primary-soft);
+    color: var(--primary-dark);
+}
+
+.askbox.collapsed .composer-collapse svg {
+    transform: rotate(180deg);
+}
+
+/* 收起后那一行摘要（正在分析… / 问题前 40 字 / 附件 N 个）：
+   展开态是空串，所以不占宽度（见 app.js 的 updateAskboxSummary） */
+.composer-sum {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+/* 一颗圆按钮两用：不分析时是 ▶「开始分析」，分析中挂上 .stop 变成 ■「停止」（见 app.js 的 setAsking）。
+   DeepSeek Harness 那颗圆就是一颗 —— **别再拆回"开始 + 停止"两个按钮**，
+   也别把它挪到框（.composer）外面去。
+   字色先按 .btn.primary 的口径写死 #fff；将来这套皮肤换成"主色底 + 深字"的主题（如 Supabase 的绿底）
+   要一起改成 var(--on-primary) */
+.round {
+    flex: 0 0 auto;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 0;
+    background: var(--primary);
+    color: #fff;
+    font-size: 13px;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 1px 2px rgba(37, 99, 235, .28);
+    transition: background .15s, transform .1s;
+}
+
+.round:hover {
+    background: var(--primary-dark);
+}
+
+.round:active {
+    transform: translateY(1px);
+}
+
+.round:focus-visible {
+    outline: none;
+    box-shadow: var(--ring);
+}
+
+.round.stop {
+    background: var(--danger);
+    box-shadow: 0 1px 2px rgba(220, 38, 38, .30);
+}
+
+.round.stop:hover {
+    background: #b91c1c;
+}
+
+/* 提问输入区（问题 / 附件 / 上传日志）的折叠：开关是框里那颗小箭头（#btn-collapse，
+   文案与图标见 app.js 的 syncAskbox）。收起后框里只剩"小箭头 + 摘要 + 那颗圆按钮"这一行，
+   高度全让给消息区 —— 圆按钮留在这一行上，所以折起来照样停得掉。
+   原先那一整条「提问输入」摘要条与它上面那颗 #btn-stop-bar 已经删掉：**别再往回加一条摘要条、
+   也别再加第二颗「停止」**（用户原话是"提问输入这行占很大空间"）。 */
+.askbox.collapsed .composer textarea,
+.askbox.collapsed .composer .attach-list,
+.askbox.collapsed .composer .composer-btn.upload,
+.askbox.collapsed .composer .composer-hint {
+    display: none;
+}
+
+.askbox.collapsed .composer-tools {
+    padding: 6px 8px;
+}
+
+.attach-list {
+    display: flex;
+    gap: 7px;
+    flex-wrap: wrap;
+    margin-top: 0;
+    min-width: 0;
+}
+
+.attach-item {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xs);
+    padding: 3px 9px;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    box-shadow: var(--shadow);
+    /* 打开历史会话会带出这一会话的附件，附件名又长又没有空格：
+       限宽 + 省略号，别让它按最小内容宽度撑宽整个输入区 */
+    max-width: 100%;
+    min-width: 0;
+}
+
+.attach-item > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.attach-item > .hint,
+.attach-item > .x {
+    flex: 0 0 auto;
+}
+
+.attach-item .x {
+    cursor: pointer;
+    color: var(--danger);
+    font-weight: 700;
+}
+
+.typing::after {
+    content: "▋";
+    animation: blink 1s step-start infinite;
+    color: var(--primary);
+}
+
+@keyframes blink {
+    50% {
+        opacity: 0;
+    }
+}
+
+/* ---------------------------------------------------------------- 表格 */
+
+table.grid {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+table.grid th, table.grid td {
+    border-bottom: 1px solid var(--border);
+    padding: 9px 12px;
+    text-align: left;
+    vertical-align: top;
+}
+
+table.grid th {
+    background: var(--panel-soft);
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 12px;
+    letter-spacing: .02em;
+}
+
+table.grid tr:hover td {
+    background: #f7faff;
+}
+
+/* ---------------------------------------------------------------- 登录 */
+
+.mask {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, .48);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    backdrop-filter: blur(3px);
+}
+
+.dialog {
+    background: #fff;
+    border-radius: 16px;
+    padding: 24px 26px;
+    width: 400px;
+    max-width: 92vw;
+    box-shadow: var(--shadow-lg);
+}
+
+.dialog h2 {
+    margin: 0 0 6px;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -.01em;
+}
+
+.dialog p.sub {
+    margin: 0 0 18px;
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.6;
+}
+
+/* 底部按钮区拉一条细线跟正文分开：弹窗内容长的时候，一眼能看出"操作在哪" */
+.dialog .actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border-soft);
+}
+
+.dialog .actions .btn {
+    flex: 1;
+    padding: 9px;
+}
+
+.dialog.wide {
+    width: 640px;
+}
+
+/* 登录弹窗是进门第一眼：顶上放公司 logo，标题居中，跟站内那些"操作弹窗"区分开 */
+#login-mask .dialog {
+    padding: 32px 28px 26px;
+}
+
+#login-mask .dialog .login-logo {
+    display: block;
+    width: 180px;
+    height: auto;
+    margin: 0 auto 14px;
+}
+
+#login-mask .dialog h2 {
+    text-align: center;
+    font-size: 19px;
+}
+
+/* 内容会长高的弹窗（成员管理这种"一行一个人"的名单）：标题与底部按钮钉住，只让中间那块自己滚。
+   不这样做的话名单一长，底部的「加入本项目 / 关闭」会被顶出视口 —— 而 .mask 是居中裁切的
+   flex 容器（自己不能滚），被顶出去的部分连滚都滚不到，等于按钮消失了。
+
+   用法：给 .dialog 加 .dialog-scroll，再给它里面那个会长高的块加 .dialog-scroll-body。 */
+.dialog.dialog-scroll {
+    display: flex;
+    flex-direction: column;
+    /* 永远不高于视口：头尾两块按内容占高，剩下的全给中间那块 */
+    max-height: 92vh;
+}
+
+/* 除中间那块以外都按内容占高，别被 flex 压扁 */
+.dialog.dialog-scroll > * {
+    flex: 0 0 auto;
+}
+
+.dialog.dialog-scroll .dialog-scroll-body {
+    flex: 1 1 auto;
+    /* 必须给个 min-height：flex 项默认 min-height:auto，不肯缩到内容高度以下，max-height 就白设了。
+       72px ≈ 表头 + 一行，人少时不会空出一大块，人多时它就是那个滚动区 */
+    min-height: 72px;
+    overflow-y: auto;
+}
+
+/* ---------------------------------------------------------------- toast */
+
+#toast {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 200;
+}
+
+.toast-item {
+    background: #1e293b;
+    color: #fff;
+    padding: 10px 15px;
+    border-radius: var(--radius-sm);
+    /* 左侧一道色条区分 成功 / 失败，比整块换色克制 */
+    border-left: 3px solid rgba(255, 255, 255, .25);
+    box-shadow: 0 10px 30px -10px rgba(0, 0, 0, .45);
+    max-width: 420px;
+    font-size: 13px;
+    line-height: 1.55;
+    animation: slidein .2s ease;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.toast-item.err {
+    background: #b91c1c;
+    border-left-color: rgba(255, 255, 255, .35);
+}
+
+.toast-item.ok {
+    background: #15803d;
+    border-left-color: rgba(255, 255, 255, .35);
+}
+
+@keyframes slidein {
+    from {
+        transform: translateY(8px);
+        opacity: 0;
+    }
+}
+
+.spinner {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border: 2px solid rgba(37, 99, 235, .25);
+    border-top-color: var(--primary);
+    border-radius: 50%;
+    animation: spin .7s linear infinite;
+    vertical-align: -2px;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.empty {
+    text-align: center;
+    color: var(--muted);
+    padding: 34px 12px;
+    font-size: 13px;
+    line-height: 1.7;
+}
+
+.audit-wrap {
+    overflow-x: auto;
+}
+
+/* 表格块：整块占满一屏（高度由外层 flex 给，见 main > section.fill），竖着滚行、横着滚列。
+   **必须盖掉 max-height**：下面「用户与角色」小节里那条通用 .table-scroll（给角色表用的）
+   带 max-height: 52vh —— 撞上它，这两个页的表格块就只占窗口的 52% 高，窗口一大，
+   下面整整少一截，就是"表格下方一大片空白"（实测 1894×1100 少 290px、1414×800 少 146px）。
+   顺手把它的圆角也归零：这两个页的表格是整宽的，不需要、也会把吸顶表头裁出圆角。
+   吸顶表头与 overflow 沿用通用那条（.table-scroll { overflow-y: auto } / thead th { sticky }），
+   所以这里不重复写 position: sticky。 */
+main > section.fill > .panel > .panel-body > .table-scroll {
+    min-height: 140px;
+    max-height: none;
+    overflow: auto;
+    border-radius: 0;
+}
+
+/* 行少时把行撑开、让表格铺满这一屏（「操作审计」「项目与分支」按这个口径，见 main > section.fill）：
+   表格高度按块高算，多出来的高度摊到数据行上 —— 表头行不受影响，仍旧只有一行高；
+   一行也没有 / 只有一条记录时，那一行整块撑开、文字居中，不会顶在左上角。
+   内容本来就超过一屏时，100% 只是下限：表格照旧按内容高，在块里滚。 */
+main > section.fill .table-scroll > table.grid {
+    height: 100%;
+}
+
+.audit-filter {
+    align-items: flex-end;
+}
+
+.audit-filter label.field {
+    margin-bottom: 0;
+}
+
+.audit-wrap table.grid td {
+    vertical-align: middle;
+}
+
+/* 审计页的分页条：与筛选条同一套 .row 布局，只是一头是"还有没有下一页"的说明（在表格上方的 summary 里），
+   这头是控件。.row > * 默认 flex:1，这里把它按需收回来 */
+.audit-pager {
+    align-items: center;
+    margin-top: 10px;
+}
+
+.audit-pager-actions {
+    flex: 0 0 auto;
+    min-width: 0;
+    display: flex;
+    gap: 8px;
+    align-items: flex-end;
+}
+
+.audit-pager-actions .field {
+    flex: 0 0 104px;
+    margin-bottom: 0;
+}
+
+/* 只有老的、没开 grid-tight 的表才允许问题列换行；开了 grid-tight 的一律单行截断 */
+.audit-wrap table.grid:not(.grid-tight) td:nth-child(3) {
+    max-width: 320px;
+    word-break: break-word;
+}
+
+/* 审计 / 统计这类"一行一条"的表：固定行高 + 单行截断，行高不随长文本高低不齐。
+   列宽由 thead 里的 width 决定，所以这里用 table-layout: fixed 让截断真正生效 */
+table.grid.grid-tight {
+    table-layout: fixed;
+}
+
+table.grid.grid-tight th, table.grid.grid-tight td {
+    height: 36px;
+    padding: 4px 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+table.grid tr.clickable {
+    cursor: pointer;
+}
+
+/* 单元格里的长文本包一层，超出部分省略号收掉；完整内容在「详情」弹窗里看 */
+.clamp1 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 表格里的小按钮（比 .btn.sm 更窄，专门给「详情」这种固定宽度列用） */
+.btn.tiny {
+    padding: 2px 7px;
+    font-size: 11.5px;
+    border-radius: 6px;
+}
+
+/* 详情弹窗里「日志附件」的「下载」是个 <a>（文件最大 100MB，交给浏览器直接落盘，
+   不在页面里缓冲成 Blob），这里把 <a> 的默认下划线去掉，并让它和别的 .btn 一样按盒子算内边距 */
+a.btn {
+    display: inline-block;
+    text-decoration: none;
+    text-align: center;
+}
+
+/* 详情里「导出 Markdown / 导出图片」两颗按钮：给点颜色，一眼分得清哪个是文本、哪个是图。
+   底色取语义色的浅底三件套（--x-soft / --x-line），不铺实心色 —— 实心留给主操作。 */
+.btn.tint-md {
+    color: var(--primary-dark);
+    background: var(--primary-soft);
+    border-color: var(--primary-line);
+}
+
+.btn.tint-md:hover:not(:disabled) {
+    background: #fff;
+    border-color: var(--primary);
+    color: var(--primary);
+}
+
+.btn.tint-img {
+    color: var(--warn-ink);
+    background: var(--warn-soft);
+    border-color: var(--warn-line);
+}
+
+.btn.tint-img:hover:not(:disabled) {
+    background: #fff;
+    border-color: var(--warn);
+    color: var(--warn-ink);
+}
+
+/* ---------------------------------------------------- 记录详情弹窗 */
+
+/* 弹窗底部那条动作区：只剩一颗「关闭」，钉在右下角（正文看完就在手边，不用回到上面找） */
+.dialog-acts {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border-soft);
+}
+
+.dialog-acts .btn {
+    flex: 0 0 auto;
+    min-width: 84px;
+    padding: 8px 18px;
+}
+
+.detail-list {
+    max-height: 60vh;
+    overflow: auto;
+    border-top: 1px solid var(--border);
+    padding-top: 6px;
+}
+
+.detail-row {
+    display: flex;
+    gap: 10px;
+    padding: 6px 2px;
+    border-bottom: 1px dashed var(--border);
+}
+
+.detail-row .k {
+    flex: 0 0 96px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.detail-row .v {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* 详情里的一句"这条为什么不全"的说明（旧记录的落盘截断）：
+   不是错误，但也别让它淹没在正文里，给一条浅黄的小条 */
+.detail-note {
+    margin-top: 6px;
+    padding: 5px 9px;
+    border-radius: var(--radius-xs);
+    background: var(--warn-soft);
+    border: 1px solid var(--warn-line);
+    color: var(--warn-ink);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+/* ---------------------------------------------------- 提问统计 */
+
+.stat-cards {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+/* 汇总卡片分两行时（上面那排主卡片 + 下面那排「解决情况」三档）之间留一点间距，
+   别把两排贴成一块；两排是各自独立的 flex 行，不是同一行的折行 —— 见 app.js renderStatsCards */
+.stat-cards + .stat-cards {
+    margin-top: 10px;
+}
+
+.stat-card {
+    flex: 1 1 130px;
+    min-width: 130px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--panel-soft);
+    padding: 11px 14px;
+}
+
+.stat-card .k {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.stat-card .v {
+    font-size: 19px;
+    font-weight: 600;
+    margin-top: 2px;
+    letter-spacing: -.01em;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* 卡片里的副行：值本身放不下时才用（如"成功 / 失败"下面的成功率）。
+   注意别把长文本塞进 .v —— 它是 nowrap + 省略号，会直接截断（踩过："解决率 78.9%（已解决 …）"）。 */
+.stat-card .sub {
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.45;
+}
+
+.stats-range {
+    display: flex;
+    gap: 6px;
+    align-self: flex-end;
+    flex: 0 0 auto;
+}
+
+.stats-range .btn.active {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: var(--primary-soft);
+}
+
+.bar-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.bar-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12.5px;
+}
+
+.bar-row .d {
+    flex: 0 0 52px;
+    color: var(--muted);
+}
+
+.bar-row .b {
+    flex: 1;
+    min-width: 0;
+    height: 14px;
+    background: var(--panel-hover);
+    border-radius: var(--radius-pill);
+    overflow: hidden;
+}
+
+.bar-fill {
+    display: block;
+    height: 100%;
+    background: linear-gradient(90deg, #3b82f6, var(--primary));
+    border-radius: var(--radius-pill);
+}
+
+.bar-row .n {
+    flex: 0 0 56px;
+    text-align: right;
+}
+
+/* ============================================================ 项目 / 用户 / 角色 */
+
+.project-switch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: 18px;
+    flex: 0 0 auto;
+}
+
+/* 放在用户名左边时：顶到 userbox 里，跟右边一排用户信息用竖线隔开 */
+header .userbox .project-switch {
+    margin-left: 0;
+    padding-right: 12px;
+    border-right: 1px solid var(--border);
+    min-width: 0;
+}
+
+/* 「当前项目」只是个标签，永远不要换行：位置不够时该收窄的是下拉框本身 */
+.project-switch > span,
+header .userbox > span {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+header .userbox .project-switch select {
+    flex: 0 1 auto;
+    min-width: 110px;
+    max-width: 220px;
+}
+
+.project-switch select {
+    min-width: 180px;
+    max-width: 280px;
+}
+
+.project-pick-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 10px;
+    margin: 12px 0;
+    max-height: 46vh;
+    overflow-y: auto;
+}
+
+.project-pick {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    align-items: flex-start;
+    text-align: left;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--panel);
+    cursor: pointer;
+    transition: border-color .15s, background .15s, box-shadow .15s;
+}
+
+.project-pick:hover {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+    box-shadow: var(--shadow);
+}
+
+.project-pick .t {
+    font-weight: 600;
+}
+
+/* ---------------------------------------------------- 项目与分支的总表 */
+
+/* 一个项目占几行：项目 / 成员那两格 rowspan 跨自己那几行，名字与项目级按钮只出现一次。
+   单元格顶对齐，这样 rowspan 的那一格贴着第一行，不会因为行高不同飘到中间 */
+table.grid.project-table td {
+    vertical-align: top;
+}
+
+/* 列宽一律按 thead 里给的像素来（同下面 .grid-tight 的道理），**内容不许再参与分列宽**：
+   成员那一格是 .clamp1（nowrap）的一行名字，自动布局下它的"最小内容宽度"就是整串名字 ——
+   成员一多，这列能撑到 1000px 以上，把「项目」列挤没、整个表格横向溢出
+   （实测 12 个成员：成员列 1294px、表格 2247px 塞进 1318px 的块，表头给的 190/150/160… 全被无视）。
+   这里只锁**列宽**，不锁行高 —— 项目 / 成员那两格是 rowspan 跨多行的，行高要跟着内容走，
+   所以别顺手把 .grid-tight 那套（36px 定高 + nowrap）搬到这张表上。 */
+table.grid.project-table {
+    table-layout: fixed;
+}
+
+/* 成员那一格：最多 3 行、超出省略，悬停看全部；完整名单在「成员管理」弹窗里。
+   不能再用 .clamp1（nowrap），那就又会把这一列顶宽 */
+.project-table .member-names {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+/* 仓库标识 / 分支名这类没有空格的连字符长串：宁可自己折行，别顶出格子 */
+.project-table td.mono,
+.project-table td .mono,
+.project-table td .hint.mono {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.project-table .proj-name {
+    font-weight: 600;
+}
+
+/* 项目级的那几个按钮（成员管理 / 配置 / 删除）跟在「项目」格格子里横着排：
+   这一格有 260px，一行放得下；以前它是单独一列（110px），那才需要竖着排。
+   横排比竖排矮 —— 项目格本来只有名字 / 说明 / 计数三行，别让按钮把它撑成高格子 */
+.project-table .proj-ops {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin-top: 6px;
+}
+
+.sub-title {
+    margin: 0 0 8px;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+/* ------------------------------------------------ 用户与角色：角色表是可点的筛选行 */
+
+/* 表格超高时自己滚，表头吸顶：窗口小、账号/角色多的时候不用整页往下拖 */
+.table-scroll {
+    max-height: 52vh;
+    overflow-y: auto;
+    border-radius: 8px;
+}
+
+.table-scroll table.grid th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    /* border-collapse 下吸顶表头的下边框会被吃掉，用 inset 阴影补回来 */
+    box-shadow: inset 0 -1px 0 var(--border);
+}
+
+/* 滚动条细一点，别喧宾夺主；滑块的配色沿用全局那条（透明边 + background-clip 的胶囊） */
+.table-scroll::-webkit-scrollbar {
+    width: 8px;
+}
+
+table.grid.pickable td {
+    padding: 11px 10px;
+}
+
+table.grid tr.pick-row > td {
+    cursor: pointer;
+    transition: background .12s;
+}
+
+table.grid tr.pick-row:hover > td,
+table.grid tr.pick-row.selected > td {
+    background: var(--primary-soft);
+}
+
+/* 选中行左侧一条主色指示条 + 角色名变主色，比整行变色更容易看出"当前筛选条件" */
+table.grid tr.pick-row.selected > td:first-child {
+    box-shadow: inset 3px 0 0 var(--primary);
+}
+
+table.grid tr.pick-row.selected > td:first-child b {
+    color: var(--primary);
+}
+
+.pick-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-right: 8px;
+    border-radius: 50%;
+    background: #cbd5e1;
+    vertical-align: middle;
+}
+
+table.grid tr.pick-row.selected .pick-dot {
+    background: var(--primary);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, .16);
+}
+
+/* 数字列右对齐、次要说明弱化，表格读起来更整齐（要跟 table.grid th/td 同级才压得住） */
+table.grid th.num, table.grid td.num {
+    text-align: right;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+table.grid th.muted-sm, table.grid td.muted-sm {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+table.grid td.row-acts {
+    white-space: nowrap;
+}
+
+/* 面板标题栏里的搜索框：不要占满整行 */
+.panel > .panel-head input.search {
+    width: 230px;
+    flex: 0 0 auto;
+    padding: 6px 10px;
+}
+
+.check-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: #fff;
+    max-height: 190px;
+    overflow-y: auto;
+}
+
+.check-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.check-item input[type="checkbox"] {
+    width: auto;
+}
+
+.branch-picker {
+    max-height: 300px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    margin-top: 10px;
+}
+
+.branch-picker .check-item {
+    padding: 3px 2px;
+    border-bottom: 1px dashed var(--border, rgba(127, 127, 127, 0.18));
+}
+
+.branch-picker .check-item:last-child {
+    border-bottom: none;
+}
+
+/* ============================================================ 项目 ↔ 仓库 ↔ 分支 绑定弹窗 */
+
+.bd-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 10px;
+    max-height: 62vh;
+    overflow-y: auto;
+    padding-right: 2px;
+}
+
+.bd-row {
+    display: grid;
+    grid-template-columns: 180px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 9px 11px;
+    background: var(--panel);
+    transition: border-color .15s, background .15s;
+}
+
+.bd-row.bd-on {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+}
+
+.bd-row-name {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.35;
+    min-width: 0;
+}
+
+.bd-row-name .repo-key {
+    font-size: 12px;
+    color: var(--muted, #6b7280);
+}
+
+.bd-row-input input {
+    width: 100%;
+}
+
+.bd-row-state {
+    white-space: nowrap;
+}
+
+.bd-row .bd-row-tip {
+    grid-column: 1 / -1;
+    font-size: 12px;
+    margin: 0;
+}
+
+
+/* ===== 问答导出成图片的版面（app.js 的 txSheet 拼出来的那张"纸"）=====
+   这张纸平时不存在 —— 导出时先在页面里按 `TX_IMG_WIDTH` 排一遍量高度，再整份塞进 <foreignObject>
+   画到 canvas。所以它必须自带背景（PNG 是透明底的话，浅色文档里等于没字），也不依赖页面布局
+   （这里不用 flex，免得离屏量高与画进 SVG 时的排布不一样）。超长内容只降输出倍率、不切页；
+   硬边界见 app.js 的 `TX_IMG_*`。 */
+.tx-sheet {
+    width: 900px;
+    box-sizing: border-box;
+    padding: 26px 30px 22px;
+    background: var(--panel);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.7;
+    text-align: left;
+}
+
+.tx-head {
+    padding-bottom: 12px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+}
+
+.tx-title {
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -.01em;
+}
+
+.tx-block + .tx-block {
+    margin-top: 18px;
+}
+
+.tx-label {
+    margin-bottom: 6px;
+    font-size: 12px;
+    letter-spacing: .04em;
+    color: var(--muted);
+}
+
+.tx-q {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.tx-foot {
+    margin-top: 20px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-soft);
+    font-size: 12px;
+    color: var(--muted-soft);
+}

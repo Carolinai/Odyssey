@@ -1,0 +1,223 @@
+server:
+  port: 8088
+  servlet:
+    session:
+      timeout: 12h
+  tomcat:
+#    max-http-form-post-size: 64MB
+    max-swallow-size: 64MB
+
+spring:
+  application:
+    name: wms-analyzer
+  mvc:
+    async:
+      # Agent 多轮工具调用可能较久，放宽异步请求超时
+      request-timeout: 1800000
+  web:
+    resources:
+      cache:
+        # 前端是「没有构建步骤」的静态文件（index.html / app.js / styles.css）：
+        # 禁用缓存，改完重启服务后浏览器一定会拿到新版本，不会被旧缓存骗。
+        cachecontrol:
+          no-store: true
+  datasource:
+    url: jdbc:h2:file:./data/db/aiinsight;DB_CLOSE_ON_EXIT=FALSE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ''
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.H2Dialect
+        format_sql: false
+    show-sql: false
+  h2:
+    console:
+      enabled: false
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 300MB
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: GMT+8
+    default-property-inclusion: non_null
+
+logging:
+  # 日志编码固定 UTF-8，**不跟 file.encoding 走**：JDK 8 在中文 Windows 上 file.encoding=GBK，
+  # 而 Boot 的 logback 默认把控制台与文件编码都取 ${file.encoding} —— 于是中文日志写成 GBK 字节，
+  # 被 UTF-8 那一侧读出来就是乱码（踩过：`δ���� certs/ Ŀ¼` 就是"未启用 certs/ 目录"的 GBK 字节）。
+  # 读它的几边都是 UTF-8：start.bat / start-jar.bat 第 2 行 chcp 65001、DSH 面板、编辑器。
+  # 审计文件与上传附件不吃这一项：它们本来就是显式 UTF-8 / 自动识别（AuditService / FileTextUtil）。
+  charset:
+    console: UTF-8
+    file: UTF-8
+  level:
+    root: INFO
+    com.wms.analyzer: INFO
+    org.eclipse.jgit: WARN
+    org.hibernate.SQL: WARN
+    # 【排查时打开】内核那一侧的全量细节，默认 INFO 下看不到：
+    #   DshAskContext  DEBUG → 每次工具调用的文件/关键字参数与返回字符数
+    #   DshAcpClient   DEBUG → 内核子进程 stderr 的每一行（默认只把像报错的行提到 WARN）
+    #   SseSession     DEBUG → 心跳与正常结束的细节（连接断开本身在 INFO 已经能看见）
+    # 打开方式：把下面几行的注释去掉，或者启动时加 --logging.level.com.wms.analyzer.dsh=DEBUG
+    # com.wms.analyzer.dsh.DshAskContext: DEBUG
+    # com.wms.analyzer.dsh.DshAcpClient: DEBUG
+    # com.wms.analyzer.web.SseSession: DEBUG
+  pattern:
+    # askId = 一次提问的关联 id（AskId 类放进 MDC）：同一次提问散在各个类里的日志靠它串起来，
+    # 多人同时提问时用来把日志按提问分开。不在提问上下文里的日志这一格是空的。
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} %X{askId:-} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} %X{askId:-} - %msg%n"
+  file:
+    # 日志也落一份到磁盘：部署到服务器后服务多半是后台/脚本起的，控制台输出经常没人看、
+    # 也没有历史。出问题要能事后翻，所以固定写 data/logs/ 下（与 data/ 其它运行期状态同处）。
+    # 不需要就删掉这段 file/rollingpolicy —— 只影响日志，不影响任何功能。
+    name: ./data/logs/wms-analyzer.log
+  logback:
+    rollingpolicy:
+      # 单文件 50MB、保留 14 天、总量封顶 1GB：磁盘占用有上限，不会把服务器写满
+      max-file-size: 50MB
+      max-history: 14
+      total-size-cap: 1GB
+
+app:
+  # 数据根目录（相对启动目录或绝对路径）
+  data-dir: ./data
+  security:
+    # 访问口令：同事首次登录时需要输入。留空表示不需要口令（仅内网试用）
+    access-code: ''
+    # 用于加密存储 GitLab 密码/Token 和 AI APIKey 的密钥。首次启动后请勿再修改，否则已存凭据无法解密。
+    secret: 'change-me-ai-code-insight-2024'
+    # 这些用户名的账号拥有管理员权限（可管理所有空间与系统配置）
+    admins: admin
+    # 管理员登录密码（admins 名单内的账号首次启动时用它建号）
+    admin-password: 'syd123456'
+    # 新建用户下发的初始密码，本人首次登录必须修改；平台不设密码有效期
+    initial-password: '123456'
+    # 每个账号每分钟最多发起几次分析；0 表示不限制。防止用「提问」批量套取代码。
+    ask-rate-limit: 10
+    # 说明：「代码防套取」的总开关、代码额度、异常检测阈值与熔断时长已移到页面上配置
+    # （系统管理员 →「代码防套取」页），存在库里、改完立即生效，不再放在这里。
+    # 首次启动会用推荐值初始化：单次 300 行 / 每日 3000 行 / 10 分钟 20 次提问 / 60 个文件 / 熔断 30 分钟。
+    # 【可选】启动时把 extra-ca-dir 里的证书追加进信任链。默认关闭 —— 默认走"手动导入 JDK 信任库"那条路
+    # 打开后：换机器不用再 keytool，但只信任该目录里的证书；只做加法，不替换 JDK 默认信任库、不关闭校验
+    trust-extra-ca: false
+    # 【可选】额外信任证书目录（仅当 trust-extra-ca: true 时生效；打包会把它复制到 jar 旁边）
+    extra-ca-dir: ./certs
+  git:
+    # 所有项目统一使用的虚拟拉取账号
+    default-username: lihua
+    # 单次 clone/fetch 超时（秒）
+    timeout-seconds: 600
+    # 提问时镜像的保鲜期（秒）：同一个「仓库@分支」在窗口内不重复拉远端；
+    # 切分支、手动拉取这类显式动作不受它影响，永远强制拉新
+    ask-sync-freshness-seconds: 60
+  workspace:
+    # 空间空闲多久后自动清理（天）
+    ttl-days: 7
+    # 单个项目共享空间的磁盘配额（MB），超出后拒绝新的同步
+    project-quota-mb: 4096
+    # 全部空间总磁盘配额（MB），超出后按 LRU 淘汰最久未使用的空间
+    total-quota-mb: 40960
+    # 最多保留的空间数量，超出后按 LRU 淘汰
+    max-count: 60
+    # 定时清理 cron（每天凌晨 3:10）
+    cleanup-cron: '0 10 3 * * ?'
+  ai:
+    # 本分支**没有检索预算**：查几轮、查多久由模型自己判断（内核本来就没有轮数上限），
+    # 所以"按思考级别给几轮、到点强制收口"那套判断整个拿掉了（连同 thinking-budgets 这块配置）。
+    # 只留一条"卡死兜底"：内核或上游网关卡住时总得有人把这一轮掐掉 —— 否则这次提问、
+    # 以及它占着的那个内核会话，会一直挂在那儿没人收。
+    # 到点后不再给工具、用已经读到的证据收口作答，并在回答下面挂出「继续查」。
+    safety-timeout-seconds: 7200
+    # 「继续查」一次再给多少秒（本分支续的是时间，不是轮数）。
+    # 上限防的是手滑连点，真要无限查下去是产品决策，不是配置项。
+    continue-timeout-seconds: 3600
+    max-continues: 5
+    # 页面连接断了之后还给这次分析留多少秒把答案跑完。
+    # 断线后只是不再往那条连接写，模型与工具照常跑，跑完的答案照常落库 ——
+    # 网络抖一下、用户刷新一次，已经查了几分钟的这一轮不至于白跑（重新打开会话就能看到）。
+    # 而且页面断了会自己回来续看（GET /api/ask/events?askId=…&since=…，按事件序号补漏掉的那几条）：
+    # 客户端最近 30 秒内续看过就算"还有人在看"，这一轮不会被按"页面断了"中止 ——
+    # 这与"连接还在就不中止"是同一个口径，不是新语义；没人看才轮到下面这个宽限期。
+    # 0 = 关掉宽限（恢复"断线即中止"的老行为）；负数 = 不因断线中止，跑到本轮预算用完。
+    # 它不延长任何预算：SSE 兜底超时、卡死兜底、看门线程到点都照旧。
+    disconnect-grace-seconds: 60
+    # 内核反问用户之后最多等多久（秒）。反问期间没有工具在跑，卡死兜底那套判不到，
+    # 没人回答就会一直挂着等（实测干等了 32 分钟才被看门线程中止）。到点不是失败：
+    # 把"别再查了"当成答复还给内核，模型用已经读到的证据收口，答案照常落库并挂「继续查」。
+    # 0 = 挂上就按未作答答复；负数 = 不设时限。
+    answer-wait-seconds: 600
+    # 一次提问的问题正文上限（字符）。提问框里可以贴日志，但不该整份贴：
+    # 内核一次请求的上下文窗口约 100 万 token，贴 6.5 MB 会被内核当场拒绝（这一轮白跑），
+    # 失败记录回写会话时还会超列宽、连"这次没有结论"都留不下。
+    # 受理时按它拒收（超出 400，提示改走附件上传），落库时按它截断兜底。
+    max-question-chars: 200000
+    # 单次工具返回的字符预算，超了会让模型用 startLine 接着读；0 = 不限制
+    # （模型上下文窗口的护栏；代码安全管的是回答里能展示多少行）
+    max-tool-output-chars: 40000
+    # 单个日志文件纳入提示词的最大字符数
+    max-log-chars: 120000
+    # 历史对话保留轮数（一问一答算一轮）
+    history-rounds: 6
+    # 已失效：历史管理归内核自己的 compaction，这个值不再起作用（保留字段只为兼容旧配置）。
+    history-tool-chars: 120000
+  # DeepSeek Harness 内核。它就是本服务唯一的分析引擎，不再是"可选的一档"。
+  # DSH 是 Node 写的，只能当子进程跑：本服务起一个 `dsh --profile acp`，用换行分帧的
+  # JSON-RPC 2.0 经它的 stdin/stdout 驱动它，并把 8 个只读工具经 MCP 回授回去。
+  # 取舍与协议依据见 docs/adr/0006-dsh-agent-kernel.md。
+  dsh:
+    # Node 可执行文件；留空则用 PATH 里的 node
+    node-path: node
+    # dsh 包的入口 lib/bin.js 绝对路径（或能启动它的包装脚本）。
+    # 留空 = 自动探测，依次找：harness/dsh/…（随包交付的便携内核）、harness-dist/dsh/…（开发态组装出来的）、
+    #   ./node_modules/…（就装在服务目录里的），最后跟着 node 可执行文件逐级上溯
+    #   （DSH Desktop 与 npm/pnpm 全局安装都是"node 与 node_modules 同层"的格局）。
+    #   探测一律落在 lib/bin.js 这个**文件**上；都找不到就明确报错，并把找过的位置列出来。
+    # 填了就以填的为准 —— 打包态的 start-jar.bat / start-jar.sh 就是显式传这个值。
+    #   装了 DSH Desktop 的机器：<安装目录>\resources\app.asar.unpacked\node_modules\@deepseek-ai\dsh\lib\bin.js
+    #   独立安装：npm/pnpm 装出 dsh 包的那个 node_modules\@deepseek-ai\dsh\lib\bin.js
+    # 注意：$DSH_HOME/profiles/node_modules 下的同名目录可能只是个空壳（0 个文件），别照着配。
+    entry: ''
+    # DSH_HOME：内核自己的「家目录」，放它的配置、凭据缓存、会话记录。
+    # 指到 ./data/dsh/home，让内核只认平台给它的模型。留空会继承本进程的环境变量，
+    # 而 DSH_HOME 通常不是系统级变量（只有 DSH 自己拉起的进程才有），于是退回 ~/.dsh ——
+    # 那是开发者**个人**的 DSH 家目录，里面若配了自己的 provider / 默认模型，
+    # 就会绕过「模型配置」页被静默用上（与"模型配置页是模型的唯一来源"直接矛盾），
+    # 会话记录也会混进个人目录。所以这里默认隔离，不继承。
+    # 目录不存在时内核会自己建；写成别的绝对路径也行（打包态由 start-jar 脚本指过去）。
+    # 不需要预先准备 profiles/acp 目录 —— acp 是 dsh 包自带的应用定义。
+    home: ./data/dsh/home
+    # 随附的 acp profile 就是"仅自动化"的 ACP 服务器
+    profile: acp
+    # 只读覆盖层：把这个内核里所有会写文件 / 会执行命令 / 会上网的工具行 disable 掉，
+    # 使模型能看到的工具只剩经 MCP 回授的 8 个只读工具。改这个文件等于改内核的能力面。
+    overlay: ./dsh/dsh-readonly.patch.yml
+    # 内核进程的工作目录（不存在会建）。刻意不放在源码目录：内核会从自己的 cwd 里找 .dsh 配置，
+    # 让它落在我们自己的数据目录里，既避免误读仓库配置，也和运行期状态放在一起。
+    working-dir: ./data/dsh
+    # DSH 回调本服务 MCP 端点的基址，必须是绝对 URL；留空则按 server.port 推断成 127.0.0.1
+    mcp-base-url: ''
+    # 等内核就绪的上限秒数（首次启动要加载整棵插件树）
+    startup-timeout-seconds: 90
+    # 等一次轮次结束的额外宽限秒数（在提问自身的时长预算之外再放宽）
+    turn-grace-seconds: 60
+    # 内核对单次工具调用的超时（毫秒）
+    tool-call-timeout-ms: 120000
+    # 追加给子进程的环境变量；同名时覆盖继承来的值。
+    # 模型地址 / 模型名 / APIKey 不在这里配 —— 它们来自「模型配置」页（t_ai_model），
+    # 由 DshProviderOverlay 每次提问前生成成内核的 provider 补丁，密钥经环境变量注入。
+    env: {}
+    # 关闭服务时顺带停掉内核进程
+    stop-on-shutdown: true
+  attachment:
+    # 附件保留天数，与空间清理一起执行。
+    # 注意：提问时真的用过的那几份日志（被审计记录引用的）不参与这个 TTL，永久保留 ——
+    # 「操作审计」的详情里挂着它们的下载入口，天数调小不会把它们清掉（见 CleanupJob.purgeAttachments）
+    ttl-days: 7

@@ -1,0 +1,1049 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>智涟WMS智行系统</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+<header>
+    <div class="logo">
+        <img class="brand-logo" src="/logo.png" alt="明度">
+        <span class="logo-text">
+            智涟WMS智行系统
+        </span>
+    </div>
+    <div class="spacer"></div>
+    <div class="userbox">
+        <div class="project-switch" id="project-switch-box">
+            <span class="hint">当前项目</span>
+            <select id="project-switch" title="切换项目"></select>
+        </div>
+        <span id="whoami" class="hint"></span>
+        <span id="whoami-roles" class="badge"></span>
+        <span id="whoami-admin" class="badge admin hidden">系统管理员</span>
+        <button class="btn sm" onclick="openPasswordDialog()">修改密码</button>
+        <button class="btn sm" onclick="logout()">退出</button>
+    </div>
+</header>
+
+<nav class="tabs">
+    <button data-tab="ask" class="active">智能问答</button>
+    <button data-tab="projects" id="tab-projects-btn">项目与分支</button>
+    <button data-tab="users" id="tab-users-btn" class="hidden">用户与角色</button>
+    <button data-tab="online" id="tab-online-btn" class="hidden">在线用户</button>
+    <button data-tab="repos" id="tab-repos-btn" class="hidden">仓库注册</button>
+    <button data-tab="models" id="tab-models-btn" class="hidden">模型配置</button>
+    <button data-tab="codeguard" id="tab-codeguard-btn" class="hidden">代码防套取</button>
+    <button data-tab="workspace">项目空间</button>
+    <button data-tab="admin" id="tab-admin-btn" class="hidden">空间与清理</button>
+    <button data-tab="audit" id="tab-audit-btn" class="hidden">操作审计</button>
+    <button data-tab="stats" id="tab-stats-btn" class="hidden">提问统计</button>
+</nav>
+
+<main>
+
+    <!-- ============================================ 仓库注册 -->
+    <section id="tab-repos" class="hidden">
+        <div class="panel">
+            <div class="panel-head">
+                <h3>仓库注册</h3>
+                <span class="hint">先登记 GitLab 地址与凭据 → 拉取本地镜像；哪个项目用哪些分支，到「项目与分支」里绑定</span>
+                <div class="spacer"></div>
+                <button class="btn primary" onclick="openRepoDialog(null)">新增仓库</button>
+                <button class="btn" onclick="loadProjects()">刷新</button>
+            </div>
+            <div class="panel-body">
+                <div id="repo-grid" class="repo-grid"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================================ 项目与分支 -->
+    <!-- fill = 整块占满一屏、页面不滚：滚动只发生在下面那个 .table-scroll 里（见 styles.css） -->
+    <section id="tab-projects" class="hidden fill">
+        <div class="panel">
+            <div class="panel-head">
+                <h3>项目与分支</h3>
+                <span class="hint">项目 = 一个业务项目；一个项目可以绑定多个仓库，每个仓库各自绑定允许提问的分支</span>
+                <div class="spacer"></div>
+                <button class="btn primary" id="btn-new-project" onclick="openProjectDialog(null)">新增项目</button>
+                <button class="btn" onclick="loadProjectAdmin()">刷新</button>
+            </div>
+            <div class="panel-body">
+                <!-- 一个项目占几行（项目 / 成员那两格 rowspan，项目级的按钮跟着「项目」格），表在 app.js 的 renderProjectTable 里铺 -->
+                <div id="project-list" class="table-scroll"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================================ 用户与角色 -->
+    <section id="tab-users" class="hidden">
+        <div class="panel">
+            <div class="panel-head">
+                <h3>角色</h3>
+                <span class="hint">点一行，下面只看这个角色下的用户；再点一次取消筛选</span>
+                <div class="spacer"></div>
+                <button class="btn" onclick="loadUsers()">刷新</button>
+                <button class="btn primary" onclick="openRoleDialog()">＋ 新增角色</button>
+            </div>
+            <div class="panel-body">
+                <div class="table-scroll">
+                    <table class="grid pickable">
+                        <thead>
+                        <tr>
+                            <th style="width:220px">角色</th>
+                            <th>权限范围</th>
+                            <th style="width:76px" class="num">人数</th>
+                            <th style="width:80px"></th>
+                        </tr>
+                        </thead>
+                        <tbody id="role-rows"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-head">
+                <h3>用户</h3>
+                <span class="hint" id="user-filter-sum"></span>
+                <div class="spacer"></div>
+                <input type="text" id="user-search" class="search" placeholder="搜索登录名 / 姓名 / 项目"
+                       autocomplete="off" oninput="onUserSearchInput(this.value)">
+                <button class="btn primary" onclick="openUserDialog(null)">＋ 新增用户</button>
+            </div>
+            <div class="panel-body">
+                <div class="table-scroll">
+                    <table class="grid">
+                        <thead>
+                        <tr>
+                            <th style="width:130px">登录名</th>
+                            <th style="width:110px">姓名</th>
+                            <th style="width:180px">角色</th>
+                            <th>已绑定项目</th>
+                            <th style="width:96px">状态</th>
+                            <th style="width:130px">最后登录</th>
+                            <th style="width:160px">操作</th>
+                        </tr>
+                        </thead>
+                        <tbody id="user-rows"></tbody>
+                    </table>
+                </div>
+                <div class="hint" style="margin-top:10px">
+                    新建用户的初始密码是 123456，本人首次登录必须修改；平台不设密码有效期，管理员只能重置、看不到密码。
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================================ 在线用户（数据只在内存里，不读审计） -->
+    <section id="tab-online" class="hidden">
+        <div class="panel">
+            <div class="panel-head">
+                <h3>在线用户</h3>
+                <span class="hint" id="online-sum"></span>
+                <div class="spacer"></div>
+                <button class="btn" onclick="loadOnline()">刷新</button>
+            </div>
+            <div class="panel-body">
+                <div class="table-scroll">
+                    <table class="grid">
+                        <thead>
+                        <tr>
+                            <th style="width:120px">登录名</th>
+                            <th style="width:100px">姓名</th>
+                            <th style="width:170px">角色</th>
+                            <th style="width:130px">当前项目</th>
+                            <th style="width:120px">来源 IP</th>
+                            <th style="width:130px">登录时间</th>
+                            <th style="width:96px">在线时长</th>
+                            <th style="width:96px">最后活动</th>
+                            <th style="width:92px">状态</th>
+                        </tr>
+                        </thead>
+                        <tbody id="online-rows"></tbody>
+                    </table>
+                </div>
+                <div class="hint" style="margin-top:10px">
+                    判定口径：最近 2 分钟内在页面上有过动作（页面每 45 秒自动报一次到）算在线；页面的「在线用户」列表每 30 秒自动刷新。
+                    <b>这份名单只在内存里</b>，进程重启即清空，也不进审计、不上库 —— 历史用量看「提问统计」。
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================================ 智能问答 -->
+    <section id="tab-ask">
+        <div class="chat-layout">
+            <div class="panel">
+                <div class="panel-head">
+                    <h3>历史会话</h3>
+                    <div class="spacer"></div>
+                    <button class="btn sm" onclick="newSession()">新会话</button>
+                    <button class="btn sm danger" onclick="clearSessions()" id="btn-clear-sessions"
+                            title="清空本项目下你的全部会话（消息与附件一并清理，不可恢复）">清空</button>
+                    <!-- 只按标题过滤前端已加载的会话（不发额外请求）；整行换行放到标题栏第二行 -->
+                    <input type="text" id="session-search" class="search" placeholder="搜索会话标题"
+                           autocomplete="off" oninput="onSessionSearchInput(this.value)">
+                </div>
+                <div class="panel-body session-list" id="session-list"></div>
+            </div>
+
+            <div class="panel" id="ask-panel">
+                <!-- 标题栏只剩右上角两颗图标：分支 + 全屏。原先那一整条（「提问分析」+ 只读告示 +
+                     「拉取代码」「全屏」两颗文案按钮）都删掉了 —— 标题白占一行高度，只读告示并进输入框
+                     那一行（见下面 .composer-hint），拉取代码与问答配置一起挪到输入框右下角（见 .cfg-wrap）。 -->
+                <div class="panel-head mini">
+                    <div class="spacer"></div>
+                    <button class="icon-btn panel-fs" type="button" id="btn-branch" onclick="toggleBranchPop()"
+                            title="切换本项目仓库分支" aria-label="切换分支" aria-expanded="false"
+                            aria-controls="branch-pop">
+                        <svg viewBox="0 0 16 16" aria-hidden="true">
+                            <path d="M4 2v8.5a2.5 2.5 0 0 0 2.5 2.5H12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                            <circle cx="4" cy="2.8" r="1.4" fill="currentColor"/>
+                            <circle cx="12" cy="13.2" r="1.4" fill="currentColor"/>
+                            <path d="M12 3.2a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8Z" fill="currentColor"/>
+                            <path d="M12 3.2c0 2.2-1.8 4-4 4H6.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                        </svg>
+                    </button>
+                    <button class="icon-btn panel-fs" type="button" id="btn-fullscreen" onclick="toggleFullscreen()"
+                            title="铺满浏览器窗口看回答（页签与任务栏照旧可见，Esc 退出；要连任务栏一起藏起来按 F11）"
+                            aria-label="全屏">⛶</button>
+                    <div class="cfg-pop branch-pop hidden" id="branch-pop">
+                        <div class="chips" id="branch-chips"></div>
+                        <!-- 逐仓库的代码版本：短 sha + 最新/落后（数据来自 GET /api/workspace/freshness，见 renderFreshness） -->
+                        <div class="branch-fresh" id="branch-fresh"></div>
+                        <div class="hint" style="margin-top:8px">选分支：黄色表示还没选，选过会自动记住</div>
+                    </div>
+                </div>
+
+                <div class="panel-body">
+                    <!-- 消息区 + 右侧「轮次导航」。
+                         #messages 仍是唯一的消息容器（app.js 只认这个 id，消息节点直接挂在它下面），
+                         刻度条是它的兄弟节点：挂在右侧预留出来的沟槽里，不跟着消息一起滚。
+                         每个提问一个刻度、hover / 聚焦出预览卡、点一下滚到那一问 —— 口径与取舍见
+                         styles.css 的「轮次导航」那一段与 docs/adr/0016-session-turn-rail.md -->
+                    <div class="msg-area" id="msg-area">
+                        <div class="messages" id="messages"></div>
+                        <div class="turn-rail hidden" id="turn-rail">
+                            <div class="turn-rail-track" id="turn-rail-track"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="askbox" id="askbox">
+                    <!-- 提问输入区是**一条框**（.composer）：问题、附件与工具行全在框里，框下面什么都不挂。
+                         折叠归**框右上角那颗轻量图标**（#btn-collapse）管：
+                         展开时它绝对定位在框的右上角，收起后落回工具行最左边、框里只剩
+                         "图标 + 摘要 + 右下角那几颗"，高度全让给消息区 —— 见 app.js 的 syncAskbox。
+                         口径与取舍写在 AGENTS.md 的「界面：提问输入区是一条框 + 一颗圆按钮」那一节。 -->
+                    <div class="composer" id="composer">
+                        <!-- 附件挂在框内顶部：它们带着一颗能删的 ×（本身就是个按钮），
+                             放框外下方就又变成"输入栏下面挂东西"了 -->
+                        <div class="attach-list" id="attach-list"></div>
+                        <textarea id="question" placeholder="描述你遇到的问题，例如：PDA 上架时提示“库存不足”，但 PC 端查该库位明明有货。附上 PDA 日志。"></textarea>
+                        <div class="composer-tools">
+                            <input type="file" id="file-input" multiple class="hidden"
+                                   accept=".log,.txt,.out,.err,.json,.xml,.csv,.trace,.stack,.dump,.md,.yaml,.yml,.properties,.sql,.zip,.7z,.tar,.gz,.tgz,.taz,.bz2,.tbz,.tbz2,.xz,.txz,.rar">
+                            <button class="icon-btn mini composer-collapse" type="button" id="btn-collapse"
+                                    onclick="toggleAskbox()" title="收起提问输入区（只留这一行）"
+                                    aria-label="收起提问输入区">
+                                <svg viewBox="0 0 16 16" aria-hidden="true">
+                                    <path d="M3.5 6.2 8 10.4l4.5-4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                                </svg>
+                            </button>
+                            <button class="composer-btn upload" type="button"
+                                    onclick="document.getElementById('file-input').click()"
+                                    title="上传日志：也可以直接传压缩包（zip / 7z / tar / tar.gz / gz / bz2 / xz），服务端会解出里面的日志">＋ 上传日志</button>
+                            <!-- 只读告示并进这一行（原先在面板标题栏里，标题删了它不能再占一行）：
+                                 完整那句挂在 title 上 -->
+                            <span class="composer-hint" id="composer-hint"
+                                  title="分析过程只读取代码，不会修改、提交或打包任何代码。结论请由开发人员人工评审后再落地。">只读分析 · Ctrl+Enter 发送</span>
+                            <span class="composer-sum" id="askbox-sum"></span>
+                            <div class="spacer"></div>
+                            <!-- 输入框右下角这一组（参考 DeepSeek Harness）：拉取代码是一颗普通按钮，
+                                 问答配置点开是挂在框上方的浮层（分支 / AI 模型 / 思考级别）；
+                                 浮层点别处、再点一次或按 Esc 收起（见 app.js 的 toggleAskSetup） -->
+                            <div class="cfg-wrap">
+                                <button class="icon-btn mini" type="button" id="btn-sync-code" onclick="syncCode()"
+                                        title="从 GitLab 拉取本项目绑定的仓库，并把共享代码副本对齐到最新提交（下次提问读到的就是最新代码）"
+                                        aria-label="拉取代码">
+                                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                                        <path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                                        <path d="M13.4 1.9v2.8h-2.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                                    </svg>
+                                </button>
+                                <!-- 这颗按钮的字面就是"模型名 · 思考级别"（由 updateAskSummary 现读下拉框写入），
+                                     不再写「问答配置」四个字 —— 用户要的是"直接显示模型名，然后思考等级" -->
+                                <button class="composer-btn cfg" type="button" id="btn-ask-cfg" onclick="toggleAskSetup()"
+                                        aria-expanded="false" aria-controls="ask-setup"
+                                        title="切换 AI 模型 / 思考级别"><span id="cfg-label">模型 · 思考级别</span></button>
+                                <!-- 浮层里只留两样：模型、思考级别。分支不在这里，见右上角的分支按钮 -->
+                                <div class="cfg-pop hidden" id="ask-setup">
+                                    <div class="row">
+                                        <label class="field">
+                                            <span>AI 模型</span>
+                                            <select id="model-select"></select>
+                                        </label>
+                                        <label class="field">
+                                            <span>思考级别</span>
+                                            <select id="thinking-select">
+                                                <option value="OFF">关闭</option>
+                                                <option value="LOW">低</option>
+                                                <option value="MEDIUM" selected>中（默认）</option>
+                                                <option value="HIGH">高</option>
+                                                <option value="AUTO">自动</option>
+                                            </select>
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+                            <!-- 一颗圆按钮两用：不分析时是「开始分析」（▶），分析中变成「停止」（■）。
+                                 两态只是同一颗按钮在 setAsking 里换装，点哪一次都走 askOrStop()。
+                                 它留在这一行上，所以折起来也停得掉 —— 折叠不再需要第二颗「停止」 -->
+                            <button class="round" type="button" id="btn-go" onclick="askOrStop()"
+                                    title="开始分析（Ctrl+Enter）" aria-label="开始分析"><span id="btn-go-icon">▶</span></button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================================ 模型配置 -->
+    <section id="tab-models" class="hidden">
+        <div class="panel">
+            <div class="panel-head">
+                <h3>已配置的模型</h3>
+                <span class="hint">APIKey 加密存储，界面上只显示掩码</span>
+                <div class="spacer"></div>
+                <button class="btn primary" onclick="openModelDialog()">＋ 新增模型</button>
+            </div>
+            <div class="panel-body">
+                <table class="grid">
+                    <thead>
+                    <tr>
+                        <th style="width:150px">名称</th>
+                        <th>服务地址</th>
+                        <th style="width:130px">协议格式</th>
+                        <th style="width:150px">模型名</th>
+                        <th style="width:120px">APIKey</th>
+                        <th style="width:150px">上次测试</th>
+                        <th style="width:210px">操作</th>
+                    </tr>
+                    </thead>
+                    <tbody id="model-rows"></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================================ 我的空间 -->
+    <section id="tab-workspace" class="hidden">
+        <div class="panel">
+            <div class="panel-head">
+                <h3>项目共享空间</h3>
+                <span class="hint">同一个项目下的同事共用这一份代码副本，不再按人复制</span>
+                <div class="spacer"></div>
+                <button class="btn" onclick="loadWorkspace()">刷新</button>
+                <button class="btn danger" onclick="clearMySpace()">清空本项目空间</button>
+            </div>
+            <div class="panel-body">
+                <div id="workspace-summary" class="hint"></div>
+                <table class="grid" style="margin-top:10px">
+                    <thead>
+                    <tr>
+                        <th style="width:110px">仓库</th>
+                        <th style="width:200px">当前分支</th>
+                        <th style="width:90px">状态</th>
+                        <th style="width:100px">占用</th>
+                        <th>最后访问</th>
+                        <th style="width:90px">操作</th>
+                    </tr>
+                    </thead>
+                    <tbody id="workspace-rows"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-head"><h3>清理策略</h3></div>
+            <div class="panel-body" id="policy-body"></div>
+        </div>
+    </section>
+
+    <!-- ============================================ 代码防套取配置（仅管理员可见） -->
+    <section id="tab-codeguard" class="hidden">
+        <div class="panel">
+            <div class="panel-head">
+                <h3>代码防套取</h3>
+                <span class="hint">只有系统管理员能改；存在库里，保存后立即生效，不用重启服务</span>
+                <div class="spacer"></div>
+                <button class="btn" onclick="loadCodeGuard()">刷新</button>
+                <button class="btn" onclick="resetCodeGuardDefaults()">恢复推荐值</button>
+                <button class="btn primary" id="btn-codeguard-save" onclick="saveCodeGuard()">保存</button>
+            </div>
+            <div class="hint" style="margin-bottom:10px">
+                管两件事：<b>回答里最多能给多少代码</b>（单次 + 每人每天），以及<b>什么样算异常提取</b>（短时间内反复提问、按目录精读文件）。
+                所有数字填 <b>0</b> 表示该项不限制。每次改动都会往「操作审计」记一条"谁把哪一项从多少改成了多少"。
+            </div>
+
+            <label class="field" style="flex:0 0 100%">
+                <span><b>总开关</b></span>
+                <span style="display:flex;align-items:center;gap:8px;font-size:13px">
+                    <input type="checkbox" id="cg-enabled" style="width:auto" onchange="updateCodeGuardWarn()">
+                    启用「代码防套取」（关掉后下面的代码额度与异常检测两层都不生效）
+                </span>
+            </label>
+            <div class="hint hidden" id="cg-off-warn" style="color:var(--danger);margin-top:4px">
+                总开关已关闭：回答不再限制代码行数，异常提取也不再告警/熔断。不建议长期这样。
+            </div>
+
+            <div class="row" style="margin-top:10px">
+                <label class="field" style="flex:1 1 220px">
+                    <span>单次回答最多展示 <b>代码行数</b></span>
+                    <input type="number" id="cg-lines-per-ask" min="0" step="10">
+                    <span class="hint">只统计 ``` 围栏内的代码行；超出部分截断并在回答里说明</span>
+                </label>
+                <label class="field" style="flex:1 1 220px">
+                    <span>每个账号每天 <b>代码行数额度</b></span>
+                    <input type="number" id="cg-lines-per-day" min="0" step="100">
+                    <span class="hint">用完当天只给结论、不再展示代码；跨天自动恢复</span>
+                </label>
+            </div>
+
+            <div class="row" style="margin-top:6px">
+                <label class="field" style="flex:1 1 220px">
+                    <span>10 分钟内 <b>提问次数</b> 达到</span>
+                    <input type="number" id="cg-asks" min="0" step="1">
+                    <span class="hint">达到即写告警进审计；达到 2 倍则按下面的时长熔断</span>
+                </label>
+                <label class="field" style="flex:1 1 220px">
+                    <span>10 分钟内 <b>精读文件数</b> 达到</span>
+                    <input type="number" id="cg-files" min="0" step="5">
+                    <span class="hint">同一个文件重复读只算一个；正常排查一般远低于此</span>
+                </label>
+            </div>
+
+            <div class="row" style="margin-top:6px">
+                <label class="field" style="flex:1 1 220px">
+                    <span>熔断：暂停该账号提问 <b>分钟数</b></span>
+                    <input type="number" id="cg-block" min="0" step="5">
+                    <span class="hint">0 = 只告警不停用；被暂停后管理员可在「用户与角色」页一键解除，重启服务也会清零</span>
+                </label>
+            </div>
+
+            <div class="hint" id="cg-status" style="margin-top:10px"></div>
+        </div>
+    </section>
+
+    <!-- ============================================ 操作审计（仅管理员可见） -->
+    <!-- fill = 整块占满一屏、页面不滚：筛选条与分页条钉住，滚动只发生在表格那个 .table-scroll 里 -->
+    <section id="tab-audit" class="hidden fill">
+        <div class="panel">
+            <div class="panel-head">
+                <h3>操作审计</h3>
+                <span class="hint">谁在什么时候问了什么、让 AI 检索过哪些代码 —— 服务端只追加记录，永久保留不清理；点「详情」看每条记录的完整内容，提问时上传过日志的记录可以在里面把当次日志下载回来；「解决情况」是这一次提问解没解决（回答下面那排按钮标的），可以按它筛</span>
+                <div class="spacer"></div>
+                <button class="btn" onclick="loadAudit()">刷新</button>
+            </div>
+            <div class="panel-body">
+                <div class="row audit-filter">
+                    <label class="field" style="flex:0 1 160px">
+                        <span>用户</span>
+                        <input type="text" id="audit-user" placeholder="全部用户" autocomplete="off">
+                    </label>
+                    <label class="field" style="flex:0 1 130px">
+                        <span>解决情况</span>
+                        <select id="audit-mark">
+                            <option value="">全部</option>
+                            <option value="resolved">已解决</option>
+                            <!-- 「未解决」筛的是**确实有人标过未解决**的那些：失败且没人标过的提问没有默认档，
+                                 既不算未解决、也不进解决率，所以不出现在这里（见 docs/adr/0013） -->
+                            <option value="unresolved">未解决（仅人工标注）</option>
+                            <option value="not_an_issue">不算问题</option>
+                        </select>
+                    </label>
+                    <label class="field" style="flex:0 1 150px">
+                        <span>开始日期</span>
+                        <input type="date" id="audit-from">
+                    </label>
+                    <label class="field" style="flex:0 1 150px">
+                        <span>结束日期</span>
+                        <input type="date" id="audit-to">
+                    </label>
+                    <div style="flex:0 0 auto; align-self:flex-end; display:flex; gap:8px">
+                        <button class="btn primary" onclick="auditQuery()">查询</button>
+                        <button class="btn" onclick="resetAuditFilter()">重置</button>
+                        <!-- 「导出问答 Excel」按钮先隐藏（产品决定：量大了走"把库发出去"那条路，
+                             页面这个入口暂时不给用户）。服务端与前端函数都还在，恢复只要把下面这行
+                             注释放开：<button class="btn" id="audit-transcripts-btn" onclick="auditDownloadTranscripts()"
+                             title="把当前筛选命中的全部「提问 + 回答」导成一个 Excel（一行一条问答，不限当前页）">导出问答 Excel</button>
+                             接口是 GET /api/admin/audit/transcripts，实现见 app.js 的 auditDownloadTranscripts 与
+                             AuditController.collectTranscripts（只读、走审计留痕，没有别的出口）。 -->
+                    </div>
+                </div>
+                <div class="hint" id="audit-summary" style="margin:6px 0 10px"></div>
+                <div class="audit-wrap table-scroll">
+                    <table class="grid grid-tight">
+                        <thead>
+                        <tr>
+                            <th style="width:132px">时间</th>
+                            <th style="width:80px">用户</th>
+                            <th>问题</th>
+                            <th style="width:130px">分支</th>
+                            <th style="width:104px">模型</th>
+                            <th style="width:56px">工具</th>
+                            <th style="width:104px">代码/告警</th>
+                            <th style="width:130px">耗时</th>
+                            <th style="width:60px">结果</th>
+                            <!-- 解决情况：这一次提问解没解决（已解决 / 未解决 / 不算问题）。
+                                 值不在审计文件里，服务端回统计表取的，见 app.js 的 auditMarkCell -->
+                            <th style="width:118px">解决情况</th>
+                            <th style="width:160px">工具轨迹</th>
+                            <th style="width:64px">详情</th>
+                        </tr>
+                        </thead>
+                        <tbody id="audit-rows">
+                        <tr><td colspan="12" class="hint">正在加载…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <!-- 分页：审计是只追加的文本文件、没有索引，"一共多少条"要把永久保留的全部文件扫一遍，
+                     所以只给上一页 / 下一页（还有没有下一页由服务端说了算），不编一个总页数出来 -->
+                <div class="row audit-pager">
+                    <div class="spacer"></div>
+                    <div class="audit-pager-actions">
+                        <label class="field">
+                            <span>每页</span>
+                            <select id="audit-size" onchange="auditChangeSize()">
+                                <option value="50">50 条</option>
+                                <option value="100" selected>100 条</option>
+                                <option value="200">200 条</option>
+                                <option value="500">500 条</option>
+                            </select>
+                        </label>
+                        <button class="btn" id="audit-prev" onclick="auditPrevPage()" disabled>上一页</button>
+                        <button class="btn" id="audit-next" onclick="auditNextPage()" disabled>下一页</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================================ 提问统计（仅管理员可见） -->
+    <section id="tab-stats" class="hidden">
+        <div class="panel">
+            <div class="panel-head">
+                <h3>提问统计</h3>
+                <span class="hint">每个项目、每个人分别问了多少次 —— 数据来自每次提问落下的结构化记录；这个表上线之前的提问，点「从审计日志导入历史」补进来</span>
+                <div class="spacer"></div>
+                <button class="btn" onclick="loadStats()">刷新</button>
+                <button class="btn" id="stats-import-btn" onclick="importStatsHistory()">从审计日志导入历史</button>
+            </div>
+            <div class="panel-body">
+                <div class="row audit-filter">
+                    <div class="stats-range" id="stats-range">
+                        <button class="btn sm" data-range="all" onclick="setStatsRange('all')">全部</button>
+                        <button class="btn sm" data-range="today" onclick="setStatsRange('today')">今天</button>
+                        <button class="btn sm" data-range="7d" onclick="setStatsRange('7d')">近 7 天</button>
+                        <button class="btn sm" data-range="30d" onclick="setStatsRange('30d')">近 30 天</button>
+                        <button class="btn sm" data-range="month" onclick="setStatsRange('month')">本月</button>
+                        <button class="btn sm" data-range="custom" onclick="setStatsRange('custom')">自定义</button>
+                    </div>
+                    <label class="field" style="flex:0 1 150px">
+                        <span>开始日期</span>
+                        <input type="date" id="stats-from" onchange="onStatsDateChange()">
+                    </label>
+                    <label class="field" style="flex:0 1 150px">
+                        <span>结束日期</span>
+                        <input type="date" id="stats-to" onchange="onStatsDateChange()">
+                    </label>
+                    <label class="field" style="flex:0 1 180px">
+                        <span>项目</span>
+                        <select id="stats-project"></select>
+                    </label>
+                    <label class="field" style="flex:0 1 160px">
+                        <span>用户关键字</span>
+                        <input type="text" id="stats-user" placeholder="全部用户" autocomplete="off" oninput="onStatsUserInput()">
+                    </label>
+                    <div style="flex:0 0 auto; align-self:flex-end; display:flex; gap:8px">
+                        <button class="btn primary" onclick="loadStats()">查询</button>
+                        <button class="btn" onclick="resetStatsFilter()">重置</button>
+                    </div>
+                </div>
+                <div class="hint" id="stats-range-note" style="margin:6px 0 4px"></div>
+                <div class="hint" id="stats-note" style="margin:0 0 10px"></div>
+                <div class="stat-cards" id="stats-cards"></div>
+                <!-- 「解决」那一组（已解决 / 未解决 / 不算问题 / 解决率）单独一行：并进上面那一行会被
+                     flex 从中间折断、最后一张拉成一整行宽 —— 为什么必须分两行见 app.js 的 renderStatsCards -->
+                <div class="stat-cards" id="stats-mark-cards"></div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-head">
+                <h3>按项目</h3>
+                <span class="hint">提问数从多到少；「人数」是问过这个项目的去重人数；「解决情况」按 已解决 / 未解决 / 不算问题 三档计，「解决率」＝已解决 ÷（已解决 + 未解决）</span>
+                <div class="spacer"></div>
+                <button class="btn" onclick="statsOnlyProject(null)">看全部项目</button>
+            </div>
+            <div class="panel-body">
+                <div class="audit-wrap">
+                    <table class="grid grid-tight">
+                        <thead>
+                        <tr>
+                            <th>项目</th>
+                            <th style="width:80px" class="num">提问数</th>
+                            <th style="width:70px" class="num">人数</th>
+                            <th style="width:80px" class="num">成功率</th>
+                            <th style="width:96px" class="num">解决情况</th>
+                            <th style="width:62px" class="num">解决率</th>
+                            <th style="width:90px" class="num">平均耗时</th>
+                            <th style="width:150px">最近一次</th>
+                            <th style="width:118px"></th>
+                        </tr>
+                        </thead>
+                        <tbody id="stats-project-rows">
+                        <tr><td colspan="9" class="hint">正在加载…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-head">
+                <h3>按人</h3>
+                <span class="hint">提问数从多到少；「涉及项目」是这个人问过几个项目；「解决情况」按 已解决 / 未解决 / 不算问题 三档计，「解决率」＝已解决 ÷（已解决 + 未解决）</span>
+            </div>
+            <div class="panel-body">
+                <div class="audit-wrap">
+                    <table class="grid grid-tight">
+                        <thead>
+                        <tr>
+                            <th>用户</th>
+                            <th style="width:80px" class="num">提问数</th>
+                            <th style="width:90px" class="num">涉及项目</th>
+                            <th style="width:80px" class="num">成功率</th>
+                            <th style="width:96px" class="num">解决情况</th>
+                            <th style="width:62px" class="num">解决率</th>
+                            <th style="width:90px" class="num">平均耗时</th>
+                            <th style="width:150px">最近一次</th>
+                            <th style="width:110px"></th>
+                        </tr>
+                        </thead>
+                        <tbody id="stats-user-rows">
+                        <tr><td colspan="9" class="hint">正在加载…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-head">
+                <h3>按天趋势</h3>
+                <span class="hint">每天问了多少次（条越长越多）</span>
+            </div>
+            <div class="panel-body">
+                <div id="stats-day-rows" class="bar-list"></div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-head">
+                <h3>最近明细</h3>
+                <span class="hint">最多 200 条；点行或「详情」看这一条的完整内容</span>
+            </div>
+            <div class="panel-body">
+                <div class="audit-wrap">
+                    <table class="grid grid-tight">
+                        <thead>
+                        <tr>
+                            <th style="width:132px">时间</th>
+                            <th style="width:80px">用户</th>
+                            <th style="width:130px">项目</th>
+                            <th>问题</th>
+                            <th style="width:56px">工具</th>
+                            <th style="width:140px">耗时</th>
+                            <th style="width:60px">结果</th>
+                            <th style="width:64px">详情</th>
+                        </tr>
+                        </thead>
+                        <tbody id="stats-recent-rows">
+                        <tr><td colspan="8" class="hint">正在加载…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================================ 管理员 -->
+    <section id="tab-admin" class="hidden">
+        <div class="panel">
+            <div class="panel-head">
+                <h3>全部项目空间</h3>
+                <div class="spacer"></div>
+                <button class="btn" onclick="loadAdminWorkspace()">刷新</button>
+                <button class="btn danger" onclick="runCleanup()">立即执行清理</button>
+                <button class="btn danger" onclick="clearAllSpaces()">清空全部空间</button>
+            </div>
+            <div class="panel-body">
+                <div id="admin-summary" class="hint"></div>
+                <table class="grid" style="margin-top:10px">
+                    <thead>
+                    <tr>
+                        <th style="width:150px">项目空间</th>
+                        <th style="width:90px">项目</th>
+                        <th style="width:180px">分支</th>
+                        <th style="width:90px">状态</th>
+                        <th style="width:100px">占用</th>
+                        <th>最后访问</th>
+                        <th style="width:80px">操作</th>
+                    </tr>
+                    </thead>
+                    <tbody id="admin-rows"></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+</main>
+
+<!-- ============================================ 登录 -->
+<div id="login-mask" class="mask hidden">
+    <div class="dialog">
+        <img class="login-logo" src="/logo.png" alt="明度">
+        <h2>登录</h2>
+        <p class="sub">账号由系统管理员创建。首次登录请用初始密码 <b>123456</b>，登录后会被要求立即修改。</p>
+        <label class="field">
+            <span>登录名 <b>*</b></span>
+            <input type="text" id="login-username" placeholder="例如：zhangsan" autocomplete="off">
+        </label>
+        <label class="field hidden" id="login-code-field">
+            <span>访问口令</span>
+            <input type="password" id="login-code" placeholder="向管理员索取" autocomplete="off">
+        </label>
+        <label class="field">
+            <span>密码 <b>*</b></span>
+            <input type="password" id="login-password" placeholder="请输入密码" autocomplete="off">
+        </label>
+        <div class="actions">
+            <button class="btn primary" onclick="doLogin()">登录</button>
+        </div>
+        <div id="login-error" class="hint" style="color:var(--danger);margin-top:10px"></div>
+    </div>
+</div>
+
+<!-- ============================================ 修改密码（首次登录强制 / 日常自助） -->
+<div id="password-mask" class="mask hidden">
+    <div class="dialog">
+        <h2 id="password-title">修改密码</h2>
+        <p class="sub" id="password-sub">首次登录必须把初始密码改掉，之后可以随时在这里再改；平台不设密码有效期。</p>
+        <label class="field">
+            <span>当前密码 <b>*</b></span>
+            <input type="password" id="pwd-old" autocomplete="off">
+        </label>
+        <label class="field">
+            <span>新密码 <b>*</b></span>
+            <input type="password" id="pwd-new" placeholder="至少 6 位" autocomplete="off">
+        </label>
+        <label class="field">
+            <span>确认新密码 <b>*</b></span>
+            <input type="password" id="pwd-confirm" autocomplete="off">
+        </label>
+        <div class="actions">
+            <button class="btn" id="pwd-cancel" onclick="closePasswordDialog()">取消</button>
+            <button class="btn primary" onclick="submitPassword()">保存</button>
+        </div>
+        <div id="password-error" class="hint" style="color:var(--danger);margin-top:10px"></div>
+    </div>
+</div>
+
+<!-- ============================================ 选择项目 -->
+<div id="project-mask" class="mask hidden">
+    <div class="dialog">
+        <h2>选择项目</h2>
+        <p class="sub">你只能进入被绑定的项目；进入后提问、切分支都发生在这个项目的共享代码空间里。</p>
+        <div id="project-pick-list" class="project-pick-list"></div>
+        <div id="project-pick-empty" class="hint hidden" style="color:var(--warn);margin-top:10px"></div>
+        <div class="actions">
+            <button class="btn primary hidden" id="project-pick-create" onclick="gotoCreateProject()">去创建项目</button>
+            <button class="btn" onclick="closeProjectPicker()">关闭</button>
+            <button class="btn" onclick="logout()">退出登录</button>
+        </div>
+    </div>
+</div>
+
+<!-- ============================================ 模型编辑弹窗 -->
+<div id="model-mask" class="mask hidden">
+    <div class="dialog wide">
+        <h2 id="model-dialog-title">新增模型</h2>
+        <p class="sub">不同厂商的协议格式不一样，填错会报 400。建议保存后点「测试」验证一次。</p>
+        <input type="hidden" id="m-id">
+        <div class="row">
+            <label class="field">
+                <span>显示名称 <b>*</b></span>
+                <input type="text" id="m-name" placeholder="DeepSeek-V3 官方">
+            </label>
+            <label class="field">
+                <span>API 格式 <b>*</b></span>
+                <select id="m-format"></select>
+            </label>
+        </div>
+        <label class="field">
+            <span>服务地址 URL <b>*</b></span>
+            <input type="text" id="m-baseurl" placeholder="https://api.deepseek.com">
+            <span class="hint">填到域名或 /v1 即可，后面会自动补全。也可以直接填完整的 .../v1/chat/completions。</span>
+        </label>
+        <div class="row">
+            <label class="field">
+                <span>模型名 <b>*</b></span>
+                <input type="text" id="m-model" placeholder="deepseek-chat">
+            </label>
+            <label class="field">
+                <span>APIKey</span>
+                <input type="password" id="m-apikey" placeholder="留空表示不修改已保存的 Key" autocomplete="off">
+            </label>
+        </div>
+        <div class="row">
+            <label class="field">
+                <span>最大输出 tokens</span>
+                <input type="number" id="m-maxtokens" placeholder="留空 = 由内核决定" min="256" max="131072">
+                <span class="hint">留空表示交给内核（当前回退值 32,768）。只在网关对输出上限卡得死时才需要填 ——
+                    填小了会让回答断在半句，而页面上看不出异常。</span>
+            </label>
+        </div>
+        <div class="row">
+            <label class="field" style="flex:0 0 auto">
+                <span>启用</span>
+                <input type="checkbox" id="m-enabled" checked style="width:auto">
+            </label>
+            <label class="field" style="flex:0 0 auto">
+                <span>设为默认</span>
+                <input type="checkbox" id="m-default" style="width:auto">
+            </label>
+        </div>
+        <div class="actions">
+            <button class="btn" onclick="closeModelDialog()">取消</button>
+            <button class="btn primary" onclick="saveModel()">保存</button>
+        </div>
+    </div>
+</div>
+
+<!-- ============================================ 仓库配置弹窗 -->
+<div id="repo-mask" class="mask hidden">
+    <div class="dialog">
+        <h2 id="repo-dialog-title">仓库配置</h2>
+        <p class="sub">所有同事共用同一个虚拟账号拉取代码，避免每个人的账号权限差异。</p>
+        <input type="hidden" id="r-id">
+        <label class="field">
+            <span>仓库标识（backend / pc / pda） <b>*</b></span>
+            <input type="text" id="r-key">
+        </label>
+        <label class="field">
+            <span>显示名称 <b>*</b></span>
+            <input type="text" id="r-name">
+        </label>
+        <label class="field">
+            <span>GitLab 仓库地址 <b>*</b></span>
+            <input type="text" id="r-url" placeholder="https://gitlab.example.com/group/wms-backend.git">
+            <span class="hint">必须是 <b>https://</b> 地址。本平台用「账号 + Access Token」走 HTTPS 拉取，<b>不支持 SSH</b>（git@… 没有地方放私钥），也不接受 http://（凭据会明文传输）。</span>
+        </label>
+        <div class="row">
+            <label class="field">
+                <span>拉取账号</span>
+                <input type="text" id="r-user" placeholder="lihua">
+                <span class="hint">GitLab 用 Token 时，用户名随便填一个非空值即可。</span>
+            </label>
+            <label class="field">
+                <span>密码 / Access Token</span>
+                <input type="password" id="r-pass" placeholder="首次配置必填；留空表示不修改" autocomplete="off">
+                <span class="hint">推荐填 Access Token（勾 <b>read_repository</b> 即可，只读、更安全）；<b>留空表示不修改</b>已保存的凭据。</span>
+            </label>
+        </div>
+        <div class="row">
+            <label class="field">
+                <span>默认分支</span>
+                <input type="text" id="r-branch" placeholder="master">
+            </label>
+            <label class="field">
+                <span>排序</span>
+                <input type="number" id="r-order" value="1">
+            </label>
+        </div>
+        <label class="field" style="flex:0 0 auto">
+            <span>启用</span>
+            <input type="checkbox" id="r-enabled" checked style="width:auto">
+        </label>
+        <div class="actions">
+            <button class="btn" onclick="closeRepoDialog()">取消</button>
+            <button class="btn primary" onclick="saveRepo()">保存</button>
+        </div>
+    </div>
+</div>
+
+<!-- ============================================ 记录详情（操作审计 / 提问统计共用） -->
+<div id="audit-detail-mask" class="mask hidden">
+    <div class="dialog wide">
+        <h2>记录详情</h2>
+        <p class="sub">这一条记录的完整内容，不截断、不省略；长文本会自动换行，窗口内可滚动。</p>
+        <div class="detail-list" id="audit-detail-body"></div>
+        <!-- 弹窗里只有一颗「关闭」，钉在右下角：看完记录顺手就能关，别在正文上方再摆一排动作 -->
+        <div class="dialog-acts">
+            <button class="btn primary" onclick="closeAuditDetail()">关闭</button>
+        </div>
+    </div>
+</div>
+
+<div id="toast"></div>
+
+<!-- ============================================ 项目编辑弹窗 -->
+<div id="project-mask-dialog" class="mask hidden">
+    <div class="dialog">
+        <h2 id="project-dialog-title">新增项目</h2>
+        <p class="sub">项目标识用来生成共享空间目录，创建后不建议再改。</p>
+        <input type="hidden" id="pj-id">
+        <label class="field">
+            <span>项目标识 <b>*</b></span>
+            <input type="text" id="pj-key" placeholder="例如：wms-prod">
+        </label>
+        <label class="field">
+            <span>项目名称 <b>*</b></span>
+            <input type="text" id="pj-name" placeholder="例如：WMS 生产环境">
+        </label>
+        <label class="field">
+            <span>项目说明 / 常用套路（会注入给 AI）</span>
+            <textarea id="pj-desc" rows="4" maxlength="512" placeholder="选填。写清本项目反复出现的问题该怎么查，例如：&#10;扩展字段（lotNN/自定义字段）问题：先读 wms-doc/4.配置文档/表达式/WMS表达式编写完整手册（交付人员版）.md；&#10;再看 md-table：extForm.vue / tableColumnContent.vue 与 extColList 接口；&#10;后端响应类在 wms-service/.../inb/asn/po/QueryInbAsnDetailsResponse.java，字段名形如 ext01~ext40。"></textarea>
+        </label>
+        <div class="row">
+            <label class="field">
+                <span>排序</span>
+                <input type="number" id="pj-order" value="1">
+            </label>
+            <label class="field" style="flex:0 0 auto">
+                <span>启用</span>
+                <input type="checkbox" id="pj-enabled" checked style="width:auto">
+            </label>
+        </div>
+        <div class="actions">
+            <button class="btn" onclick="closeProjectDialog()">取消</button>
+            <button class="btn primary" onclick="saveProject()">保存</button>
+        </div>
+    </div>
+</div>
+
+<!-- ============================================ 仓库绑定弹窗（项目 ↔ 仓库 ↔ 分支） -->
+<div id="binding-mask" class="mask hidden">
+    <div class="dialog wide">
+        <h2 id="binding-title">绑定仓库与分支</h2>
+        <p class="sub">一个项目同时绑定多个仓库：每行填一个分支，输入关键字可以模糊搜索；
+            多个分支用逗号分隔、第一个作为默认分支；某一行留空就是不绑定这个仓库。
+            用户进入项目后，分支下拉里只会出现这里填的分支。</p>
+        <input type="hidden" id="bd-project-id">
+        <div id="bd-repo-rows" class="bd-rows">
+            <div class="empty"><span class="spinner"></span> 正在读取项目当前的绑定…</div>
+        </div>
+        <div class="hint" id="bd-hint" style="margin-top:8px"></div>
+        <div class="actions">
+            <button class="btn" onclick="closeBindingDialog()">取消</button>
+            <button class="btn primary" onclick="saveBinding()">确定</button>
+        </div>
+    </div>
+</div>
+
+<!-- ============================================ 项目成员弹窗（谁能提问这个项目的代码） -->
+<div id="member-mask" class="mask hidden">
+    <div class="dialog wide dialog-scroll">
+        <h2 id="member-title">项目成员</h2>
+        <p class="sub">成员才能进入这个项目、切分支、提问代码（<b>测试 / 产品经理 / 售后</b>角色的账号例外，他们负责全部项目，不用加成员也能进）。
+            调整权限与「绑定仓库/分支」一致：
+            <b>系统管理员</b>可以改任何项目，<b>项目经理</b>只能改自己参与的项目，且改不了系统管理员账号的绑定。
+            一次只加/减这一个项目，成员在其他项目上的绑定不受影响。</p>
+        <input type="hidden" id="md-project-id">
+        <!-- 名单是这里唯一会长高的块：它自己滚，上面的说明与下面的「加入本项目 / 关闭」始终留在视口里 -->
+        <div id="md-members" class="dialog-scroll-body">
+            <div class="empty"><span class="spinner"></span> 正在读取成员名单…</div>
+        </div>
+        <div class="row" style="margin-top:10px; align-items:flex-end">
+            <label class="field" style="flex:1 1 260px">
+                <span>把账号加入本项目</span>
+                <select id="md-candidate"></select>
+            </label>
+            <button class="btn primary" onclick="addMember()">加入本项目</button>
+        </div>
+        <div class="hint" id="md-hint" style="margin-top:8px"></div>
+        <div class="actions">
+            <button class="btn" onclick="closeMemberDialog()">关闭</button>
+        </div>
+    </div>
+</div>
+
+<!-- ============================================ 新增角色弹窗 -->
+<div id="role-mask" class="mask hidden">
+    <div class="dialog">
+        <h2>新增角色</h2>
+        <p class="sub">自定义角色只是给同事打标签（权限等价于普通使用者「交付顾问」），方便按职责筛人、分工；
+            真正的权限只看内置的「系统管理员 / 项目经理 / 交付顾问 / 测试 / 产品经理 / 售后」——
+            后三个与交付顾问同权限，只是负责全部项目，能进全部项目。</p>
+        <label class="field">
+            <span>角色名称 <b>*</b></span>
+            <input type="text" id="role-name" placeholder="例如：测试工程师" autocomplete="off">
+        </label>
+        <label class="field" style="margin-top:12px">
+            <span>说明（可选）</span>
+            <input type="text" id="role-desc" placeholder="例如：负责现场测试与验收" autocomplete="off">
+        </label>
+        <div class="hint" id="role-hint" style="margin-top:10px"></div>
+        <div class="actions">
+            <button class="btn" onclick="closeRoleDialog()">取消</button>
+            <button class="btn primary" onclick="createRole()">添加</button>
+        </div>
+    </div>
+</div>
+
+<!-- ============================================ 用户编辑弹窗 -->
+<div id="user-mask" class="mask hidden">
+    <div class="dialog wide">
+        <h2 id="user-dialog-title">新增用户</h2>
+        <p class="sub">初始密码固定为 123456，本人首次登录时必须修改；管理员只能「重置」，看不到别人的密码。</p>
+        <input type="hidden" id="u-id">
+        <div class="hint hidden" id="u-preset-hint" style="margin:-8px 0 12px"></div>
+        <div class="row">
+            <label class="field">
+                <span>登录名 <b>*</b></span>
+                <input type="text" id="u-username" placeholder="例如：zhangsan" autocomplete="off">
+            </label>
+            <label class="field">
+                <span>姓名</span>
+                <input type="text" id="u-display" placeholder="例如：张三" autocomplete="off">
+            </label>
+            <label class="field" style="flex:0 0 auto">
+                <span>启用</span>
+                <input type="checkbox" id="u-enabled" checked style="width:auto">
+            </label>
+        </div>
+        <label class="field">
+            <span>角色</span>
+        </label>
+        <div id="u-roles" class="check-list"></div>
+        <label class="field" style="margin-top:10px">
+            <span>可进入的项目</span>
+        </label>
+        <div class="hint hidden" id="u-project-hint" style="margin:-6px 0 8px"></div>
+        <div id="u-projects" class="check-list"></div>
+        <div class="actions">
+            <button class="btn" onclick="closeUserDialog()">取消</button>
+            <button class="btn primary" onclick="saveUser()">保存</button>
+        </div>
+    </div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

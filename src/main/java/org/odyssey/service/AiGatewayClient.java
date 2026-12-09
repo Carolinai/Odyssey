@@ -2,8 +2,8 @@ package org.odyssey.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.odyssey.model.UserConfig;
-import org.odyssey.store.UserConfigStore;
+import org.odyssey.model.GlobalConfig;
+import org.odyssey.store.GlobalConfigStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -21,16 +21,16 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * AI 网关客户端（Anthropic Messages 协议，配置为触发用户的个人配置：
- * AI 三项与三个调用参数，见 UserConfig）。
+ * AI 网关客户端（Anthropic Messages 协议，配置为全局配置的服务器专用 Key，
+ * 全站所有 AI 调用统一走此配置，个人不再配置 AI，见 GlobalConfig）。
  *
  * 网关行为（2026-11-02 实测）：glm-5.3-flash 会先输出 thinking 块再输出 text 块——
  * 解析正文必须按 type=text 过滤，且 max_tokens 要给足，否则全消耗在思考上、正文为空。
  *
- * 正式调用 {@link #chat(String, String, String, int)}：每次调用前现读该用户的个人配置（热更新），
+ * 正式调用 {@link #chat(String, String, String, int)}：每次调用前现读全局配置（热更新），
  * 带调用间隔限速、超时与重试（仅网络异常/5xx/429），stop_reason=max_tokens 时自动续写拼接。
  *
- * 单线路：服务器直连用户配置的 aiBaseUrl（网关 IP 白名单需包含服务器地址，
+ * 单线路：服务器直连全局配置的 aiBaseUrl（网关 IP 白名单需包含服务器地址，
  * Key 请使用绑定 10.0.106.110 的「服务器专用虚拟Key」）。
  */
 @Service
@@ -46,13 +46,13 @@ public class AiGatewayClient {
     private static final long RETRY_BACKOFF_MS = 2000;
 
     private final ObjectMapper mapper = new ObjectMapper();
-    private final UserConfigStore configStore;
+    private final GlobalConfigStore globalConfigStore;
 
     /** 全局共享的上次调用时刻（毫秒），实现跨调用的间隔限速 */
     private long lastCallAt = 0;
 
-    public AiGatewayClient(UserConfigStore configStore) {
-        this.configStore = configStore;
+    public AiGatewayClient(GlobalConfigStore globalConfigStore) {
+        this.globalConfigStore = globalConfigStore;
     }
 
     /** AI 配置不完整或密钥无效（可识别异常，供任务层给出明确失败提示） */
@@ -115,7 +115,7 @@ public class AiGatewayClient {
 
     /** 多模态重载：images 非空时用户消息的 content 为块数组（image 块在前、text 块在后） */
     public String chat(String user, String system, String userText, List<AiImage> images, int maxTokens) {
-        UserConfig cfg = requireConfig(user);
+        GlobalConfig cfg = requireConfig(user);
         List<Map<String, Object>> messages = new ArrayList<>();
         messages.add(message("user", userText, images));
 
@@ -166,7 +166,7 @@ public class AiGatewayClient {
     /** 附加请求体字段的重载（如 thinking 控制），其余行为与基础版一致 */
     public String chat(String user, String system, String userText,
                        List<AiImage> images, int maxTokens, Map<String, Object> extraBody) {
-        UserConfig cfg = requireConfig(user);
+        GlobalConfig cfg = requireConfig(user);
         List<Map<String, Object>> messages = new ArrayList<>();
         messages.add(message("user", userText, images));
 
@@ -192,14 +192,81 @@ public class AiGatewayClient {
         }
     }
 
-    /** 读取并校验指定用户的 AI 配置（每次调用现读，支持热更新）；缺失抛 AiConfigException */
-    private UserConfig requireConfig(String user) {
-        UserConfig cfg = configStore.get(user == null ? "" : user);
+    /**
+     * tool_use 单轮通道（智能支持 M1）：发一次带 tools 定义的请求，原样返回网关完整响应 JSON
+     * （含 content 块数组——tool_use 块为 {type,id,name,input}——与 stop_reason）。
+     *
+     * 与 {@link #chat} 的区别：不做 max_tokens 续写、不提取正文文本，tool_use 循环
+     * （把 tool_result 回传再请求）由上层管理；messages 里的 map 直接作为 Anthropic
+     * messages 数组元素，tool_result 的 user 消息与含 tool_use 的 assistant 消息由上层构造原始 map。
+     *
+     * 复用 postMessages 既有链路（限速/超时/重试/异常分类），tools 仅经 extraBody 并入请求体。
+     *
+     * @param user      触发用户（仅用于配置解析与日志归因）
+     * @param tools     Anthropic 工具定义数组（{name,description,input_schema}），null 视为不带 tools
+     */
+    public JsonNode chatRound(String user, String system,
+                              List<Map<String, Object>> messages,
+                              List<Map<String, Object>> tools, int maxTokens) {
+        return chatRound(user, system, messages, tools, maxTokens, null);
+    }
+
+    /**
+     * tool_use 单轮通道重载（可带附加请求体字段）：与 5 参版行为一致，
+     * extraBody（如 {"thinking":{"type":"enabled","budget_tokens":N}} 封顶思考预算）
+     * 与 tools 一并并入请求体（tools 在前）；extraBody 为 null 且不带 tools 时与 5 参版完全一致。
+     */
+    public JsonNode chatRound(String user, String system,
+                              List<Map<String, Object>> messages,
+                              List<Map<String, Object>> tools, int maxTokens,
+                              Map<String, Object> extraBody) {
+        GlobalConfig cfg = requireConfig(user);
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (tools != null) {
+            body.put("tools", tools);
+        }
+        if (extraBody != null) {
+            body.putAll(extraBody);
+        }
+        return postMessages(cfg, system, messages, maxTokens, body.isEmpty() ? null : body);
+    }
+
+    /**
+     * 读取并校验全局 AI 配置（服务器专用 Key，每次调用现读，支持热更新）；缺失抛 AiConfigException。
+     * user 参数仅用于日志归因（谁触发的调用），不再参与配置解析。
+     */
+    private GlobalConfig requireConfig(String user) {
+        GlobalConfig cfg = globalConfigStore.get();
         if (isBlank(cfg.getAiBaseUrl()) || isBlank(cfg.getAiApiKey()) || isBlank(cfg.getAiModel())) {
             throw new AiConfigException(
-                    "AI 配置不完整：请在「系统管理 → 全局配置」中填写 AI Base URL、API Key 与模型名");
+                    "AI 配置不完整：请联系管理员在「系统管理 → 全局配置」中填写 AI Base URL、API Key 与模型名");
         }
         return cfg;
+    }
+
+    /** 全局 AI 配置是否完整（接口层预检查用，避免白起任务/白落消息） */
+    public boolean isConfigured() {
+        GlobalConfig cfg = globalConfigStore.get();
+        return !isBlank(cfg.getAiBaseUrl()) && !isBlank(cfg.getAiApiKey()) && !isBlank(cfg.getAiModel());
+    }
+
+    /** 全局配置的主模型名（任务落库记 model 字段用） */
+    public String configuredModel() {
+        return globalConfigStore.get().getAiModel();
+    }
+
+    /** 摘要模型覆盖请求体（密集语料场景防思考失控；未配置摘要模型则空 map 不覆盖） */
+    public Map<String, Object> summaryModelBody() {
+        String m = globalConfigStore.get().getAiSummaryModel();
+        return (m == null || m.trim().isEmpty()) ? Collections.<String, Object>emptyMap()
+                : Collections.<String, Object>singletonMap("model", m.trim());
+    }
+
+    /** 聚类模型覆盖请求体（AI 报告相似工单簇批次用；未配置则空 map 不覆盖） */
+    public Map<String, Object> clusterModelBody() {
+        String m = globalConfigStore.get().getAiClusterModel();
+        return (m == null || m.trim().isEmpty()) ? Collections.<String, Object>emptyMap()
+                : Collections.<String, Object>singletonMap("model", m.trim());
     }
 
     /**
@@ -207,13 +274,13 @@ public class AiGatewayClient {
      * 单线路直连：5xx/429 同线路重试；连接层失败与 4xx（如 403 IP 白名单）直接抛出；
      * 密钥无效（401）为配置类错误，直接抛出。
      */
-    private JsonNode postMessages(UserConfig cfg, String system,
+    private JsonNode postMessages(GlobalConfig cfg, String system,
                                   List<Map<String, Object>> messages, int maxTokens) {
         return postMessages(cfg, system, messages, maxTokens, null);
     }
 
     /** 带附加请求体字段的单轮调用（extraBody 为 null 时与基础版一致） */
-    private JsonNode postMessages(UserConfig cfg, String system,
+    private JsonNode postMessages(GlobalConfig cfg, String system,
                                   List<Map<String, Object>> messages, int maxTokens,
                                   Map<String, Object> extraBody) {
         int timeout = of(cfg.getAiTimeoutMs(), DEF_TIMEOUT_MS);
@@ -245,7 +312,7 @@ public class AiGatewayClient {
     }
 
     /** 真正发一次请求；非 2xx 按状态分类抛异常 */
-    private JsonNode doOnce(UserConfig cfg, String url, String system,
+    private JsonNode doOnce(GlobalConfig cfg, String url, String system,
                             List<Map<String, Object>> messages, int maxTokens, int timeout,
                             Map<String, Object> extraBody)
             throws IOException {
@@ -291,7 +358,7 @@ public class AiGatewayClient {
     }
 
     /** 调用间隔限速：距上次调用发起不足间隔则等待 */
-    private void throttle(UserConfig cfg) {
+    private void throttle(GlobalConfig cfg) {
         int interval = of(cfg.getAiCallIntervalMs(), DEF_INTERVAL_MS);
         if (interval <= 0) {
             return;
@@ -369,7 +436,7 @@ public class AiGatewayClient {
      * 失败抛 AiCallException / AiConfigException，调用方决定降级方式。
      */
     public float[][] embedBatch(String user, List<String> texts) {
-        UserConfig cfg = requireConfig(user);
+        GlobalConfig cfg = requireConfig(user);
         String url = trimEnd(cfg.getAiBaseUrl(), '/') + "/v1/embeddings";
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", EMBEDDING_MODEL);

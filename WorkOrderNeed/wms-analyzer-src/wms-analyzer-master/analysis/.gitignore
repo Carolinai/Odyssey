@@ -1,0 +1,22 @@
+# 逐条提问流水：含真实提问原文、用户名、客户项目名，只留在本地，不进版本库
+prod.tsv
+prod.before-refresh.tsv
+ledger.tsv
+snapshot-*.tsv
+current.tsv
+pending.tsv
+
+# 分块与逐条分类的中间结果（内容与上面的流水同源）
+chunks/
+pending-chunks/
+cats/
+
+# 从服务器下载回来的审计日志原件（含客户名与提问原文）
+incoming/
+
+# 提问预览（含问题原文与项目名）
+questions-preview.txt
+
+# Python 缓存
+__pycache__/
+*.pyc

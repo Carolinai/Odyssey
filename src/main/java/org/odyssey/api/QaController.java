@@ -36,17 +36,17 @@ public class QaController {
 
     private final ChatStore chatStore;
     private final QaService qaService;
-    private final UserConfigStore userConfigStore;
+    private final AiGatewayClient ai;
     private final org.odyssey.store.TicketStore ticketStore;
     private final AuthService authService;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public QaController(ChatStore chatStore, QaService qaService,
-                        UserConfigStore userConfigStore,
+                        AiGatewayClient ai,
                         org.odyssey.store.TicketStore ticketStore, AuthService authService) {
         this.chatStore = chatStore;
         this.qaService = qaService;
-        this.userConfigStore = userConfigStore;
+        this.ai = ai;
         this.ticketStore = ticketStore;
         this.authService = authService;
     }
@@ -54,7 +54,7 @@ public class QaController {
     @GetMapping("/sessions")
     public Map<String, Object> listSessions(HttpServletRequest request) {
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("sessions", chatStore.listSessions(authService.currentUser(request)));
+        result.put("sessions", chatStore.listSessions(authService.currentUser(request), "qa"));
         return result;
     }
 
@@ -65,7 +65,7 @@ public class QaController {
         String title = body == null || body.get("title") == null
                 ? null : String.valueOf(body.get("title"));
         long id = chatStore.createSession(user, title == null || title.trim().isEmpty()
-                ? null : title.trim());
+                ? null : title.trim(), "qa");
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
         return result;
@@ -114,13 +114,10 @@ public class QaController {
             result.put("message", "提问内容不能为空");
             return result;
         }
-        org.odyssey.model.UserConfig uc = userConfigStore.get(user);
-        if (uc.getAiBaseUrl() == null || uc.getAiBaseUrl().trim().isEmpty()
-                || uc.getAiApiKey() == null || uc.getAiApiKey().trim().isEmpty()
-                || uc.getAiModel() == null || uc.getAiModel().trim().isEmpty()) {
+        if (!ai.isConfigured()) {
             result.put("answered", false);
             result.put("need_ai_config", true);
-            result.put("message", "您还没有配置 AI：请到「个人中心 → 工单助手配置」填写 AI Base URL、API Key 与模型名");
+            result.put("message", "系统还没有配置 AI：请联系管理员在「系统管理 → 全局配置」中填写 AI 配置（服务器专用 Key，全站共用）");
             return result;
         }
         result.put("answered", true);

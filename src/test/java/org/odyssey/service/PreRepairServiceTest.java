@@ -9,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.odyssey.model.CodeEntry;
 import org.odyssey.model.EnvBlock;
 import org.odyssey.model.Environment;
+import org.odyssey.model.GlobalConfig;
 import org.odyssey.model.GitCompare;
 import org.odyssey.model.GitCommit;
 import org.odyssey.model.GitLabProject;
@@ -86,7 +87,7 @@ class PreRepairServiceTest {
         ones = new FakeOnes();
         TaskExecutor taskExecutor = new TaskExecutor(new TaskStore(jdbc));
         ctx = taskExecutor.new TaskContext(1);
-        AiGatewayClient ai = new AiGatewayClient(new UserConfigStore(tempDir));
+        AiGatewayClient ai = new AiGatewayClient(new GlobalConfigStore(tempDir));
         UserConfigStore userConfigStore = new UserConfigStore(tempDir);
         UserConfig c = new UserConfig();
         c.setOnesCookie("ones-uid=x");
@@ -157,14 +158,14 @@ class PreRepairServiceTest {
         });
         server.start();
 
-        UserConfigStore configStore = new UserConfigStore(tempDir);
-        UserConfig c = configStore.get(TEST_USER);
+        GlobalConfigStore aiConfigStore = new GlobalConfigStore(tempDir);
+        GlobalConfig c = aiConfigStore.get();
         c.setAiBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/");
         c.setAiApiKey("test-key");
         c.setAiModel("glm-test");
         c.setAiCallIntervalMs(0);
         c.setAiMaxRetries(1);
-        configStore.save(TEST_USER, c);
+        aiConfigStore.save(c);
     }
 
     /** Anthropic 格式响应（仅 text 块） */
@@ -450,10 +451,10 @@ class PreRepairServiceTest {
     void 配置摘要模型时生成请求体model被覆盖() throws Exception {
         // 密集语料下 glm 主模型易思考失控（正文为空），生成调用与定位调用一样套摘要模型覆盖
         startGateway("200:" + reply("## 分析\n完成"));
-        UserConfigStore configStore = new UserConfigStore(tempDir);
-        UserConfig c = configStore.get(TEST_USER);
+        GlobalConfigStore aiConfigStore = new GlobalConfigStore(tempDir);
+        GlobalConfig c = aiConfigStore.get();
         c.setAiSummaryModel("doubao-test");
-        configStore.save(TEST_USER, c);
+        aiConfigStore.save(c);
         long id = store.insert("t1", 378800, TEST_USER);
 
         service.run(ctx, TEST_USER, id, null);

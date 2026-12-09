@@ -104,15 +104,14 @@ class PreRepairControllerTest {
                         + " create_time, server_update_stamp, synced_at)"
                         + " VALUES ('tk3', 378802, '打印格式错', 'd', 'done', '已解决',"
                         + " '中', 'c-uuid', '甘李', 1, 1, 1)");
-        // 触发者（AuthedMockMvcConfig 预置账号 tester）配置 AI（指向不存在的地址，任务体结果不影响本断言）
-        org.odyssey.model.UserConfig c = new org.odyssey.model.UserConfig();
+        // AI 已全局化（指向不存在的地址，任务体结果不影响本断言）
+        org.odyssey.model.GlobalConfig c = new org.odyssey.model.GlobalConfig();
         c.setAiBaseUrl("http://127.0.0.1:1/");
         c.setAiApiKey("k");
         c.setAiModel("m");
         c.setAiCallIntervalMs(0);
         c.setAiMaxRetries(1);
-        org.odyssey.store.UserConfigStore userConfigStore = new org.odyssey.store.UserConfigStore(tempDir);
-        userConfigStore.save("tester", c);
+        new org.odyssey.store.GlobalConfigStore(tempDir).save(c);
 
         MvcResult res = mvc.perform(post("/api/tickets/prepair")
                         .contentType("application/json")

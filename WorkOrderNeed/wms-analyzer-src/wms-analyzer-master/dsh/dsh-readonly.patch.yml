@@ -1,0 +1,220 @@
+# 只读覆盖层：把 DeepSeek Harness 内核改造成"只会读、且只能用我们回授的那 8 个工具"。
+#
+# 这是只读的第三层防护（第一层=接口层不存在写接口，第二层=ReadOnlyGuardFilter，
+# 见 README 第五节）。用 `dsh --profile acp --patch <本文件>` 挂上，是优先级最高的一层补丁。
+#
+# 为什么要有这一层：自研内核里"只读"靠的是 ToolService 的工具白名单 —— 模型能看见什么工具由我们决定。
+# 换成 DSH 内核后，工具表由 dsh-base 那棵插件树决定，默认带着 bash / pwsh / 文件读写 / ripgrep 搜盘 /
+# 联网 / 子代理 / 代码执行等一大堆能力。不关掉它们，"只读"就只是提示词里的一句话。
+# 关掉之后，内核的工具表里只剩经 MCP 回授的 mcp__wms__*（8 个只读工具），
+# 再加一个 ask_user_question（只能"问人"，见第八节，能力面为零），
+# 这一层防护从"白名单"变成"内核根本没有别的能力"。
+#
+# 特别要说明的两条：
+#   * tool-fs-search 是直接拿打包好的 ripgrep 搜磁盘的，既绕过项目绑定也绕过 ToolService 的
+#     敏感文件黑名单（id_rsa / *.pem / .env / credentials…），必须关。
+#   * agent-instructions 会把工作目录里的 AGENTS.md 之类文件读进系统提示词 —— 那正是被分析仓库
+#     里的内容，等于把提示词注入的入口敞开。必须关。
+#
+# 行 id 取自 @deepseek-ai/dsh-base/cordis.patch.yml（0.1.7-rc.2）。改这个文件等于改内核的能力面。
+
+# ---------------------------------------------------------------------------
+# 一、沙箱与审批：钉死成只读，且任何"要不要允许"都来问我们
+# ---------------------------------------------------------------------------
+
+# 沙箱模式钉成 read-only（默认是 workspace-write）。workspaceRoot 保持与上游同样的取值。
+- id: sandbox-policy
+  config:
+    mode: read-only
+    workspaceRoot: !!js process.cwd()
+
+# 审批策略钉成 ask：任何需要授权的动作都要问客户端，而客户端的回答是"只允许 mcp__wms__*，
+# 其余一律拒绝"（见 DshAcpClient 的 choosePermissionOption）。上游默认在 danger-full-access 下是 never
+# （不问即允许），这里不留那个口子。
+- id: approval
+  config:
+    policy: ask
+
+# ---------------------------------------------------------------------------
+# 二、执行类：命令、后台任务、代码执行、工作流
+# ---------------------------------------------------------------------------
+- id: tool-bash
+  disabled: true
+
+- id: tool-pwsh
+  disabled: true
+
+- id: tool-jobs
+  disabled: true
+
+# Node 代码执行 + 工作流编排：都等于任意代码执行
+- id: ptc-runtime
+  disabled: true
+
+- id: workflow-ptc
+  disabled: true
+
+- id: tool-workflow
+  disabled: true
+
+# ---------------------------------------------------------------------------
+# 三、文件系统类：读写、搜盘
+# ---------------------------------------------------------------------------
+- id: tool-fs
+  disabled: true
+
+- id: tool-fs-search
+  disabled: true
+
+# ---------------------------------------------------------------------------
+# 四、技能类：技能是磁盘上的一组说明文件，读了就能改变行为
+# ---------------------------------------------------------------------------
+- id: tool-skill
+  disabled: true
+
+- id: skill
+  disabled: true
+
+- id: skill-filesystem
+  disabled: true
+
+- id: skill-badge
+  disabled: true
+
+# ---------------------------------------------------------------------------
+# 五、联网类
+# ---------------------------------------------------------------------------
+- id: tool-web
+  disabled: true
+
+- id: web
+  disabled: true
+
+- id: web-search-deepseek
+  disabled: true
+
+- id: web-fetch-http
+  disabled: true
+
+# 会话遥测外发
+- id: session-telemetry-otel
+  disabled: true
+
+# ---------------------------------------------------------------------------
+# 六、子代理 / 委派：一次提问会裂变成多个带工具的代理，能力面不可控
+# ---------------------------------------------------------------------------
+- id: tool-subagent
+  disabled: true
+
+- id: tool-subagent-control
+  disabled: true
+
+- id: tool-subagent-list-agents
+  disabled: true
+
+- id: tool-subagent-fork
+  disabled: true
+
+- id: subagent
+  disabled: true
+
+- id: subagent-spawn-in-process
+  disabled: true
+
+- id: subagent-fork-in-process
+  disabled: true
+
+# ---------------------------------------------------------------------------
+# 七、目标 / 计划 / 待办：会自己往下跑很多轮，绕过提问的轮次预算
+# ---------------------------------------------------------------------------
+- id: goal
+  disabled: true
+
+- id: goal-round-driver
+  disabled: true
+
+- id: command-goal
+  disabled: true
+
+- id: tool-goal
+  disabled: true
+
+- id: tool-ralph
+  disabled: true
+
+- id: tool-todo
+  disabled: true
+
+- id: plan-mode
+  disabled: true
+
+# ---------------------------------------------------------------------------
+# 八、提示词来源与交互通道
+# ---------------------------------------------------------------------------
+# 会把工作目录里的 AGENTS.md 等文件读进系统提示词（提示词注入入口）
+- id: agent-instructions
+  disabled: true
+
+# 反问用户的通道（决策见 docs/adr/0007-ask-user-over-acp.md）。
+# 这里**从关改成开**：内核的 user-questions seam 保持启用，回答方是我们自己交付的
+# wms-ask-bridge 插件 —— 它把问题转给平台、由人在页面上作答，再把答案还回 seam。
+# 之所以以前关着，是因为 ACP 这条通道上原本没有任何回答方（dsh-acp 明确不做 elicitation，
+# acp profile 也不带 tool-ask-user），开着只会以 NO_PROVIDER 收场；
+# 现在这个理由不成立了，因为回答方由我们提供。
+# **只读边界不变**：ask_user_question 只能"问人"，它不带来改代码、执行命令、
+# 联网、下载、打包里的任何一项 —— 与第六节那些真正危险的工具不是一回事。
+- id: user-questions
+  disabled: false
+
+# 模型侧的 ask_user_question 工具。它在 dsh-web-app 的 preset 里才默认挂上，
+# acp 这条路必须显式插一行；包本身是 @deepseek-ai/dsh 的运行时依赖，两种交付形态里都有。
+# wms-ask-bridge 的名字从 $DSH_HOME/profiles/<profile>/node_modules 解析 ——
+# 由 DshAcpClient 在启动内核前，从本补丁文件旁边的 wms-ask-bridge/ 复制过去（见 materializeAskBridge）；
+# 那个目录缺了（交付只补了本文件、或只拷了 jar）就用 jar 内那份兜底副本，内核不至于起不来。
+# 于是"谁带着这份补丁，谁就带着回答方"依然成立，两处又都出自 dsh/wms-ask-bridge/ 这一个源。
+- insert:
+    - id: tool-ask-user
+      name: '@deepseek-ai/dsh-tool-ask-user'
+
+    - id: wms-ask-bridge
+      name: 'wms-ask-bridge'
+
+# 斜杠命令：我们从不发命令，关掉可以少一个能力面
+- id: commands
+  disabled: true
+
+- id: command-feedback
+  disabled: true
+
+- id: command-compact
+  disabled: true
+
+# 会话标题：我们自己维护会话标题，不需要内核再花一次模型调用
+- id: session-title
+  disabled: true
+
+- id: session-title-llm
+  disabled: true
+
+# ---------------------------------------------------------------------------
+# 九、内核自身配置的写入口
+# ---------------------------------------------------------------------------
+# 会改 DSH 自己的配置文件（工作副本之外，但仍是一个写路径）
+- id: config-editor
+  disabled: true
+
+# 内核自带的插件管理工具（dsh-base 里本来就默认关着，这里显式重申一次）
+- id: tool-plugin-manager
+  disabled: true
+
+# ---------------------------------------------------------------------------
+# 刻意保留的（不要顺手关掉）
+# ---------------------------------------------------------------------------
+# agent-loop / tools / system-prompt：内核本体，关了就没有内核
+# compaction-basic / tool-result-pruner / image-offload / spill-*：上下文压缩与落盘，
+#   正是这次迁移要拿到的能力，且只写 DSH 自己的存储目录
+# session / session-persistence-jsonl / session-projection* / storage*：会话与存储
+# llm / llm-deepseek / llm-pi-ai / credentials / authorization：模型接入与凭据
+# mcp-resources / api-gateway：MCP 与网关
+# timeout-policy / repeat-tool-reminder：工具调用纪律
+# fs-sandbox / fs-observation-policy：沙箱兜底（工具都关了，这里是双保险）

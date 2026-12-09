@@ -39,8 +39,9 @@
     <div class="form-section">
         <h2>工单助手配置（个人）</h2>
         <p class="page-hint">
-            以下配置属于<strong>你个人</strong>：工单同步使用你的 ONES 账号身份拉取数据，AI 能力使用你自己的网关配置；
-            每位使用者各自配置、互不影响（系统级的定时同步开关与频率在<a href="/ticket-sync.html">工单同步页</a>设置）。
+            以下配置属于<strong>你个人</strong>：工单同步使用你的 ONES 账号身份拉取数据，每位使用者各自配置、互不影响。
+            AI 能力已改为<strong>服务器级配置</strong>（服务器专用 Key，全站共用），无需在此配置——
+            如 AI 不可用请联系管理员在<a href="/config.html">全局配置</a>检查；系统级的定时同步开关与频率在<a href="/ticket-sync.html">工单同步页</a>设置。
         </p>
         <div class="form-row">
             <label for="ucfg-ones-cookie">ONES Cookie</label>
@@ -52,64 +53,6 @@
             从已登录 ONES 的浏览器获取（F12 → 网络 → 任意请求 → 请求头里的整段 Cookie），
             <strong>过期后同步会失败</strong>，届时回到本页更新即可。
         </p>
-        <div class="form-row">
-            <label for="ucfg-ai-base-url">AI Base URL</label>
-            <input id="ucfg-ai-base-url" type="text" placeholder="如 http://aikeyhub.gateway.mdzy/api">
-        </div>
-        <div class="form-row">
-            <label for="ucfg-ai-api-key">AI API Key</label>
-            <input id="ucfg-ai-api-key" type="password" autocomplete="new-password" placeholder="网关分配的 API Key">
-            <button class="icon-btn" type="button" data-reveal="ucfg-ai-api-key">显示</button>
-        </div>
-        <p class="page-hint" style="margin-top: -6px;">
-            <strong>Key 申请流程</strong>：① 打开 <a href="http://aikeyhub.gateway.mdzy/portal/keys.php" target="_blank">AIKeyHub 控制台</a>，
-            用域账号登录（需邮箱验证码）；② 点「创建Key」，类型必须选
-            <strong>「系统服务器专用虚拟Key」</strong>；③ 系统名称填 Odyssey，服务器 IP 每行填一个：<code>10.0.106.110</code>（Odyssey 生产服务器），
-            协议选「无限制」；④ 创建后把 <code>akh-</code> 开头的 Key 粘贴到上方「AI API Key」。
-            ⚠️ 普通的「用户虚拟Key」绑定的是你电脑的 IP，Odyssey 服务器调用会被拒绝（403），请勿使用。
-        </p>
-        <div class="form-row">
-            <label for="ucfg-ai-model">AI 模型名</label>
-            <input id="ucfg-ai-model" type="text" placeholder="如 glm-5.3-flash">
-        </div>
-        <div class="form-row">
-            <label for="ucfg-ai-summary-model">摘要模型（可选）</label>
-            <input id="ucfg-ai-summary-model" type="text" placeholder="留空使用上面的 AI 模型名">
-        </div>
-        <p class="page-hint" style="margin-top: -6px;">
-            仅用于工单摘要（报告页「定时摘要」，每日 2:00 自动 + 手动立即生成）；留空则用「AI 模型名」。
-            若摘要失败且失败原因提示「输出预算被 thinking 消耗殆尽」（密集工单列表诱发部分模型无限思考），
-            请把该项填为 <strong>doubao-seed-2.1-lite</strong>（实测该场景可正常输出正文），不影响其他 AI 功能。
-        </p>
-        <div class="form-row">
-            <label for="ucfg-ai-cluster-model">聚类模型（可选）</label>
-            <input id="ucfg-ai-cluster-model" type="text" placeholder="留空使用上面的 AI 模型名">
-        </div>
-        <p class="page-hint" style="margin-top: -6px;">
-            仅用于 AI 报告的「相似工单簇」批次（聚类与二次归并）；留空则用「AI 模型名」。
-            若报告中相似工单簇章节持续为空（后端日志出现「AI 簇输出无 JSON 数组」，
-            与摘要同款思考失控问题），请把该项填为 <strong>doubao-seed-2.1-lite</strong>，不影响其他 AI 功能。
-        </p>
-        <div class="form-row">
-            <label for="ucfg-ai-interval">AI 调用间隔</label>
-            <input id="ucfg-ai-interval" type="number" min="0" step="100" style="flex: 0 0 140px;"
-                   placeholder="默认 1000"> <span style="font-size: 13px; color: #555;">毫秒（批量任务两次调用的最小间隔，限速防打爆网关，0 为不限）</span>
-        </div>
-        <div class="form-row">
-            <label for="ucfg-ai-timeout">AI 调用超时</label>
-            <input id="ucfg-ai-timeout" type="number" min="1000" step="1000" style="flex: 0 0 140px;"
-                   placeholder="默认 180000"> <span style="font-size: 13px; color: #555;">毫秒（单次请求读超时）</span>
-        </div>
-        <div class="form-row">
-            <label for="ucfg-ai-retries">AI 失败重试</label>
-            <input id="ucfg-ai-retries" type="number" min="0" max="10" style="flex: 0 0 140px;"
-                   placeholder="默认 2"> <span style="font-size: 13px; color: #555;">次（仅网络异常/服务端错误重试，密钥无效不重试）</span>
-        </div>
-        <div class="form-row">
-            <label>连通测试</label>
-            <button id="ucfg-ai-test" class="icon-btn" type="button" style="flex: 0 0 auto;">测试 AI 连通</button>
-            <span id="ucfg-ai-test-result" style="font-size: 13px;"></span>
-        </div>
         <div class="form-row">
             <label for="ucfg-insight-auto">经验提炼</label>
             <input id="ucfg-insight-auto" type="checkbox" style="flex: 0 0 auto;">

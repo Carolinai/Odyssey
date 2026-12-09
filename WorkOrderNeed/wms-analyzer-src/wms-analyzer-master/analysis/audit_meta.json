@@ -1,0 +1,14 @@
+{
+ "raw_lines": 2653,
+ "asks": 2570,
+ "types": {
+  "setting": 19,
+  "attachment": 4,
+  "ask_mark": 51,
+  "transcript": 9
+ },
+ "marks": 51,
+ "alerts": 769,
+ "attachments": 353,
+ "files": 44
+}

@@ -2,6 +2,7 @@ package org.odyssey.api;
 
 import org.odyssey.model.UserConfig;
 import org.odyssey.service.AuditService;
+import org.odyssey.service.AiGatewayClient;
 import org.odyssey.service.AuthService;
 import org.odyssey.service.TaskExecutor;
 import org.odyssey.service.TicketReportService;
@@ -35,19 +36,19 @@ public class TicketReportController {
     private final TaskExecutor taskExecutor;
     private final AuthService authService;
     private final AuditService auditService;
-    private final UserConfigStore userConfigStore;
+    private final AiGatewayClient ai;
 
     public TicketReportController(TicketReportService reportService, TicketReportStore reportStore,
                                   org.odyssey.service.TicketSummaryService summaryService,
                                   TaskExecutor taskExecutor, AuthService authService,
-                                  AuditService auditService, UserConfigStore userConfigStore) {
+                                  AuditService auditService, AiGatewayClient ai) {
         this.reportService = reportService;
         this.reportStore = reportStore;
         this.summaryService = summaryService;
         this.taskExecutor = taskExecutor;
         this.authService = authService;
         this.auditService = auditService;
-        this.userConfigStore = userConfigStore;
+        this.ai = ai;
     }
 
     /**
@@ -65,11 +66,10 @@ public class TicketReportController {
         String user = authService.currentUser(request);
         Map<String, Object> result = new LinkedHashMap<>();
 
-        UserConfig cfg = userConfigStore.get(user);
-        if (isBlank(cfg.getAiBaseUrl()) || isBlank(cfg.getAiApiKey()) || isBlank(cfg.getAiModel())) {
+        if (!ai.isConfigured()) {
             result.put("started", false);
             result.put("need_ai_config", true);
-            result.put("message", "您还没有配置 AI：请到「个人中心 → 工单助手配置」填写 AI Base URL、API Key 与模型名");
+            result.put("message", "系统还没有配置 AI：请联系管理员在「系统管理 → 全局配置」中填写 AI 配置（服务器专用 Key，全站共用）");
             return result;
         }
 
@@ -121,11 +121,10 @@ public class TicketReportController {
         String user = authService.currentUser(request);
         Map<String, Object> result = new LinkedHashMap<>();
 
-        UserConfig cfg = userConfigStore.get(user);
-        if (isBlank(cfg.getAiBaseUrl()) || isBlank(cfg.getAiApiKey()) || isBlank(cfg.getAiModel())) {
+        if (!ai.isConfigured()) {
             result.put("started", false);
             result.put("need_ai_config", true);
-            result.put("message", "您还没有配置 AI：请到「个人中心 → 工单助手配置」填写 AI Base URL、API Key 与模型名");
+            result.put("message", "系统还没有配置 AI：请联系管理员在「系统管理 → 全局配置」中填写 AI 配置（服务器专用 Key，全站共用）");
             return result;
         }
 

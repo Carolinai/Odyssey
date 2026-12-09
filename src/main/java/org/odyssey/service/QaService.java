@@ -134,7 +134,7 @@ public class QaService {
         chatStore.insertMessage(sessionId, "user", question, null);
 
         // 1. 检索命中工单
-        List<Map<String, Object>> hits = hitTickets(user, question);
+        List<Map<String, Object>> hits = searchTickets(user, question);
         List<String> refs = new ArrayList<>();
         for (Map<String, Object> t : hits) {
             refs.add(String.valueOf(t.get("uuid")));
@@ -160,7 +160,7 @@ public class QaService {
             // 密集语料下 glm 系主模型易思考失控（输出 token 全耗在思考上、正文为空），
             // 与预修复单生成一致：套摘要模型覆盖 + 空正文守卫，不落空回答
             String md = ai.chat(user, SYSTEM_PROMPT, userText.toString(), images,
-                    CHAT_MAX_TOKENS, extraBodyFor(user));
+                    CHAT_MAX_TOKENS, ai.summaryModelBody());
             if (md == null || md.trim().isEmpty()) {
                 answer = "AI 返回空正文（疑似模型思考失控）。"
                         + "请到「个人中心 → 工单助手配置」把摘要模型设为 doubao-seed-2.1-lite 后重试，或更换主模型";
@@ -187,8 +187,11 @@ public class QaService {
     /**
      * 从问题提取信号并检索命中工单（去重，上限 {@link #MAX_HIT_TICKETS}）：
      * 工单号 → 客户名（环境主键/别名）→ 产品线 → 状态 → 语义（用户个人 AI 配置嵌入）→ 关键词模糊。
+     *
+     * <p>public 供检索工具 {@link org.odyssey.service.tools.TicketSearchTool} 复用
+     * （spec-smart-support-m1）；逻辑与原 private hitTickets 完全一致，仅改名与可见性调整。</p>
      */
-    private List<Map<String, Object>> hitTickets(String user, String question) {
+    public List<Map<String, Object>> searchTickets(String user, String question) {
         Map<String, Map<String, Object>> hits = new LinkedHashMap<>();
 
         // 1) 工单号（#开头或裸数字）
@@ -442,13 +445,6 @@ public class QaService {
             log.warn("懒加载截图失败，降级为无图回答：{}", e.getMessage());
         }
         return result;
-    }
-
-    /** 摘要模型覆盖请求体（与 PreRepairService.extraBodyFor 同款）：ai_summary_model 空则不覆盖 */
-    private Map<String, Object> extraBodyFor(String user) {
-        String m = userConfigStore.get(user).getAiSummaryModel();
-        return (m == null || m.trim().isEmpty()) ? Collections.<String, Object>emptyMap()
-                : Collections.<String, Object>singletonMap("model", m.trim());
     }
 
     private static String truncate(String s, int max) {

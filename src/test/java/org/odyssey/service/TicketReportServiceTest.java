@@ -6,7 +6,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.odyssey.model.GlobalConfig;
 import org.odyssey.model.UserConfig;
+import org.odyssey.store.GlobalConfigStore;
 import org.odyssey.store.TaskStore;
 import org.odyssey.store.TicketReportStore;
 import org.odyssey.store.TicketSchemaInitializer;
@@ -64,19 +66,19 @@ class TicketReportServiceTest {
         reportStore = new TicketReportStore(jdbc);
         TicketStatsStore statsStore = new TicketStatsStore(jdbc);
 
-        // 个人配置指向假网关（限速 0：测试不限速）
-        UserConfigStore configStore = new UserConfigStore(tempDir);
-        UserConfig c = new UserConfig();
+        // 全局 AI 配置指向假网关（限速 0：测试不限速）；个人配置仅承载 ONES Cookie（留空）
+        GlobalConfigStore aiConfigStore = new GlobalConfigStore(tempDir);
+        GlobalConfig c = new GlobalConfig();
         c.setAiBaseUrl("http://127.0.0.1:1/"); // startGateway 里会改成真实端口后重存
         c.setAiApiKey("test-key");
         c.setAiModel("glm-test");
         c.setAiCallIntervalMs(0);
         c.setAiMaxRetries(1);
-        configStore.save(TEST_USER, c);
-        AiGatewayClient ai = new AiGatewayClient(configStore);
+        aiConfigStore.save(c);
+        AiGatewayClient ai = new AiGatewayClient(aiConfigStore);
 
         FakeOnes ones = new FakeOnes();
-        service = new TicketReportService(statsStore, reportStore, ai, configStore,
+        service = new TicketReportService(statsStore, reportStore, ai, new UserConfigStore(tempDir),
                 new TicketImageStore(tempDir, ones), ones);
         // TaskContext 仅用于进度上报，包级构造；id=1 无对应行时更新是空操作
         TaskExecutor taskExecutor = new TaskExecutor(new TaskStore(jdbc));
@@ -134,28 +136,33 @@ class TicketReportServiceTest {
         });
         server.start();
 
-        // 配置的 Base URL 依赖端口，起完服务后再存一次（带 ONES Cookie）
-        UserConfigStore configStore = new UserConfigStore(tempDir);
-        UserConfig c = new UserConfig();
+        // 配置的 Base URL 依赖端口，起完服务后再存一次；ONES Cookie 仍为个人配置
+        GlobalConfigStore aiConfigStore = new GlobalConfigStore(tempDir);
+        GlobalConfig c = new GlobalConfig();
         c.setAiBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/");
         c.setAiApiKey("test-key");
         c.setAiModel("glm-test");
         c.setAiCallIntervalMs(0);
         c.setAiMaxRetries(1);
-        c.setOnesCookie("ones-uid=x");
-        configStore.save(TEST_USER, c);
+        aiConfigStore.save(c);
+        UserConfigStore configStore = new UserConfigStore(tempDir);
+        UserConfig u = new UserConfig();
+        u.setOnesCookie("ones-uid=x");
+        configStore.save(TEST_USER, u);
     }
 
-    /** 重存不带 ONES Cookie 的配置（Cookie 缺失降级测试用） */
+    /** 重存不带 ONES Cookie 的场景（Cookie 缺失降级测试用）：全局 AI 配置照常，个人 Cookie 留空 */
     private void saveConfigWithoutCookie() {
-        UserConfigStore configStore = new UserConfigStore(tempDir);
-        UserConfig c = new UserConfig();
+        GlobalConfigStore aiConfigStore = new GlobalConfigStore(tempDir);
+        GlobalConfig c = new GlobalConfig();
         c.setAiBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/");
         c.setAiApiKey("test-key");
         c.setAiModel("glm-test");
         c.setAiCallIntervalMs(0);
         c.setAiMaxRetries(1);
-        configStore.save(TEST_USER, c);
+        aiConfigStore.save(c);
+        UserConfigStore configStore = new UserConfigStore(tempDir);
+        configStore.save(TEST_USER, new UserConfig());
     }
 
     /** 假 ONES 客户端：批量附件列表每单恒返回一张 PNG（同 InsightServiceTest 模式） */
@@ -272,16 +279,15 @@ class TicketReportServiceTest {
                 "200:" + reply("[{\"topic\":\"登录类\",\"numbers\":[101,102],\"common\":\"登录异常\"}]"),
                 "200:" + reply("[{\"topic\":\"登录类\",\"numbers\":[101,102],\"common\":\"登录异常\"}]"));
         // 重存配置：聚类模型覆盖为 doubao-test（主模型 glm-test 不变）
-        UserConfigStore configStore = new UserConfigStore(tempDir);
-        UserConfig c = new UserConfig();
+        GlobalConfigStore aiConfigStore = new GlobalConfigStore(tempDir);
+        GlobalConfig c = new GlobalConfig();
         c.setAiBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/");
         c.setAiApiKey("test-key");
         c.setAiModel("glm-test");
         c.setAiCallIntervalMs(0);
         c.setAiMaxRetries(1);
-        c.setOnesCookie("ones-uid=x");
         c.setAiClusterModel("doubao-test");
-        configStore.save(TEST_USER, c);
+        aiConfigStore.save(c);
 
         service.run(ctx, TEST_USER, allFilter(), defaultParams(), false);
 

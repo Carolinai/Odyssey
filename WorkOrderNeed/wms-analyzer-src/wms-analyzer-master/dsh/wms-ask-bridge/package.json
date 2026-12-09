@@ -1,0 +1,12 @@
+{
+  "name": "wms-ask-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "wms-analyzer 的内核侧回答方：接住 DeepSeek Harness 的 user-questions/request，转给平台由人来答",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "license": "UNLICENSED"
+}

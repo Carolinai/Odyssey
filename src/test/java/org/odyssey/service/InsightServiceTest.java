@@ -6,7 +6,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.odyssey.model.GlobalConfig;
 import org.odyssey.model.UserConfig;
+import org.odyssey.store.GlobalConfigStore;
 import org.odyssey.store.InsightStore;
 import org.odyssey.store.TaskStore;
 import org.odyssey.store.TicketSchemaInitializer;
@@ -62,7 +64,7 @@ class InsightServiceTest {
         store = new InsightStore(jdbc);
         FakeOnes ones = new FakeOnes();
         UserConfigStore configStore = new UserConfigStore(tempDir);
-        service = new InsightService(store, new AiGatewayClient(configStore), configStore,
+        service = new InsightService(store, new AiGatewayClient(new GlobalConfigStore(tempDir)), configStore,
                 new TicketImageStore(tempDir, ones), ones);
         TaskExecutor taskExecutor = new TaskExecutor(new TaskStore(jdbc));
         ctx = taskExecutor.new TaskContext(1);
@@ -120,27 +122,33 @@ class InsightServiceTest {
         });
         server.start();
 
-        UserConfigStore configStore = new UserConfigStore(tempDir);
-        UserConfig c = new UserConfig();
+        GlobalConfigStore aiConfigStore = new GlobalConfigStore(tempDir);
+        GlobalConfig c = new GlobalConfig();
         c.setAiBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/");
         c.setAiApiKey("test-key");
         c.setAiModel("glm-test");
         c.setAiCallIntervalMs(0);
         c.setAiMaxRetries(1);
-        c.setOnesCookie("ones-uid=x");
-        configStore.save(TEST_USER, c);
+        aiConfigStore.save(c);
+        // ONES Cookie 仍为个人配置（图片下载链路用）
+        UserConfigStore configStore = new UserConfigStore(tempDir);
+        UserConfig u = new UserConfig();
+        u.setOnesCookie("ones-uid=x");
+        configStore.save(TEST_USER, u);
     }
 
-    /** 保存不带 ONES Cookie 的 AI 配置（Cookie 缺失降级测试用） */
+    /** 保存不带 ONES Cookie 的场景（Cookie 缺失降级测试用）：全局 AI 配置照常，个人 Cookie 留空 */
     private void saveConfigWithoutCookie() throws IOException {
-        UserConfigStore configStore = new UserConfigStore(tempDir);
-        UserConfig c = new UserConfig();
+        GlobalConfigStore aiConfigStore = new GlobalConfigStore(tempDir);
+        GlobalConfig c = new GlobalConfig();
         c.setAiBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/");
         c.setAiApiKey("test-key");
         c.setAiModel("glm-test");
         c.setAiCallIntervalMs(0);
         c.setAiMaxRetries(1);
-        configStore.save(TEST_USER, c);
+        aiConfigStore.save(c);
+        UserConfigStore configStore = new UserConfigStore(tempDir);
+        configStore.save(TEST_USER, new UserConfig());
     }
 
     /** Anthropic 格式响应（仅 text 块），Jackson 序列化避免手工转义 */

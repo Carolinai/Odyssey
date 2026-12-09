@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.odyssey.store.EmbeddingStore;
+import org.odyssey.store.GlobalConfigStore;
 import org.odyssey.store.TicketSchemaInitializer;
 import org.odyssey.store.TicketStore;
 import org.odyssey.store.UserConfigStore;
@@ -35,6 +36,7 @@ class SemanticIndexServiceTest {
     private EmbeddingStore embeddingStore;
     private FakeAi ai;
     private SemanticIndexService service;
+    private GlobalConfigStore globalConfigStore;
 
     /** 捕获嵌入请求的假 AI 网关（每条文本返回可区分的向量 [i, 1]） */
     private static class FakeAi extends AiGatewayClient {
@@ -42,8 +44,8 @@ class SemanticIndexServiceTest {
         RuntimeException fail = null;
         AiConfigException configFail = null;
 
-        FakeAi(UserConfigStore configStore) {
-            super(configStore);
+        FakeAi(GlobalConfigStore globalConfigStore) {
+            super(globalConfigStore);
         }
 
         @Override
@@ -70,8 +72,9 @@ class SemanticIndexServiceTest {
         jdbc = new JdbcTemplate(ds);
         new TicketSchemaInitializer(jdbc).run(null);
         configStore = new UserConfigStore(tempDir);
+        globalConfigStore = new GlobalConfigStore(tempDir);
         embeddingStore = new EmbeddingStore(jdbc);
-        ai = new FakeAi(configStore);
+        ai = new FakeAi(globalConfigStore);
         service = new SemanticIndexService(new TicketStore(jdbc), embeddingStore, ai);
     }
 

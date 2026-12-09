@@ -3,6 +3,7 @@ package org.odyssey.api;
 import org.odyssey.model.GlobalConfig;
 import org.odyssey.model.UserConfig;
 import org.odyssey.service.AuditService;
+import org.odyssey.service.AiGatewayClient;
 import org.odyssey.service.AuthService;
 import org.odyssey.service.PreRepairService;
 import org.odyssey.store.GlobalConfigStore;
@@ -38,19 +39,19 @@ public class PreRepairController {
     private final PreRepairService service;
     private final TicketStore ticketStore;
     private final GlobalConfigStore globalConfigStore;
-    private final UserConfigStore userConfigStore;
+    private final AiGatewayClient ai;
     private final AuthService authService;
     private final AuditService auditService;
 
     public PreRepairController(PreRepairStore store, PreRepairService service,
                                TicketStore ticketStore, GlobalConfigStore globalConfigStore,
-                               UserConfigStore userConfigStore,
+                               AiGatewayClient ai,
                                AuthService authService, AuditService auditService) {
         this.store = store;
         this.service = service;
         this.ticketStore = ticketStore;
         this.globalConfigStore = globalConfigStore;
-        this.userConfigStore = userConfigStore;
+        this.ai = ai;
         this.authService = authService;
         this.auditService = auditService;
     }
@@ -118,13 +119,10 @@ public class PreRepairController {
             result.put("message", "缺少工单参数");
             return result;
         }
-        UserConfig uc = userConfigStore.get(user);
-        if (uc.getAiBaseUrl() == null || uc.getAiBaseUrl().trim().isEmpty()
-                || uc.getAiApiKey() == null || uc.getAiApiKey().trim().isEmpty()
-                || uc.getAiModel() == null || uc.getAiModel().trim().isEmpty()) {
+        if (!ai.isConfigured()) {
             result.put("started", false);
             result.put("need_ai_config", true);
-            result.put("message", "您还没有配置 AI：请到「个人中心 → 工单助手配置」填写 AI Base URL、API Key 与模型名");
+            result.put("message", "系统还没有配置 AI：请联系管理员在「系统管理 → 全局配置」中填写 AI 配置（服务器专用 Key，全站共用）");
             return result;
         }
 

@@ -1,0 +1,10 @@
+target/
+data/
+# 便携内核的组装产物（scripts/make-portable-harness.ps1 生成，约 540 MB，不进仓库）
+harness-dist/
+*.log
+build.log
+.idea/
+*.iml
+.vscode/
+.DS_Store

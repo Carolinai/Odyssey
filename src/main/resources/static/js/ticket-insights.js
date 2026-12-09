@@ -156,7 +156,7 @@ async function extract() {
         return;
     }
     if (!resp.started) {
-        showAlert((resp.message || '无法触发') + (resp.need_ai_config ? '，<a href="/personal.html">去个人中心配置</a>' : ''));
+        showAlert((resp.message || '无法触发') + (resp.need_ai_config ? '，请联系管理员在<a href="/config.html">全局配置</a>检查 AI 配置' : ''));
         return;
     }
     el('insight-extract').disabled = true;

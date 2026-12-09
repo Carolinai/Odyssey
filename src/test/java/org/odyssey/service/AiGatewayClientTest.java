@@ -7,8 +7,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.odyssey.model.UserConfig;
-import org.odyssey.store.UserConfigStore;
+import org.odyssey.model.GlobalConfig;
+import org.odyssey.store.GlobalConfigStore;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -34,7 +34,7 @@ class AiGatewayClientTest {
     Path tempDir;
 
     private HttpServer server;
-    private UserConfigStore configStore;
+    private GlobalConfigStore globalConfigStore;
     private AiGatewayClient client;
     private final AtomicInteger hits = new AtomicInteger();
     /** 假网关捕获的最近一次请求体（JSON），供断言请求构造 */
@@ -45,9 +45,9 @@ class AiGatewayClientTest {
 
     @BeforeEach
     void setUp() {
-        // 个人配置存储是 <dataDir>/users/<user>.yaml 文件，不依赖数据库；临时目录即隔离
-        configStore = new UserConfigStore(tempDir);
-        client = new AiGatewayClient(configStore);
+        // 全局配置存储是 <dataDir>/config.yaml 文件，不依赖数据库；临时目录即隔离
+        globalConfigStore = new GlobalConfigStore(tempDir);
+        client = new AiGatewayClient(globalConfigStore);
     }
 
     @AfterEach
@@ -87,13 +87,13 @@ class AiGatewayClientTest {
         server.createContext("/v1/embeddings", handler); // 语义嵌入端点（issue 27）走同一套应答
         server.start();
 
-        UserConfig c = new UserConfig();
+        GlobalConfig c = new GlobalConfig();
         c.setAiBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/");
         c.setAiApiKey("test-key");
         c.setAiModel("glm-test");
         c.setAiCallIntervalMs(intervalMs);
         c.setAiMaxRetries(2);
-        configStore.save(TEST_USER, c);
+        globalConfigStore.save(c);
     }
 
     /** 模拟网关真实返回：先 thinking 块再 text 块（glm-5.3-flash 实测行为） */

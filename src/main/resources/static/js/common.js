@@ -60,6 +60,7 @@ function toast(message) {
 // 支持两级：组节点带 children（key 以 group- 开头，供图标与展开状态识别），
 // 子项结构与旧版平铺项一致（内置项带 key，自定义项只有 label/url）
 const DEFAULT_MENUS = [
+    { key: 'support', label: '智能支持', url: '/support.html' },
     { key: 'envs', label: '客户列表', url: '/' },
     { key: 'build-info', label: '构建信息', url: '/build-info.html' },
     { key: 'jenkins', label: 'Jenkins 视图', url: '/jenkins.html' },
@@ -82,7 +83,7 @@ const DEFAULT_MENUS = [
 
 const MENU_STORE_KEY = 'odyssey.menus.custom';
 /** 内置菜单版本：结构调整或新增内置菜单项时 +1，落后的个人存档会自动迁移/补入 */
-const MENU_VERSION = 6;
+const MENU_VERSION = 7;
 
 // 把 DEFAULT_MENUS 中个人存档缺失的内置项补入：平铺项追加到末尾，组子项补到对应组 children 末尾。
 // 按 key/url 判重，尊重用户已有的排序与改名；组节点在存档中不存在时不凭空生成（尊重用户已删除整组）
@@ -190,6 +191,15 @@ function loadMenuOverride() {
                     items.splice(items.findIndex(m => m && m.key === 'jenkins'), 0, info);
                 }
             }
+            // v6→v7：智能支持为新增一级菜单，补入（在末尾）后归位到菜单顶部，与 DEFAULT_MENUS 顺序一致
+            const support = items.find(m => m && (m.key === 'support' || m.url === '/support.html'));
+            if (support) {
+                const cur = items.indexOf(support);
+                if (cur > 0) {
+                    items.splice(cur, 1);
+                    items.unshift(support);
+                }
+            }
             saveMenuOverride(items); // 以当前版本重新存档
         }
         return items;
@@ -213,6 +223,7 @@ function currentMenus() {
 
 // 内置菜单图标（细线 SVG，颜色随菜单文字）；自定义菜单项统一用链环图标
 const MENU_ICONS = {
+    support: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
     envs: '<path d="M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     jenkins: '<circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="8"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
     decrypt: '<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>',

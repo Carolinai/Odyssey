@@ -2,6 +2,7 @@ package org.odyssey.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.odyssey.model.GitBlobHit;
 import org.odyssey.model.GitCompare;
 import org.odyssey.model.GitCommit;
 import org.odyssey.model.GitFileDiff;
@@ -169,6 +170,38 @@ public class GitLabClient {
         return result;
     }
 
+    /**
+     * 全局代码搜索（高级搜索 scope=blobs，需要 GitLab 开启 Elasticsearch/高级搜索），
+     * 智能支持 GitLab 代码工具（spec-smart-support-m1 Task 8）用。
+     *
+     * @param projectIdOrPath GitLab 项目 id 或 path_with_namespace
+     * @param query           搜索关键字
+     * @param max             返回条数上限（>50 收敛为 50，GitLab blobs 搜索单页约定上限）
+     */
+    public List<GitBlobHit> searchCode(String projectIdOrPath, String query, int max) throws IOException {
+        GlobalConfig cfg = requireConfig();
+        int limit = Math.min(Math.max(max, 1), 50);
+        List<GitBlobHit> result = new ArrayList<>();
+        for (int page = 1; result.size() < limit; page++) {
+            String url = api(cfg, "/api/v4/projects/" + encode(projectIdOrPath)
+                    + "/search?scope=blobs&search=" + encode(query)
+                    + "&per_page=" + limit + "&page=" + page);
+            List<GitBlobHit> batch = parseBlobHits(getJson(cfg, url));
+            if (batch.isEmpty()) {
+                break; // 翻到末页之后
+            }
+            result.addAll(batch);
+            if (batch.size() < limit) {
+                break; // 本批不足一整页，说明已到末页，不必再翻
+            }
+        }
+        if (result.size() > limit) {
+            result = result.subList(0, limit);
+        }
+        log.info("GitLab 代码搜索：project={} query={} 共 {} 条", projectIdOrPath, query, result.size());
+        return result;
+    }
+
     // ---- 仓库解析 ----
 
     private Optional<GitLabProject> fetchProjectByPath(GlobalConfig cfg, String path) throws IOException {
@@ -270,6 +303,21 @@ public class GitLabClient {
             f.setNewPath(d.path("new_path").asText(null));
             f.setDiff(d.path("diff").asText(null));
             list.add(f);
+        }
+        return list;
+    }
+
+    /**
+     * blobs 搜索结果解析（包级可见，供单元测试喂实测样例 JSON）。
+     * GitLab blobs scope 每条含 basename/data/path/startline/ref/project_id，行文本在 data 字段。
+     */
+    static List<GitBlobHit> parseBlobHits(JsonNode node) {
+        List<GitBlobHit> list = new ArrayList<>();
+        for (JsonNode n : node) {
+            GitBlobHit h = new GitBlobHit();
+            h.setPath(n.path("path").asText(null));
+            h.setLineText(n.path("data").asText(""));
+            list.add(h);
         }
         return list;
     }

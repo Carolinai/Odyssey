@@ -1,7 +1,7 @@
-// 全局配置页：编辑「远程方式 → 唤起链接」映射与 GitLab 配置（系统级，全站共享），
-// 整体保存到服务端（全站共享）
+// 全局配置页：编辑「远程方式 → 唤起链接」映射、GitLab 与 AI（服务器专用 Key）配置
+// （系统级，全站共享），整体保存到服务端（全站共享）
 // 保存以页面当前内容为准全量覆盖；行编辑不实时写回 state，收集发生在保存时
-// 工单助手相关配置（ONES Cookie / AI）为个人配置，见个人中心页
+// 工单助手个人配置（ONES Cookie / 经验提炼开关）见个人中心页
 
 const listBox = document.getElementById('launcher-list');
 const mappingBox = document.getElementById('gitlab-mapping-list');
@@ -110,7 +110,15 @@ async function doSave() {
         gitlab_base_url: document.getElementById('gitlab-base-url').value.trim(),
         gitlab_api_token: document.getElementById('gitlab-api-token').value.trim(),
         gitlab_project_mapping: collectRows(mappingBox),
-        pre_repair_auto_enabled: document.getElementById('prepair-auto').checked
+        pre_repair_auto_enabled: document.getElementById('prepair-auto').checked,
+        ai_base_url: document.getElementById('ai-base-url').value.trim(),
+        ai_api_key: document.getElementById('ai-api-key').value.trim(),
+        ai_model: document.getElementById('ai-model').value.trim(),
+        ai_summary_model: document.getElementById('ai-summary-model').value.trim(),
+        ai_cluster_model: document.getElementById('ai-cluster-model').value.trim(),
+        ai_call_interval_ms: numOrNull('ai-interval'),
+        ai_timeout_ms: numOrNull('ai-timeout'),
+        ai_max_retries: numOrNull('ai-retries')
     });
     const saved = await api('/api/config', {
         method: 'PUT',
@@ -120,8 +128,40 @@ async function doSave() {
     currentConfig = saved;
     renderRows(saved.launchers); // 服务端归一化后重渲染（清掉空行）
     renderMappingRows(saved.gitlab_project_mapping);
+    renderAiFields(saved);
     return true;
 }
+
+// 数字项收集：留空提交 null（走服务端默认值）
+function numOrNull(id) {
+    const raw = document.getElementById(id).value.trim();
+    return raw === '' ? null : Number(raw);
+}
+
+// 把服务端归一化后的 AI 字段回填页面（password 型 Key 保留已填内容，避免显示 null）
+function renderAiFields(config) {
+    document.getElementById('ai-base-url').value = config.ai_base_url || '';
+    document.getElementById('ai-model').value = config.ai_model || '';
+    document.getElementById('ai-summary-model').value = config.ai_summary_model || '';
+    document.getElementById('ai-cluster-model').value = config.ai_cluster_model || '';
+    document.getElementById('ai-interval').value = config.ai_call_interval_ms == null ? '' : config.ai_call_interval_ms;
+    document.getElementById('ai-timeout').value = config.ai_timeout_ms == null ? '' : config.ai_timeout_ms;
+    document.getElementById('ai-retries').value = config.ai_max_retries == null ? '' : config.ai_max_retries;
+    // Key 仅在用户清空时回填（保存后归一化值与输入一致，一般无需动）
+    if (document.getElementById('ai-api-key').value.trim() === '') {
+        document.getElementById('ai-api-key').value = config.ai_api_key || '';
+    }
+}
+
+// 密码类输入框的显示/隐藏切换
+document.querySelectorAll('button[data-reveal]').forEach(btn => {
+    btn.addEventListener('click', () => {
+        const input = document.getElementById(btn.dataset.reveal);
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        btn.textContent = show ? '隐藏' : '显示';
+    });
+});
 
 document.getElementById('save-config').addEventListener('click', async () => {
     try {
@@ -148,6 +188,22 @@ document.getElementById('gitlab-test').addEventListener('click', async () => {
     }
 });
 
+// 测试 AI 连通：先保存（接口测的是已保存的全局配置），再调测试接口
+document.getElementById('ai-test').addEventListener('click', async () => {
+    const resultBox = document.getElementById('ai-test-result');
+    resultBox.textContent = '测试中…';
+    try {
+        if (!(await doSave())) {
+            resultBox.textContent = '';
+            return;
+        }
+        const result = await api('/api/config/ai/test', { method: 'POST' });
+        resultBox.textContent = result.message || (result.ok ? '连通正常' : '不可用');
+    } catch (e) {
+        resultBox.textContent = '测试失败：' + e.message;
+    }
+});
+
 loadGlobalConfig().then(config => {
     currentConfig = config || {};
     renderRows(config.launchers);
@@ -155,4 +211,5 @@ loadGlobalConfig().then(config => {
     document.getElementById('gitlab-base-url').value = config.gitlab_base_url || '';
     document.getElementById('gitlab-api-token').value = config.gitlab_api_token || '';
     document.getElementById('prepair-auto').checked = !!config.pre_repair_auto_enabled;
+    renderAiFields(config);
 });

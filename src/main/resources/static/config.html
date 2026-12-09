@@ -116,8 +116,49 @@ Write-Output '注册完成'</pre>
         </div>
     </div>
 
+    <div class="form-section">
+        <h2>AI（服务器专用 Key，全站共用）</h2>
+        <p class="page-hint">
+            全站所有 AI 能力（问答、经验提炼、AI 报告、预修复单、定时摘要、语义检索等）统一走这份服务器级配置，
+            <strong>个人无需再配置 AI</strong>；消耗额度为服务器专用 Key 的额度。<br>
+            Base URL 如 <code>http://aikeyhub.gateway.mdzy/api</code>。Key 申请：在
+            <a href="http://aikeyhub.gateway.mdzy/portal/keys.php" target="_blank">AIKeyHub 控制台</a>创建
+            <strong>「系统服务器专用虚拟Key」</strong>（系统名称 Odyssey，服务器 IP 填 <code>10.0.106.110</code>，协议选「无限制」）；
+            ⚠️ 普通「用户虚拟Key」绑定的是创建人电脑 IP，服务器调用会被拒绝（403），请勿使用。
+        </p>
+        <div class="form-row">
+            <input id="ai-base-url" style="width:420px" placeholder="AI Base URL，如：http://aikeyhub.gateway.mdzy/api">
+        </div>
+        <div class="form-row">
+            <input id="ai-api-key" type="password" style="width:420px" placeholder="AI API Key（akh- 开头的服务器专用 Key）">
+            <button class="icon-btn" type="button" data-reveal="ai-api-key">显示</button>
+        </div>
+        <div class="form-row">
+            <input id="ai-model" style="width:420px" placeholder="AI 模型名，如：glm-5.3-flash">
+        </div>
+        <div class="form-row">
+            <input id="ai-summary-model" style="width:420px" placeholder="摘要模型（可选，留空用主模型；密集语料防思考失控推荐 doubao-seed-2.1-lite）">
+        </div>
+        <div class="form-row">
+            <input id="ai-cluster-model" style="width:420px" placeholder="聚类模型（可选，留空用主模型；AI 报告相似工单簇用）">
+        </div>
+        <div class="form-row">
+            <input id="ai-interval" type="number" min="0" step="100" style="width:420px" placeholder="AI 调用间隔毫秒（默认 1000，批量任务限速防打爆网关，0 为不限）">
+        </div>
+        <div class="form-row">
+            <input id="ai-timeout" type="number" min="1000" step="1000" style="width:420px" placeholder="AI 调用超时毫秒（默认 180000）">
+        </div>
+        <div class="form-row">
+            <input id="ai-retries" type="number" min="0" max="10" style="width:420px" placeholder="AI 失败重试次数（默认 2，密钥无效不重试）">
+        </div>
+        <div class="section-actions">
+            <button id="ai-test" class="btn" type="button">测试 AI 连通</button>
+            <span id="ai-test-result" class="page-hint"></span>
+        </div>
+    </div>
+
     <p class="page-hint">
-        工单助手相关配置（ONES Cookie、AI 等）属于<strong>个人配置</strong>，已移至<a href="/personal.html">个人中心</a>；工单定时同步的开关与频率在<a href="/ticket-sync.html">工单同步页</a>设置。
+        工单助手相关配置（ONES Cookie、经验提炼开关）属于<strong>个人配置</strong>，见<a href="/personal.html">个人中心</a>；工单定时同步的开关与频率在<a href="/ticket-sync.html">工单同步页</a>设置。
     </p>
 
     <div class="action-bar">

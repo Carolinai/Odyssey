@@ -12,6 +12,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -276,5 +277,196 @@ public class JenkinsService {
                 .replace("&gt;", ">")
                 .replace("&quot;", "\"")
                 .replace("&#39;", "'");
+    }
+
+    // ================== 智能支持 Jenkins 查询（spec-smart-support-m1 Task 9） ==================
+    //
+    // 与上面 Groovy 脚本通道不同，本节走 Jenkins 标准 REST JSON 接口：
+    // GET 请求不需要 crumb，仅 Basic Auth。credential 参数为「用户名:API Token/密码」
+    // 组合串（工具层用提问用户名 + 会话凭据拼出），解析方法为包级可见静态方法供单测。
+
+    /** 任务列表接口一次最多拉取的任务数 */
+    private static final int JOBS_FETCH_MAX = 200;
+    /** 构建列表接口一次最多拉取的构建数 */
+    private static final int BUILDS_FETCH_MAX = 20;
+    /** 构建时间戳格式化（本地时区，秒级 ISO-8601，如 2026-12-08T10:30:00） */
+    private static final java.time.format.DateTimeFormatter BUILD_TIME_FMT =
+            java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME;
+
+    /**
+     * 列出 Jenkins 任务名：GET {base}/api/json?tree=jobs[name]{0,200}，
+     * 客户端按 keyword 过滤（大小写不敏感，任务名 contains），max 收敛到 [1,30]。
+     * 失败以 IllegalStateException 抛中文消息（「Jenkins 未配置」「Jenkins 认证失败…」等），
+     * 由工具层转友好文本返回，不向模型抛出。
+     */
+    public List<String> listJobs(String credential, String keyword, int max) {
+        if (getBaseUrl().isEmpty()) {
+            throw new IllegalStateException("Jenkins 未配置");
+        }
+        int limit = Math.max(1, Math.min(30, max));
+        String json = forAnyBase(base -> httpGet(
+                base + "/api/json?tree=jobs[name]{0," + JOBS_FETCH_MAX + "}", credential));
+        List<String> names;
+        try {
+            names = parseJobsJson(json);
+        } catch (Exception e) {
+            throw new IllegalStateException("Jenkins 任务列表解析失败：" + e.getMessage(), e);
+        }
+        // 客户端过滤：keyword 大小写不敏感 contains
+        String kw = keyword == null ? "" : keyword.trim().toLowerCase();
+        List<String> result = new ArrayList<>();
+        for (String name : names) {
+            if (kw.isEmpty() || name.toLowerCase().contains(kw)) {
+                result.add(name);
+                if (result.size() >= limit) {
+                    break;
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 列出任务最近构建：GET {base}/job/{job}/api/json?tree=builds[number,building,result,timestamp]{0,20}，
+     * 输出行格式「#号 构建中/结果 ISO本地时间」。失败以 IllegalStateException 抛中文消息。
+     */
+    public List<String> listBuilds(String credential, String job, int max) {
+        if (job == null || job.trim().isEmpty()) {
+            throw new IllegalStateException("参数错误：job 不能为空");
+        }
+        if (getBaseUrl().isEmpty()) {
+            throw new IllegalStateException("Jenkins 未配置");
+        }
+        int limit = Math.max(1, Math.min(BUILDS_FETCH_MAX, max));
+        String json = forAnyBase(base -> httpGet(
+                base + "/job/" + jobPath(job) + "/api/json?tree=builds[number,building,result,timestamp]{0,"
+                        + BUILDS_FETCH_MAX + "}", credential));
+        List<String> lines;
+        try {
+            lines = parseBuildsJson(json);
+        } catch (Exception e) {
+            throw new IllegalStateException("Jenkins 构建列表解析失败：" + e.getMessage(), e);
+        }
+        return lines.size() > limit ? lines.subList(0, limit) : lines;
+    }
+
+    /**
+     * 读取构建控制台日志末尾：GET {base}/job/{job}/{build}/consoleText，
+     * 只返回末尾 tailLines 行（收敛到 [1,500]，缺省 200），
+     * 头部注明「（仅末尾 N 行，全文 XX 行）」。任何失败均返回友好中文文本，不抛出。
+     */
+    public String consoleText(String credential, String job, int build, int tailLines) {
+        try {
+            if (job == null || job.trim().isEmpty()) {
+                return "参数错误：job 不能为空";
+            }
+            int tail = tailLines <= 0 ? 200 : Math.max(1, Math.min(500, tailLines));
+            String text = forAnyBase(base -> httpGet(
+                    base + "/job/" + jobPath(job) + "/" + build + "/consoleText", credential));
+            return tailConsole(text, tail);
+        } catch (IllegalStateException e) {
+            // HTTP 状态/配置类错误：消息本身已是友好中文文案
+            return e.getMessage();
+        } catch (Exception e) {
+            return "Jenkins 调用失败：" + (e.getMessage() == null ? e.toString() : e.getMessage());
+        }
+    }
+
+    /** 解析 /api/json?tree=jobs[name] 响应，返回任务名列表（包级可见供单测） */
+    static List<String> parseJobsJson(String json) throws Exception {
+        List<String> names = new ArrayList<>();
+        JsonNode jobs = new ObjectMapper().readTree(json).path("jobs");
+        for (JsonNode job : jobs) {
+            names.add(job.path("name").asText(""));
+        }
+        return names;
+    }
+
+    /** 解析构建列表 JSON，输出「#号 构建中/结果 ISO本地时间」行（包级可见供单测） */
+    static List<String> parseBuildsJson(String json) throws Exception {
+        List<String> lines = new ArrayList<>();
+        JsonNode builds = new ObjectMapper().readTree(json).path("builds");
+        for (JsonNode b : builds) {
+            StringBuilder sb = new StringBuilder("#").append(b.path("number").asInt(0)).append(' ');
+            if (b.path("building").asBoolean(false)) {
+                sb.append("构建中");
+            } else {
+                String result = b.path("result").asText("");
+                sb.append(result.isEmpty() ? "-" : result);
+            }
+            long ts = b.path("timestamp").asLong(0);
+            if (ts > 0) {
+                // 毫秒时间戳 → 本地时区 ISO 时间（截到秒，避免毫秒小数干扰阅读）
+                String iso = BUILD_TIME_FMT.format(java.time.Instant.ofEpochMilli(ts)
+                        .atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()
+                        .truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
+                sb.append(' ').append(iso);
+            }
+            lines.add(sb.toString());
+        }
+        return lines;
+    }
+
+    /** 控制台日志尾行截取：全文不足 n 行时全量返回，否则头部注明「（仅末尾 n 行，全文 XX 行）」（包级可见供单测） */
+    static String tailConsole(String text, int n) {
+        List<String> lines = new ArrayList<>(Arrays.asList(
+                (text == null ? "" : text).split("\r?\n")));
+        // readStream 每行补 '\n'，split 会多出一个尾部空串，去掉
+        while (!lines.isEmpty() && lines.get(lines.size() - 1).trim().isEmpty()) {
+            lines.remove(lines.size() - 1);
+        }
+        int total = lines.size();
+        if (total <= n) {
+            return "（全文共 " + total + " 行）\n" + String.join("\n", lines);
+        }
+        StringBuilder sb = new StringBuilder("（仅末尾 ").append(n).append(" 行，全文 ").append(total).append(" 行）");
+        for (int i = total - n; i < total; i++) {
+            sb.append('\n').append(lines.get(i));
+        }
+        return sb.toString();
+    }
+
+    /** job 参数转 URL 路径：按 '/' 分段逐段编码，兼容文件夹任务（如 folder/job） */
+    private static String jobPath(String job) {
+        StringBuilder sb = new StringBuilder();
+        for (String seg : job.trim().split("/")) {
+            if (seg.isEmpty()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append('/');
+            }
+            try {
+                sb.append(java.net.URLEncoder.encode(seg, "UTF-8"));
+            } catch (java.io.UnsupportedEncodingException e) {
+                sb.append(seg); // UTF-8 恒可用，理论不到达
+            }
+        }
+        return sb.toString();
+    }
+
+    /** GET Jenkins REST 接口（credential 为「用户名:凭据」组合串的 Basic Auth），非 200 抛中文 IllegalStateException */
+    private String httpGet(String url, String credential) throws Exception {
+        int colon = credential == null ? -1 : credential.indexOf(':');
+        String username = colon >= 0 ? credential.substring(0, colon) : "";
+        String secret = colon >= 0 ? credential.substring(colon + 1) : "";
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(CONNECT_TIMEOUT);
+        conn.setReadTimeout(READ_TIMEOUT);
+        conn.setRequestProperty("Authorization", basicAuth(username, secret));
+
+        int status = conn.getResponseCode();
+        String body = readStream(status < 400 ? conn.getInputStream() : conn.getErrorStream());
+        if (status == 401 || status == 403) {
+            throw new IllegalStateException("Jenkins 认证失败（HTTP " + status + "），请检查账号凭据");
+        }
+        if (status == 404) {
+            throw new IllegalStateException("任务不存在（HTTP 404），请确认任务名与构建号");
+        }
+        if (status != 200) {
+            throw new IllegalStateException("Jenkins 请求失败（HTTP " + status + "）");
+        }
+        return body;
     }
 }

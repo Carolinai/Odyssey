@@ -4,8 +4,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.odyssey.model.Environment;
+import org.odyssey.model.GlobalConfig;
 import org.odyssey.store.ChatStore;
 import org.odyssey.store.EnvironmentStore;
+import org.odyssey.store.GlobalConfigStore;
 import org.odyssey.store.InsightStore;
 import org.odyssey.store.TicketSchemaInitializer;
 import org.odyssey.store.TicketStore;
@@ -37,6 +39,7 @@ class QaServiceTest {
     private JdbcTemplate jdbc;
     private ChatStore chatStore;
     private UserConfigStore userConfigStore;
+    private GlobalConfigStore globalConfigStore;
     private FakeAi ai;
 
     /** 捕获提示词的假 AI 网关 */
@@ -53,8 +56,8 @@ class QaServiceTest {
         /** 置为空串/空白时 chat 返回空正文（模拟思考失控） */
         boolean emptyAnswer = false;
 
-        FakeAi(UserConfigStore configStore) {
-            super(configStore);
+        FakeAi(GlobalConfigStore globalConfigStore) {
+            super(globalConfigStore);
         }
 
         @Override
@@ -84,7 +87,7 @@ class QaServiceTest {
     }
 
     private QaService newService() {
-        ai = new FakeAi(userConfigStore);
+        ai = new FakeAi(globalConfigStore);
         return new QaService(chatStore, new TicketStore(jdbc),
                 new EnvironmentStore(tempDir.resolve("envs")), new InsightStore(jdbc),
                 ai, userConfigStore,
@@ -100,6 +103,7 @@ class QaServiceTest {
         new TicketSchemaInitializer(jdbc).run(null);
         chatStore = new ChatStore(jdbc);
         userConfigStore = new UserConfigStore(tempDir);
+        globalConfigStore = new GlobalConfigStore(tempDir);
     }
 
     /** 插入一张测试工单（含可选评论） */
@@ -311,10 +315,10 @@ class QaServiceTest {
 
     @Test
     void 摘要模型覆盖透传到网关调用() {
-        // 用户配置摘要模型后，生成调用应带上 model 覆盖（glm 思考失控的老问题）
-        org.odyssey.model.UserConfig cfg = userConfigStore.get(USER);
+        // 全局配置摘要模型后，生成调用应带上 model 覆盖（glm 思考失控的老问题）
+        GlobalConfig cfg = globalConfigStore.get();
         cfg.setAiSummaryModel("doubao-seed-2.1-lite");
-        userConfigStore.save(USER, cfg);
+        globalConfigStore.save(cfg);
 
         QaService service = newService();
         long s = chatStore.createSession(USER, null);

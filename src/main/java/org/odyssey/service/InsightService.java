@@ -100,7 +100,7 @@ public class InsightService {
     /** 提炼循环：逐张吃图/组语料/调 AI/落库，单张失败不中断；返回成功条数 */
     private int extractAll(TaskExecutor.TaskContext ctx, String user,
                            List<Map<String, Object>> tickets) {
-        String model = configStore.get(user).getAiModel();
+        String model = ai.configuredModel();
         if (tickets.isEmpty()) {
             log.info("经验提炼：没有待提炼的已解决工单（user={}）", user);
             return 0;

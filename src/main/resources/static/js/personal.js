@@ -1,5 +1,6 @@
-// 个人中心：展示当前登录用户信息 + 工单助手个人配置（ONES Cookie / AI / 经验提炼开关）
+// 个人中心：展示当前登录用户信息 + 工单助手个人配置（ONES Cookie / 经验提炼开关）
 // 配置按当前登录用户隔离，保存以页面当前内容为准全量覆盖
+// AI 配置已全局化（服务器专用 Key，见全局配置页），个人配置不再包含 AI 项
 
 let currentUsername = '';
 
@@ -12,27 +13,12 @@ api('/api/auth/me').then(r => {
 // ---- 工单助手配置（个人） ----
 // 文本项 id ↔ 配置 JSON 字段（服务端 SnakeCase 命名）
 const textFields = [
-    { id: 'ucfg-ones-cookie', key: 'ones_cookie' },
-    { id: 'ucfg-ai-base-url', key: 'ai_base_url' },
-    { id: 'ucfg-ai-api-key',  key: 'ai_api_key' },
-    { id: 'ucfg-ai-model',    key: 'ai_model' },
-    { id: 'ucfg-ai-summary-model', key: 'ai_summary_model' },
-    { id: 'ucfg-ai-cluster-model', key: 'ai_cluster_model' }
-];
-
-// AI 调用参数（数字项，可留空走服务端默认值）
-const numberFields = [
-    { id: 'ucfg-ai-interval', key: 'ai_call_interval_ms' },
-    { id: 'ucfg-ai-timeout',  key: 'ai_timeout_ms' },
-    { id: 'ucfg-ai-retries',  key: 'ai_max_retries' }
+    { id: 'ucfg-ones-cookie', key: 'ones_cookie' }
 ];
 
 function renderUserConfig(config) {
     textFields.forEach(f => {
         document.getElementById(f.id).value = config[f.key] || '';
-    });
-    numberFields.forEach(f => {
-        document.getElementById(f.id).value = config[f.key] == null ? '' : config[f.key];
     });
     document.getElementById('ucfg-insight-auto').checked = config.insight_auto_enabled === true;
 }
@@ -47,44 +33,11 @@ document.querySelectorAll('button[data-reveal]').forEach(btn => {
     });
 });
 
-// AI 连通性测试：把页面当前 AI 三项发给服务端发一次最小请求（留空项按已保存配置计）
-const aiTestBtn = document.getElementById('ucfg-ai-test');
-const aiTestResult = document.getElementById('ucfg-ai-test-result');
-aiTestBtn.addEventListener('click', async () => {
-    aiTestBtn.disabled = true;
-    aiTestBtn.textContent = '测试中…';
-    aiTestResult.textContent = '';
-    try {
-        const res = await api('/api/user-config/ai-test', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                ai_base_url: document.getElementById('ucfg-ai-base-url').value.trim(),
-                ai_api_key: document.getElementById('ucfg-ai-api-key').value.trim(),
-                ai_model: document.getElementById('ucfg-ai-model').value.trim()
-            })
-        });
-        aiTestResult.textContent = res.message || (res.ok ? '连通正常' : '不可用');
-        aiTestResult.style.color = res.ok ? '#1a7f37' : '#c0392b';
-        if (res.ok) toast('AI 连通正常');
-    } catch (e) {
-        aiTestResult.textContent = '测试请求失败：' + e.message;
-        aiTestResult.style.color = '#c0392b';
-    } finally {
-        aiTestBtn.disabled = false;
-        aiTestBtn.textContent = '测试 AI 连通';
-    }
-});
-
-// 保存：整体覆盖当前用户的个人配置；数字项留空提交 null（走服务端默认值）
+// 保存：整体覆盖当前用户的个人配置（AI 字段不提交，服务端归一化后清空旧个人 AI 残留）
 document.getElementById('save-personal-config').addEventListener('click', async () => {
     const body = {};
     textFields.forEach(f => {
         body[f.key] = document.getElementById(f.id).value.trim();
-    });
-    numberFields.forEach(f => {
-        const raw = document.getElementById(f.id).value.trim();
-        body[f.key] = raw === '' ? null : Number(raw);
     });
     body.insight_auto_enabled = document.getElementById('ucfg-insight-auto').checked;
     try {

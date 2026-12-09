@@ -565,11 +565,9 @@ public class PreRepairService {
         return files;
     }
 
-    /** 摘要模型覆盖请求体（与 TicketReportService.extraBodyFor 同款）：ai_summary_model 空则不覆盖 */
+    /** 摘要模型覆盖请求体：取全局 AI 配置的摘要模型（ai.summaryModelBody，未配置则不覆盖） */
     private Map<String, Object> extraBodyFor(String user) {
-        String m = userConfigStore.get(user).getAiSummaryModel();
-        return (m == null || m.trim().isEmpty()) ? Collections.<String, Object>emptyMap()
-                : Collections.<String, Object>singletonMap("model", m.trim());
+        return ai.summaryModelBody();
     }
 
     /** 按行数截断（定点读代码/REPOWIKI 的体积保护） */

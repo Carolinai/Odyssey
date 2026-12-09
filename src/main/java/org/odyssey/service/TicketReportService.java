@@ -346,11 +346,7 @@ public class TicketReportService {
      * （thinking 吃满 max_tokens、正文为空），配置聚类模型后切可用模型；留空回落主模型。
      */
     private Map<String, Object> extraBodyFor(String user) {
-        String model = configStore.get(user).getAiClusterModel();
-        if (model == null || model.trim().isEmpty()) {
-            return Collections.emptyMap();
-        }
-        return Collections.singletonMap("model", model.trim());
+        return ai.clusterModelBody();
     }
 
     /** 相似工单簇：分批聚类（每批一次 AI 调用）→ 簇间二次归并（一次调用） */

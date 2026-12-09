@@ -10,8 +10,9 @@ import java.util.Map;
 /**
  * 全局配置（服务级，全站共享）：包含「远程方式 → 唤起链接」映射
  * （如 向日葵 → sunlogin://，唤起走自定义 URL 协议，由访问者本机的
- * 协议注册唤起对应应用，与服务部署位置无关），以及工单定时同步的
- * 开关与频率（同步使用的 ONES Cookie、AI 配置为个人配置，见 UserConfig）。
+ * 协议注册唤起对应应用，与服务部署位置无关）、工单定时同步的开关与频率、
+ * GitLab（预修复单）与 AI 网关（服务器专用 Key，全站所有 AI 调用统一走此配置，
+ * 不再按个人配置，见 AiGatewayClient）。
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -19,6 +20,35 @@ public class GlobalConfig {
 
     /** 远程方式名 → 唤起链接（URL 协议，如 sunlogin://）；用 LinkedHashMap 保持配置顺序 */
     private Map<String, String> launchers = new LinkedHashMap<>();
+
+    // ---- AI 网关（服务器专用 Key，全站共用；由管理员在本页维护） ----
+
+    /** AI 网关地址（如 http://aikeyhub.gateway.mdzy/api） */
+    private String aiBaseUrl;
+
+    /** AI 网关 API Key（服务器专用虚拟 Key，绑定服务器 IP） */
+    private String aiApiKey;
+
+    /** 主模型名（如 glm-5.3-flash） */
+    private String aiModel;
+
+    /** 摘要模型（可选；定时摘要/报告/预修复单/问答生成等密集语料场景的覆盖模型，防思考失控） */
+    private String aiSummaryModel;
+
+    /** 聚类模型（可选；AI 报告相似工单簇批次用） */
+    private String aiClusterModel;
+
+    /** 思考预算 tokens（智能支持 agent 工具轮封顶 glm 思考篇幅防失控；null/小于 1024 = 不启用） */
+    private Integer aiThinkingBudget;
+
+    /** AI 调用间隔毫秒（批量任务限速防打爆网关；null 走默认 1000） */
+    private Integer aiCallIntervalMs;
+
+    /** 单次请求读超时毫秒（null 走默认 180000） */
+    private Integer aiTimeoutMs;
+
+    /** 失败重试次数（null 走默认 2） */
+    private Integer aiMaxRetries;
 
     /** 是否按自定义间隔自动同步工单；null 视为关闭 */
     private Boolean ticketAutoSyncEnabled;
@@ -92,5 +122,77 @@ public class GlobalConfig {
 
     public void setPreRepairAutoEnabled(Boolean preRepairAutoEnabled) {
         this.preRepairAutoEnabled = preRepairAutoEnabled;
+    }
+
+    public String getAiBaseUrl() {
+        return aiBaseUrl;
+    }
+
+    public void setAiBaseUrl(String aiBaseUrl) {
+        this.aiBaseUrl = aiBaseUrl;
+    }
+
+    public String getAiApiKey() {
+        return aiApiKey;
+    }
+
+    public void setAiApiKey(String aiApiKey) {
+        this.aiApiKey = aiApiKey;
+    }
+
+    public String getAiModel() {
+        return aiModel;
+    }
+
+    public void setAiModel(String aiModel) {
+        this.aiModel = aiModel;
+    }
+
+    public String getAiSummaryModel() {
+        return aiSummaryModel;
+    }
+
+    public void setAiSummaryModel(String aiSummaryModel) {
+        this.aiSummaryModel = aiSummaryModel;
+    }
+
+    public String getAiClusterModel() {
+        return aiClusterModel;
+    }
+
+    public Integer getAiThinkingBudget() {
+        return aiThinkingBudget;
+    }
+
+    public void setAiThinkingBudget(Integer aiThinkingBudget) {
+        this.aiThinkingBudget = aiThinkingBudget;
+    }
+
+    public void setAiClusterModel(String aiClusterModel) {
+        this.aiClusterModel = aiClusterModel;
+    }
+
+    public Integer getAiCallIntervalMs() {
+        return aiCallIntervalMs;
+    }
+
+    public void setAiCallIntervalMs(Integer aiCallIntervalMs) {
+        this.aiCallIntervalMs = aiCallIntervalMs;
+    }
+
+    public Integer getAiTimeoutMs() {
+        return aiTimeoutMs;
+    }
+
+    public void setAiTimeoutMs(Integer aiTimeoutMs) {
+        this.aiTimeoutMs = aiTimeoutMs;
+    }
+
+    public Integer getAiMaxRetries() {
+        return aiMaxRetries;
+    }
+
+    public void setAiMaxRetries(Integer aiMaxRetries) {
+        this.aiMaxRetries = aiMaxRetries;
     }
 }

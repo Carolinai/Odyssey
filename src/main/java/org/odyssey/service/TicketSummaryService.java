@@ -75,12 +75,16 @@ public class TicketSummaryService {
         this.taskExecutor = taskExecutor;
     }
 
-    /** 每日 2:00 自动摘要（Asia/Shanghai）；无任何用户配置 AI 时跳过本次 */
+    /** 每日 2:00 自动摘要（Asia/Shanghai）；全局 AI 未配置时跳过本次 */
     @Scheduled(cron = "0 0 2 * * *", zone = "Asia/Shanghai")
     public void scheduledSummary() {
+        if (!ai.isConfigured()) {
+            log.warn("定时摘要跳过：全局 AI 未配置（系统管理 → 全局配置）");
+            return;
+        }
         String user = resolveSummaryUser();
         if (user == null) {
-            log.warn("定时摘要跳过：没有任何用户配置完整 AI（Base URL / API Key / 模型名）");
+            log.warn("定时摘要跳过：没有任何已配置 ONES 的用户可做任务归属");
             return;
         }
         long taskId = submitTask(user, false);
@@ -116,7 +120,7 @@ public class TicketSummaryService {
                     java.util.Collections.emptyList(), CHAT_MAX_TOKENS, extraBodyFor(user));
             if (md.trim().isEmpty()) {
                 throw new IllegalStateException("模型未输出正文（输出预算被 thinking 消耗殆尽）。"
-                        + "请在「个人中心 → 工单助手配置」的摘要模型填 " + RECOMMENDED_SUMMARY_MODEL
+                        + "请在「系统管理 → 全局配置」的摘要模型填 " + RECOMMENDED_SUMMARY_MODEL
                         + " 后重试");
             }
             reportStore.markDone(id, md);
@@ -165,30 +169,21 @@ public class TicketSummaryService {
     }
 
     /**
-     * 摘要请求体附加字段：用户配置了「摘要模型」时覆盖请求体 model（仅摘要用它，
+     * 摘要请求体附加字段：全局配置了「摘要模型」时覆盖请求体 model（仅摘要用它，
      * 不影响问答/分析报告等其他 AI 功能）；未配置返回空 map（请求体保持主模型）。
      */
     private Map<String, Object> extraBodyFor(String user) {
-        String model = userConfigStore.get(user).getAiSummaryModel();
-        if (model == null || model.trim().isEmpty()) {
-            return java.util.Collections.emptyMap();
-        }
-        return java.util.Collections.singletonMap("model", model.trim());
+        return ai.summaryModelBody();
     }
 
-    // ---- AI 用户解析 ----
+    // ---- 摘要归属用户解析 ----
 
-    /** 定时摘要用谁的 AI 配置：任一配置完整（Base URL/Key/模型名）的用户 */
+    /**
+     * 定时摘要记在谁名下（任务审计/触发人展示用）：AI 配置已全局化（服务器专用 Key），
+     * 不再按「谁配了 AI」挑人——任取一个已配置 ONES 的用户做归属；一个都没有则跳过本次摘要。
+     */
     private String resolveSummaryUser() {
-        for (String user : userConfigStore.configuredUsers()) {
-            org.odyssey.model.UserConfig cfg = userConfigStore.get(user);
-            if (cfg.getAiBaseUrl() != null && !cfg.getAiBaseUrl().trim().isEmpty()
-                    && cfg.getAiApiKey() != null && !cfg.getAiApiKey().trim().isEmpty()
-                    && cfg.getAiModel() != null && !cfg.getAiModel().trim().isEmpty()) {
-                return user;
-            }
-        }
-        return null;
+        return userConfigStore.configuredUsers().stream().findFirst().orElse(null);
     }
 
     private String toJson(Map<String, Object> params) {

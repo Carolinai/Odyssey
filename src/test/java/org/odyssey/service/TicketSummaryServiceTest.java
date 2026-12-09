@@ -36,6 +36,7 @@ class TicketSummaryServiceTest {
     private TicketStore ticketStore;
     private TicketReportStore reportStore;
     private UserConfigStore userConfigStore;
+    private GlobalConfigStore globalConfigStore;
     private FakeAi ai;
     private TaskExecutor taskExecutor;
 
@@ -43,17 +44,17 @@ class TicketSummaryServiceTest {
     private static class FakeAi extends AiGatewayClient {
         String lastPrompt = "";
         Map<String, Object> lastExtraBody;
-        private final UserConfigStore configStore;
+        private final GlobalConfigStore globalConfigStore;
 
-        FakeAi(UserConfigStore configStore) {
-            super(configStore);
-            this.configStore = configStore;
+        FakeAi(GlobalConfigStore globalConfigStore) {
+            super(globalConfigStore);
+            this.globalConfigStore = globalConfigStore;
         }
 
         @Override
         public String chat(String user, String system, String userText,
                            List<AiImage> images, int maxTokens, Map<String, Object> extraBody) {
-            org.odyssey.model.UserConfig c = configStore.get(user);
+            org.odyssey.model.GlobalConfig c = globalConfigStore.get();
             if (c.getAiBaseUrl() == null || c.getAiBaseUrl().trim().isEmpty()
                     || c.getAiApiKey() == null || c.getAiApiKey().trim().isEmpty()
                     || c.getAiModel() == null || c.getAiModel().trim().isEmpty()) {
@@ -74,22 +75,24 @@ class TicketSummaryServiceTest {
         ticketStore = new TicketStore(jdbc);
         reportStore = new TicketReportStore(jdbc);
         userConfigStore = new UserConfigStore(tempDir);
+        globalConfigStore = new GlobalConfigStore(tempDir);
         taskExecutor = new TaskExecutor(new TaskStore(jdbc));
-        ai = new FakeAi(userConfigStore);
+        ai = new FakeAi(globalConfigStore);
     }
 
     private TicketSummaryService newService() {
         return new TicketSummaryService(ticketStore, reportStore, ai, userConfigStore, taskExecutor);
     }
 
+    /** 保存全局 AI 配置（Base URL/Key/模型名，限速 0）；user 参数仅为兼容旧签名 */
     private void saveAiConfig(String user) {
-        org.odyssey.model.UserConfig c = new org.odyssey.model.UserConfig();
+        org.odyssey.model.GlobalConfig c = new org.odyssey.model.GlobalConfig();
         c.setAiBaseUrl("http://127.0.0.1:1/");
         c.setAiApiKey("k");
         c.setAiModel("m");
         c.setAiCallIntervalMs(0);
         c.setAiMaxRetries(1);
-        userConfigStore.save(user, c);
+        globalConfigStore.save(c);
     }
 
     private void insertTicket(String uuid, int number, String name, long createTime,
@@ -197,17 +200,17 @@ class TicketSummaryServiceTest {
 
     @Test
     void 配置摘要模型时覆盖请求体model() throws InterruptedException {
-        // 个人配置的「摘要模型」仅覆盖摘要请求体里的 model，其他 AI 功能仍用主模型
+        // 全局配置的「摘要模型」仅覆盖摘要请求体里的 model，其他 AI 功能仍用主模型
         long now = System.currentTimeMillis();
         insertTicket("t-s", 381007, "打印失败", now - HOUR, "to_do", "待办", "张三公司", null);
-        org.odyssey.model.UserConfig c = new org.odyssey.model.UserConfig();
+        org.odyssey.model.GlobalConfig c = new org.odyssey.model.GlobalConfig();
         c.setAiBaseUrl("http://127.0.0.1:1/");
         c.setAiApiKey("k");
         c.setAiModel("glm-5.3-flash");
         c.setAiSummaryModel("doubao-seed-2.1-lite");
         c.setAiCallIntervalMs(0);
         c.setAiMaxRetries(1);
-        userConfigStore.save(USER, c);
+        globalConfigStore.save(c);
 
         long taskId = newService().runNow(USER);
         assertEquals("done", awaitTask(taskId));

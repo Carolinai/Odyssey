@@ -23,19 +23,29 @@ public class ChatStore {
         this.jdbc = jdbc;
     }
 
-    /** 创建会话，返回 id；title 可为 null（首条提问后由服务层补） */
+    /** 创建会话，返回 id；title 可为 null（首条提问后由服务层补）；默认 qa（工单问答）类型 */
     public long createSession(String user, String title) {
+        return createSession(user, title, "qa");
+    }
+
+    /** 创建指定类型的会话（kind：qa = 工单问答 / support = 智能支持），返回 id */
+    public long createSession(String user, String title, String kind) {
         long now = System.currentTimeMillis();
-        jdbc.update("INSERT INTO chat_session(title, created_by, created_at, updated_at)"
-                        + " VALUES (?, ?, ?, ?)", title, user, now, now);
+        jdbc.update("INSERT INTO chat_session(title, created_by, created_at, updated_at, kind)"
+                        + " VALUES (?, ?, ?, ?, ?)", title, user, now, now, kind);
         return jdbc.queryForObject("SELECT MAX(id) FROM chat_session", Long.class);
     }
 
-    /** 某用户的会话列表（新更新的在前） */
+    /** 某用户的工单问答会话列表（新更新的在前） */
     public List<Map<String, Object>> listSessions(String user) {
+        return listSessions(user, "qa");
+    }
+
+    /** 某用户指定类型（kind）的会话列表（新更新的在前） */
+    public List<Map<String, Object>> listSessions(String user, String kind) {
         return jdbc.queryForList("SELECT id, title, created_at, updated_at"
-                + " FROM chat_session WHERE created_by = ?"
-                + " ORDER BY updated_at DESC, id DESC", user);
+                + " FROM chat_session WHERE created_by = ? AND kind = ?"
+                + " ORDER BY updated_at DESC, id DESC", user, kind);
     }
 
     /** 单个会话（不存在返回 null） */
@@ -63,14 +73,23 @@ public class ChatStore {
         jdbc.update("DELETE FROM chat_session WHERE id = ?", id);
     }
 
-    /** 会话内消息（时间正序）；refs_json 为原始 JSON 字符串，解析在服务/接口层 */
+    /** 会话内消息（时间正序）；refs_json/attachments_json 为原始 JSON 字符串，解析在服务/接口层 */
     public List<Map<String, Object>> messages(long sessionId) {
-        return jdbc.queryForList("SELECT id, role, content_md, refs_json, created_at"
+        return jdbc.queryForList("SELECT id, role, content_md, refs_json, attachments_json, created_at"
                 + " FROM chat_message WHERE session_id = ? ORDER BY id", sessionId);
     }
 
     /** 追加一条消息；refs 为引用工单 uuid 列表（空/ null 存 NULL），返回消息 id */
     public long insertMessage(long sessionId, String role, String contentMd, List<String> refs) {
+        return insertMessage(sessionId, role, contentMd, refs, null);
+    }
+
+    /**
+     * 追加一条消息，可携带附件元数据 JSON（attachmentsJson，智能支持 m1）；
+     * refs 为引用工单 uuid 列表（空/ null 存 NULL），返回消息 id
+     */
+    public long insertMessage(long sessionId, String role, String contentMd,
+                              List<String> refs, String attachmentsJson) {
         String refsJson = null;
         if (refs != null && !refs.isEmpty()) {
             try {
@@ -79,9 +98,9 @@ public class ChatStore {
                 throw new IllegalStateException("refs 序列化失败", e);
             }
         }
-        jdbc.update("INSERT INTO chat_message(session_id, role, content_md, refs_json, created_at)"
-                        + " VALUES (?, ?, ?, ?, ?)",
-                sessionId, role, contentMd, refsJson, System.currentTimeMillis());
+        jdbc.update("INSERT INTO chat_message(session_id, role, content_md, refs_json, attachments_json, created_at)"
+                        + " VALUES (?, ?, ?, ?, ?, ?)",
+                sessionId, role, contentMd, refsJson, attachmentsJson, System.currentTimeMillis());
         return jdbc.queryForObject("SELECT MAX(id) FROM chat_message", Long.class);
     }
 

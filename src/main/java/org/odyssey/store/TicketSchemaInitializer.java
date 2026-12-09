@@ -60,6 +60,20 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
             log.info("ticket.resolved_at 存量回填完成：{} 行已解决",
                     jdbc.queryForObject("SELECT COUNT(*) FROM ticket WHERE resolved_at IS NOT NULL", Integer.class));
         }
+        // chat_session 增加 kind 列（智能支持 m1）：区分会话类型，存量会话默认 'qa'（工单问答）
+        try {
+            jdbc.queryForList("SELECT kind FROM chat_session LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE chat_session ADD COLUMN kind TEXT DEFAULT 'qa'");
+            log.info("chat_session 表已迁移：新增 kind 列（存量会话视为 qa）");
+        }
+        // chat_message 增加 attachments_json 列（智能支持 m1）：消息附件元数据 JSON
+        try {
+            jdbc.queryForList("SELECT attachments_json FROM chat_message LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE chat_message ADD COLUMN attachments_json TEXT");
+            log.info("chat_message 表已迁移：新增 attachments_json 列");
+        }
     }
 
     /** 排在所有其他 ApplicationRunner 之前：先建表，后跑依赖表的启动逻辑 */
@@ -247,6 +261,32 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
                     "model TEXT NOT NULL," +
                     "dims INTEGER NOT NULL," +
                     "vector BLOB NOT NULL," +
-                    "embedded_at INTEGER)"
+                    "embedded_at INTEGER)",
+
+            // 智能支持问答记录（spec-smart-support-m1：一次问答一条，含工具调用与执行追踪）
+            "CREATE TABLE IF NOT EXISTS support_ask (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                    "session_id INTEGER," +       // 关联 chat_session.id，可空（无会话直接提问）
+                    "user TEXT," +
+                    "question TEXT," +
+                    "answer TEXT," +
+                    "tool_calls TEXT," +          // 工具调用 JSON（工具名 + 参数）
+                    "tool_trace_json TEXT," +     // 工具执行追踪 JSON（结果/耗时）
+                    "elapsed_ms INTEGER," +
+                    "ok INTEGER," +               // 是否成功：1 / 0
+                    "note TEXT," +
+                    "mark TEXT," +
+                    "created_at INTEGER)",
+            "CREATE INDEX IF NOT EXISTS idx_support_ask_session ON support_ask(session_id)",
+            "CREATE INDEX IF NOT EXISTS idx_support_ask_created ON support_ask(created_at)",
+
+            // 智能支持知识手册（按 scope 维度存储的运维手册/排查指引内容）
+            "CREATE TABLE IF NOT EXISTS playbook (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                    "scope_type TEXT," +
+                    "scope_key TEXT," +
+                    "content TEXT," +
+                    "updated_by TEXT," +
+                    "updated_at INTEGER)"
     };
 }

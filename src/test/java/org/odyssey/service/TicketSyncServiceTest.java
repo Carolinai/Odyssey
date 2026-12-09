@@ -68,21 +68,23 @@ class TicketSyncServiceTest {
     /** 构造被测服务（附真实依赖；AI 配置默认未保存，经验提炼联动即便触发也只空转） */
     private TicketSyncService newService(OnesClient client) {
         TaskExecutor taskExecutor = new TaskExecutor(new TaskStore(jdbc));
+        // AI 配置已全局化：网关客户端统一读 GlobalConfigStore（configStore 仅承载 ONES Cookie 等个人项）
+        org.odyssey.store.GlobalConfigStore aiConfigStore = new org.odyssey.store.GlobalConfigStore(tempDir);
         InsightService insightService = new InsightService(
-                new InsightStore(jdbc), new AiGatewayClient(configStore), configStore,
+                new InsightStore(jdbc), new AiGatewayClient(aiConfigStore), configStore,
                 new TicketImageStore(tempDir, client), client);
         PreRepairService preRepairService = new PreRepairService(
                 new org.odyssey.store.PreRepairStore(jdbc), store,
                 new org.odyssey.store.EnvironmentStore(tempDir.resolve("envs")),
-                new GitLabClient(new GlobalConfigStore(tempDir)),
-                new AiGatewayClient(configStore), configStore,
+                new GitLabClient(globalConfigStore),
+                new AiGatewayClient(aiConfigStore), configStore,
                 new TicketImageStore(tempDir, new OnesClient()), new OnesClient(),
                 taskExecutor);
         return new TicketSyncService(client, store, configStore, globalConfigStore,
                 taskExecutor, insightService, preRepairService,
                 new SemanticIndexService(store,
                         new org.odyssey.store.EmbeddingStore(jdbc),
-                        new AiGatewayClient(configStore)));
+                        new AiGatewayClient(aiConfigStore)));
     }
 
     // ---- 假客户端 ----
