@@ -70,6 +70,9 @@ class SupportKnowledgeServiceTest {
     @Autowired
     private SupportKnowledgeStore knowledgeStore;
 
+    @Autowired
+    private SupportKnowledgeService knowledgeService;
+
     @MockBean
     private AiGatewayClient ai;
 
@@ -181,28 +184,34 @@ class SupportKnowledgeServiceTest {
                 "提炼失败不应落知识条目");
     }
 
-    /** 用例③：重复 resolve 防重复提炼——第二次直接返回既有条目，AI 只调一次 */
+    /**
+     * 用例③（优化轮改写）：resolved 为终态——owner 第二次 resolve → 400「会话已解决」，
+     * 端点层面天然不会重复提炼；服务层防重复提炼守卫保留：resolved 会话再触发 distill
+     * 直接返回既有条目（同一 knowledgeId），AI 全程只调一次。
+     */
     @Test
     void 重复resolve不重复提炼() throws Exception {
         long id = sessionWithMessages();
         stubAiOk();
 
+        // 第一次 resolve（owner=tester 即归属人）→ 200 + knowledgeId
         MvcResult first = mvc.perform(post("/api/support/sessions/" + id + "/resolve"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.knowledgeId").exists())
                 .andReturn();
-        MvcResult second = mvc.perform(post("/api/support/sessions/" + id + "/resolve"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("resolved"))
-                .andReturn();
-
         long firstId = mapper.readTree(
                 first.getResponse().getContentAsString(StandardCharsets.UTF_8))
                 .path("knowledgeId").asLong();
-        long secondId = mapper.readTree(
-                second.getResponse().getContentAsString(StandardCharsets.UTF_8))
-                .path("knowledgeId").asLong();
-        assertEquals(firstId, secondId, "重复 resolve 应返回同一条知识条目");
+
+        // 第二次 resolve → 400 终态拦截（优化轮状态机：resolved 不可再标记解决）
+        mvc.perform(post("/api/support/sessions/" + id + "/resolve"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("会话已解决"));
+
+        // 防重复提炼守卫保留（服务层直调验证）：再触发 distill 仍返回同一条既有条目
+        Map<String, Object> again = knowledgeService.distill("tester", id);
+        assertEquals(firstId, ((Number) again.get("id")).longValue(),
+                "防重复守卫应返回既有知识条目（同一 knowledgeId）");
         // 全库该会话只有一条 session 来源条目；AI 提炼只调了一次
         assertEquals(1, knowledgeStore.listBySession(id, "session").size());
         verify(ai, times(1)).chat(anyString(), anyString(), anyString(), anyList(), anyInt(), anyMap());

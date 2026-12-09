@@ -20,6 +20,7 @@ import org.odyssey.model.GlobalConfig;
 import org.odyssey.store.ChatStore;
 import org.odyssey.store.GlobalConfigStore;
 import org.odyssey.store.SupportAskStore;
+import org.odyssey.store.SupportEvidenceStore;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -32,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -147,10 +149,16 @@ class SupportAgentLoopTest {
     private SupportAskStore askStore;
 
     @Autowired
+    private SupportEvidenceStore evidenceStore;
+
+    @Autowired
     private SseHub sseHub;
 
     @Autowired
     private GlobalConfigStore globalConfigStore;
+
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @MockBean
     private AiGatewayClient ai;
@@ -439,6 +447,187 @@ class SupportAgentLoopTest {
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> agent.answerAsk(987654321L, "无人等待的答案"));
         assertTrue(ex.getMessage().contains("当前没有等待中的反问"));
+    }
+
+    // ---------- ⑩ 中断机制 + 中间证据缓存（优化轮 Task 3） ----------
+
+    /**
+     * 中断立即收口落库（优化轮 Task 3）：反问挂起等待中收到 cancel → 挂起经哨兵立即唤醒
+     * （不等超时/作答），循环下一检查点停止派发工具并收口——assistant 消息为固定中断文案、
+     * ok=0 note=用户中断、中断后不再有第二轮 chatRound、中间证据（含已执行工具轨迹）落
+     * ask_evidence 缓存。
+     */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void 用户中断后立即收口落库并缓存中间证据() throws Exception {
+        long sid = chatStore.createSession("tester", "中断会话", "support");
+        when(ai.chatRound(anyString(), anyString(), anyList(), anyList(), anyInt()))
+                .thenReturn(toolUseResp("ask_user_question", "tu_q",
+                        "{\"question\":\"需要哪个环境的日志?\"}"));
+
+        long askId = agent.ask("tester", "测试用户", null, sid, "排查中断问题", null, null);
+        // 等待反问卡片发出（挂起队列已注册、poll 已阻塞），再请求中断
+        String topic = String.valueOf(askId);
+        boolean questioned = false;
+        for (int i = 0; i < 50 && !questioned; i++) {
+            for (Map<String, Object> ev : sseHub.replay(topic, 0)) {
+                if ("question".equals(ev.get("type"))) {
+                    questioned = true;
+                    break;
+                }
+            }
+            if (!questioned) {
+                Thread.sleep(100);
+            }
+        }
+        assertTrue(questioned, "应先进入反问挂起再中断");
+        agent.cancelAsk(askId);
+
+        Map<String, Object> row = awaitDone(askId);
+        // 中断收口：ok=0、固定文案、note=用户中断
+        assertEquals(0, ((Number) row.get("ok")).intValue(), "中断收口应 ok=0");
+        assertEquals(SupportAgentService.INTERRUPTED_MESSAGE, row.get("answer"),
+                "answer 应为固定中断文案");
+        assertTrue(String.valueOf(row.get("note")).contains("用户中断"), "note 应记用户中断");
+
+        // 工具不再派发：中断后不再有第二轮 chatRound（模型不再被调用）
+        verify(ai, times(1)).chatRound(anyString(), anyString(), anyList(), anyList(), anyInt());
+
+        // assistant 中断文案落 chat_message（带 askId 关联）
+        boolean found = chatStore.messages(sid).stream().anyMatch(m ->
+                "assistant".equals(m.get("role"))
+                        && SupportAgentService.INTERRUPTED_MESSAGE.equals(m.get("content_md")));
+        assertTrue(found, "中断文案应落 chat_message");
+
+        // 中间证据缓存落库：含已执行工具轨迹（本轮挂起前的反问工具记录）
+        Map<String, Object> evidence = evidenceStore.listLatest(sid);
+        assertNotNull(evidence, "中断应缓存中间证据");
+        String md = String.valueOf(evidence.get("content_md"));
+        assertTrue(md.contains("ask_user_question"), "证据应含已执行工具轨迹，实际：" + md);
+    }
+
+    /**
+     * 缓存注入（优化轮 Task 3）：会话存在未过期中断证据时，续问的首轮 messages 里
+     * 首条 user 消息尾段应含注入段与证据内容（工具轨迹摘要）。
+     */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void 中断缓存注入续问首轮messages() throws Exception {
+        long sid = chatStore.createSession("tester", "续问注入会话", "support");
+        // 直接造一条未过期的中断证据（含工具轨迹摘要）
+        evidenceStore.create(sid, "已执行工具 2 次：\n- tool_a 输入 {}，返回 100 字\n"
+                + "- tool_b 输入 {}，返回 200 字");
+
+        when(ai.chatRound(anyString(), anyString(), anyList(), anyList(), anyInt()))
+                .thenReturn(textResp("参考中间记录后的结论"));
+        long askId = agent.ask("tester", "测试用户", null, sid, "继续排查", null, null);
+        Map<String, Object> row = awaitDone(askId);
+        assertEquals(1, ((Number) row.get("ok")).intValue());
+
+        // 首轮（也是唯一一轮）chatRound 的首条 user 消息应含注入段
+        ArgumentCaptor<List<Map<String, Object>>> captor =
+                (ArgumentCaptor) ArgumentCaptor.forClass((Class) List.class);
+        verify(ai, times(1)).chatRound(anyString(), anyString(),
+                captor.capture(), anyList(), anyInt());
+        List<Map<String, Object>> messages = captor.getAllValues().get(0);
+        Map<String, Object> last = messages.get(messages.size() - 1);
+        assertEquals("user", last.get("role"), "注入段应拼在首条 user 消息（末条即本次提问）");
+        String content = String.valueOf(last.get("content"));
+        assertTrue(content.contains("上次中断的排查中间记录"), "应含注入段头，实际：" + content);
+        assertTrue(content.contains("tool_a"), "应含证据里的工具轨迹");
+        assertTrue(content.startsWith("继续排查"), "本次提问原文应在消息开头");
+    }
+
+    /** 收口成功后删除该会话的中断证据缓存（Q4：无感知续用后即清理） */
+    @Test
+    void 收口成功后删除该会话中断缓存() throws Exception {
+        long sid = chatStore.createSession("tester", "缓存清理会话", "support");
+        evidenceStore.create(sid, "旧的中间记录");
+        assertNotNull(evidenceStore.listLatest(sid), "前置：缓存应存在");
+
+        when(ai.chatRound(anyString(), anyString(), anyList(), anyList(), anyInt()))
+                .thenReturn(textResp("排查完成"));
+        long askId = agent.ask("tester", "测试用户", null, sid, "再来一次", null, null);
+        Map<String, Object> row = awaitDone(askId);
+
+        assertEquals(1, ((Number) row.get("ok")).intValue(), "本次收口应成功");
+        assertNull(evidenceStore.listLatest(sid), "收口成功后应删除该会话的缓存");
+    }
+
+    // ---------- ⑪ per-ask 模型切换（优化轮 Task 4） ----------
+
+    /**
+     * 传指定模型：support_ask 落本次实际使用的模型名，且每轮 chatRound（工具轮 + 收口轮）
+     * 的 extraBody 都带 {"model": 覆盖值}（与 thinking 合并同一 map，未配 thinking 预算时
+     * extraBody 仅含 model）。
+     */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void 传入模型覆盖每轮chatRound请求体并落库() throws Exception {
+        when(ai.chatRound(anyString(), anyString(), anyList(), anyList(), anyInt(), any()))
+                .thenReturn(toolUseResp("tool_a", "tu_1", "{}"))
+                .thenReturn(textResp("覆盖模型收口"));
+        long askId = agent.ask("tester", "测试用户", null, 0, "切换模型问题", null, null,
+                null, "deepseek-v4.1-flash");
+        Map<String, Object> row = awaitDone(askId);
+
+        assertEquals(1, ((Number) row.get("ok")).intValue());
+        assertEquals("deepseek-v4.1-flash", row.get("model"), "support_ask 应落本次实际使用的模型名");
+
+        // 工具轮与收口轮（两次调用）的 extraBody 均带 model 覆盖
+        ArgumentCaptor<Map<String, Object>> bodyCaptor =
+                (ArgumentCaptor) ArgumentCaptor.forClass((Class) Map.class);
+        verify(ai, times(2)).chatRound(anyString(), anyString(), anyList(), anyList(),
+                anyInt(), bodyCaptor.capture());
+        for (Map<String, Object> body : bodyCaptor.getAllValues()) {
+            assertEquals("deepseek-v4.1-flash", body.get("model"),
+                    "每轮请求体都应以覆盖模型调用，实际：" + body);
+        }
+    }
+
+    /** 不传模型：走 5 参通道（无 extraBody 覆盖，body.model 由网关客户端按全局配置填写），落库全局主模型名 */
+    @Test
+    void 不传模型走全局并落库全局模型名() throws Exception {
+        GlobalConfig cfg = new GlobalConfig();
+        cfg.setAiModel("glm-5.3-flash");
+        globalConfigStore.save(cfg);
+        when(ai.chatRound(anyString(), anyString(), anyList(), anyList(), anyInt()))
+                .thenReturn(textResp("全局模型收口"));
+        long askId = agent.ask("tester", "测试用户", null, 0, "默认模型问题", null, null);
+        Map<String, Object> row = awaitDone(askId);
+
+        assertEquals("glm-5.3-flash", row.get("model"), "缺省应落库全局主模型名");
+        verify(ai, times(1)).chatRound(anyString(), anyString(), anyList(), anyList(), anyInt());
+        verify(ai, times(0)).chatRound(anyString(), anyString(), anyList(), anyList(),
+                anyInt(), any());
+    }
+
+    /** 中断证据 TTL 过期（created_at 超 24h）：续问首条 user 消息不含注入段（T3 审查遗留补测） */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void 中断证据过期后续问不注入() throws Exception {
+        long sid = chatStore.createSession("tester", "证据过期会话", "support");
+        evidenceStore.create(sid, "过期的中间记录XYZQ");
+        // JDBC 把 created_at 回拨到 24h TTL 之外，模拟过期缓存
+        jdbc.update("UPDATE ask_evidence SET created_at = ? WHERE session_id = ?",
+                System.currentTimeMillis() - SupportAgentService.EVIDENCE_TTL_MS - 60_000L, sid);
+
+        when(ai.chatRound(anyString(), anyString(), anyList(), anyList(), anyInt()))
+                .thenReturn(textResp("过期后收口"));
+        long askId = agent.ask("tester", "测试用户", null, sid, "过期后继续排查XYZQ", null, null);
+        Map<String, Object> row = awaitDone(askId);
+        assertEquals(1, ((Number) row.get("ok")).intValue());
+
+        ArgumentCaptor<List<Map<String, Object>>> captor =
+                (ArgumentCaptor) ArgumentCaptor.forClass((Class) List.class);
+        verify(ai, times(1)).chatRound(anyString(), anyString(),
+                captor.capture(), anyList(), anyInt());
+        List<Map<String, Object>> messages = captor.getAllValues().get(0);
+        Map<String, Object> last = messages.get(messages.size() - 1);
+        String content = String.valueOf(last.get("content"));
+        assertFalse(content.contains("上次中断的排查中间记录"), "过期证据不应注入注入段头，实际：" + content);
+        assertFalse(content.contains("过期的中间记录XYZQ"), "过期证据内容不应进入 messages");
+        assertTrue(content.contains("过期后继续排查XYZQ"), "本次提问原文应完整保留");
     }
 
     // ---------- ④ 工具结果超长截断 ----------

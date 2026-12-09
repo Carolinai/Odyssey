@@ -102,6 +102,63 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
             jdbc.execute("ALTER TABLE chat_message ADD COLUMN ask_id INTEGER");
             log.info("chat_message 表已迁移：新增 ask_id 列");
         }
+        // chat_session 增加 owner 列（智能支持优化轮 task 1）：会话当前归属人（写操作独占者），
+        // 存量映射 owner = claimed_by ?? created_by（见 remapOwnership）
+        boolean addedOwner = false;
+        try {
+            jdbc.queryForList("SELECT owner FROM chat_session LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE chat_session ADD COLUMN owner TEXT");
+            addedOwner = true;
+            log.info("chat_session 表已迁移：新增 owner 列");
+        }
+        // chat_session 增加 group_id 列（智能支持优化轮 task 1）：转派给项目组时记录组 id
+        try {
+            jdbc.queryForList("SELECT group_id FROM chat_session LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE chat_session ADD COLUMN group_id TEXT");
+            log.info("chat_session 表已迁移：新增 group_id 列");
+        }
+        // support_ask 增加 model 列（智能支持优化轮 task 4）：per-ask 模型切换落库
+        try {
+            jdbc.queryForList("SELECT model FROM support_ask LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE support_ask ADD COLUMN model TEXT");
+            log.info("support_ask 表已迁移：新增 model 列");
+        }
+        // user_name 补 updated_at 列（优化轮 task 5）：开发期表结构由 (user, name) 扩为
+        // (user, name, updated_at)，存量库（若已按旧 DDL 建过表）探测补列
+        try {
+            jdbc.queryForList("SELECT updated_at FROM user_name LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE user_name ADD COLUMN updated_at INTEGER");
+            log.info("user_name 表已迁移：新增 updated_at 列");
+        }
+        // chat_session 增加 customer_name 列（优化轮 task 6）：新建支持会话绑定客户
+        //（AI 排查锁定该客户），存量会话为 NULL（ask 链路回退提问文本提取客户）
+        try {
+            jdbc.queryForList("SELECT customer_name FROM chat_session LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE chat_session ADD COLUMN customer_name TEXT");
+            log.info("chat_session 表已迁移：新增 customer_name 列");
+        }
+        // 存量归属映射：owner 空的行补 owner；escalated/claimed 状态统一归 forwarded（新状态机）
+        remapOwnership();
+        if (addedOwner) {
+            log.info("chat_session 存量归属映射完成：{} 行已回填 owner",
+                    jdbc.queryForObject("SELECT COUNT(*) FROM chat_session WHERE owner IS NOT NULL", Integer.class));
+        }
+    }
+
+    /**
+     * 存量归属与状态映射（幂等，每次启动全量执行）：
+     * - owner = claimed_by ?? created_by：认领模式下的认领人即当前归属人，未认领的归创建人；
+     * - status：M2 状态机 escalated/claimed 在新模型（委派转发 + 单归属人）下语义统一为 forwarded。
+     * 包级可见供测试直接注入存量数据后验证映射。
+     */
+    void remapOwnership() {
+        jdbc.update("UPDATE chat_session SET owner = COALESCE(claimed_by, created_by) WHERE owner IS NULL");
+        jdbc.update("UPDATE chat_session SET status = 'forwarded' WHERE status IN ('escalated', 'claimed')");
     }
 
     /** 排在所有其他 ApplicationRunner 之前：先建表，后跑依赖表的启动逻辑 */
@@ -263,9 +320,13 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
             "CREATE INDEX IF NOT EXISTS idx_task_status ON task(status)",
             "CREATE INDEX IF NOT EXISTS idx_task_created_at ON task(created_at)",
 
-            // 工单问答会话（spec-phase2 §4.3；会话按创建者隔离，updated_at 供列表排序。
-            // kind 为智能支持 m1 会话类型列（qa/support）；status/claimed_by/ticket_number
-            // 为智能支持 m2 协作状态机与工单回填列）
+            // 工单问答会话（spec-phase2 §4.3；updated_at 供列表排序。
+            // kind 为智能支持 m1 会话类型列（qa/support）；status/ticket_number 为智能支持
+            // m2 状态机与工单回填列；owner/group_id 为优化轮新增：会话当前归属人（写操作
+            // 独占者，创建即 owner=created_by，转派后改指向新归属人）与转派项目组 id。
+            // customer_name 为优化轮 task 6 新增：新建支持会话绑定的客户（AI 排查锁定），
+            // 存量会话为 NULL（ask 链路回退提问文本提取）。
+            // claimed_by 为 M2 认领模式遗留列，仅存量数据迁移读取，不再写入）
             "CREATE TABLE IF NOT EXISTS chat_session (" +
                     "id INTEGER PRIMARY KEY AUTOINCREMENT," +
                     "title TEXT," +
@@ -273,9 +334,12 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
                     "created_at INTEGER," +
                     "updated_at INTEGER," +
                     "kind TEXT DEFAULT 'qa'," +           // 会话类型：qa（工单问答）/ support（智能支持）
-                    "status TEXT DEFAULT 'open'," +       // 会话状态：open / escalated / claimed / resolved
-                    "claimed_by TEXT," +                  // 认领人（escalated / claimed 态）
-                    "ticket_number TEXT)",                // 回填关联的工单号
+                    "status TEXT DEFAULT 'open'," +       // 会话状态：open / forwarded / resolved
+                    "claimed_by TEXT," +                  // M2 认领模式遗留列（仅存量迁移读取）
+                    "ticket_number TEXT," +               // 回填关联的工单号
+                    "owner TEXT," +                       // 会话当前归属人（写操作独占者）
+                    "group_id TEXT," +                    // 转派给项目组时记录的组 id
+                    "customer_name TEXT)",                // 绑定客户（新建支持会话必填，AI 排查锁定）
             "CREATE INDEX IF NOT EXISTS idx_chat_session_updated ON chat_session(updated_at)",
 
             // 工单问答消息（多轮持久化；refs_json 为引用工单 uuid 列表 JSON；
@@ -337,6 +401,22 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
                     "created_by TEXT," +
                     "created_at INTEGER," +
                     "updated_at INTEGER)",
-            "CREATE INDEX IF NOT EXISTS idx_knowledge_session ON knowledge(session_id)"
+            "CREATE INDEX IF NOT EXISTS idx_knowledge_session ON knowledge(session_id)",
+
+            // 排查中间证据缓存（智能支持优化轮 task 3）：agent 中断时暂存的中间记录，
+            // 会话维度取最新一条，TTL 24 小时（created_at 判过期），收口成功后删除
+            "CREATE TABLE IF NOT EXISTS ask_evidence (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                    "session_id INTEGER NOT NULL," +
+                    "content_md TEXT," +
+                    "created_at INTEGER)",
+            "CREATE INDEX IF NOT EXISTS idx_ask_evidence_session ON ask_evidence(session_id)",
+
+            // 登录账号 → 姓名映射（智能支持优化轮 task 5）：AuthService 登录成功后 upsert，
+            // 各端展示点（sessions/messages/knowledge 等）凭账号查姓名输出 *_name 字段
+            "CREATE TABLE IF NOT EXISTS user_name (" +
+                    "user TEXT PRIMARY KEY," +
+                    "name TEXT," +
+                    "updated_at INTEGER)"
     };
 }

@@ -26,12 +26,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 智能支持存储层测试（spec-smart-support-m1 / m2 Task 1）：
+ * 智能支持存储层测试（spec-smart-support-m1 / m2 Task 1 / 优化轮 Task 1）：
  * - ChatStore kind 隔离（support 会话与 qa 会话互不可见）与 attachments_json 往返
  * - SupportAskStore insert/update/mark/get 往返
  * - SupportPlaybookStore upsert 幂等（同 scope 同 key 只有一行，内容为后值）
- * - m2：chat_session 状态列（status/claimed_by/ticket_number）与原子认领、
- *   chat_message.ask_id 六参 insertMessage 往返、SupportKnowledgeStore 增删改查与检索
+ * - 优化轮：chat_session 归属列（owner/group_id）读写、listSessions 单归属人语义、
+ *   listByStatusFor 红点查询、存量归属/状态迁移映射（owner = claimed_by ?? created_by、
+ *   escalated/claimed 统一归 forwarded）
  * 全量上下文加载（@SpringBootTest），由 TicketSchemaInitializer 在启动阶段建表迁移。
  */
 @SpringBootTest
@@ -56,6 +57,12 @@ class SupportStoresTest {
 
     @Autowired
     private SupportKnowledgeStore knowledgeStore;
+
+    @Autowired
+    private TicketSchemaInitializer initializer;
+
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @Test
     void support会话与qa会话按kind隔离() {
@@ -135,6 +142,11 @@ class SupportStoresTest {
 
         // get 不存在的 id 返回 null
         assertNull(askStore.get(-1));
+
+        // 5) 四参 insert 落本次实际使用的模型名（优化轮 Task 4）；三参重载（兼容既有调用方）model 为 NULL
+        long withModel = askStore.insert(sessionId, "tester", "指定模型的提问", "deepseek-v4.1-flash");
+        assertEquals("deepseek-v4.1-flash", askStore.get(withModel).get("model"));
+        assertNull(askStore.get(id).get("model"), "三参重载插入的行 model 应为 NULL");
     }
 
     @Test
@@ -163,32 +175,97 @@ class SupportStoresTest {
         }
     }
 
-    /** m2：会话状态列默认值、findSession 透出新列、原子认领（仅 escalated 态成功一次）与工单号回填 */
+    /** 优化轮：会话归属列默认值（创建即归属 owner=created_by）、setOwner/setGroupId 读写与工单号回填 */
     @Test
-    void chatSession状态列_原子认领与工单号回填() {
+    void chatSession归属列_转派字段与工单号回填() {
         // 用独立用户，避免干扰既有用例对 tester 会话列表条数的断言
-        long id = chatStore.createSession("m2tester", "状态机会话", "support");
+        long id = chatStore.createSession("m2tester", "归属会话", "support");
 
-        // 新会话默认 open；findSession 透出新列
+        // 新会话默认 open 且创建即归属；findSession 透出新列
         Map<String, Object> session = chatStore.findSession(id);
         assertEquals("open", session.get("status"), "新会话默认 open");
-        assertNull(session.get("claimed_by"));
+        assertEquals("m2tester", session.get("owner"), "创建即归属：owner = created_by");
+        assertNull(session.get("group_id"));
         assertNull(session.get("ticket_number"));
 
-        // open 态直接认领：原子条件（status='escalated'）不满足，0 行
-        assertEquals(0, chatStore.setClaimedBy(id, "dev1"), "open 态不允许认领");
-
-        // setStatus → escalated 后认领成功；二次认领被原子条件拦下
-        chatStore.setStatus(id, "escalated");
-        assertEquals(1, chatStore.setClaimedBy(id, "dev1"), "escalated 态认领成功");
+        // 转派：owner 变更 + 记录项目组 id + 状态归 forwarded（流转校验在服务层，这里只验存储往返）
+        chatStore.setOwner(id, "dev1");
+        chatStore.setGroupId(id, 3L);
+        chatStore.setStatus(id, "forwarded");
         session = chatStore.findSession(id);
-        assertEquals("claimed", session.get("status"), "认领后状态为 claimed");
-        assertEquals("dev1", session.get("claimed_by"));
-        assertEquals(0, chatStore.setClaimedBy(id, "dev2"), "claimed 态不允许再次认领");
+        assertEquals("dev1", session.get("owner"), "转派后 owner 指向新归属人");
+        // group_id 列为 TEXT，SQLite JDBC 以 String 返回：按实际类型断言，不做 (Number) 强转
+        assertEquals("3", String.valueOf(session.get("group_id")), "组转派记录 group_id");
+        assertEquals("forwarded", session.get("status"));
+
+        // 个人转派清除组关联（group_id 置 NULL）
+        chatStore.setGroupId(id, null);
+        assertNull(chatStore.findSession(id).get("group_id"), "个人转派应清除 group_id");
 
         // 工单号回填
         chatStore.setTicketNumber(id, "380933");
         assertEquals("380933", chatStore.findSession(id).get("ticket_number"));
+    }
+
+    /** 优化轮：listSessions 语义改「owner=me 或 created_by=me」；listByStatusFor 红点查询（owner=me 且 forwarded） */
+    @Test
+    void listSessions单归属人语义与转派红点查询() {
+        // 用独立用户组，避免干扰既有用例
+        long ownId = chatStore.createSession("optowner", "本人归属会话", "support");
+        long createdId = chatStore.createSession("optcreator", "本人创建已转派会话", "support");
+        chatStore.setOwner(createdId, "optdev");
+        chatStore.setStatus(createdId, "forwarded");
+
+        // 归属人视角：owner=me 的会话可见，他人创建且已转出的不可见
+        List<Map<String, Object>> ownerList = chatStore.listSessions("optowner", "support");
+        assertTrue(containsId(ownerList, ownId), "owner=me 的会话应在列表中");
+        assertFalse(containsId(ownerList, createdId), "他人创建且已转出的会话不在归属人列表");
+
+        // 原提问人视角：created_by=me（即使已转派 owner=他人）的会话仍可见（只读）
+        List<Map<String, Object>> creatorList = chatStore.listSessions("optcreator", "support");
+        assertTrue(containsId(creatorList, createdId), "created_by=me 的会话应在列表中（原提问人只读可见）");
+        assertFalse(containsId(creatorList, ownId), "归属人是他人的会话不在创建人列表（除非 resolved）");
+
+        // 红点查询：owner=me 且 status='forwarded'
+        List<Map<String, Object>> devPool = chatStore.listByStatusFor("optdev");
+        assertTrue(containsId(devPool, createdId), "转派给 optdev 的会话应出现在红点查询");
+        assertFalse(chatStore.listByStatusFor("optowner").stream()
+                        .anyMatch(s -> ((Number) s.get("id")).longValue() == ownId),
+                "open 态且 owner=自己创建的会话不算转派红点");
+        assertFalse(containsId(devPool, ownId), "他人 open 会话不在 optdev 红点查询");
+    }
+
+    /** 优化轮：存量归属/状态迁移映射——owner = claimed_by ?? created_by，escalated/claimed 统一归 forwarded */
+    @Test
+    void 存量归属与状态迁移映射() {
+        // 直接造两条 M2 遗留形态的存量行（owner 为空 + 旧状态机值），再触发幂等迁移
+        jdbc.update("INSERT INTO chat_session(title, created_by, created_at, updated_at, kind,"
+                        + " status, claimed_by) VALUES ('遗留转研发会话', 'legacyA', 1, 1, 'support',"
+                        + " 'escalated', NULL)");
+        jdbc.update("INSERT INTO chat_session(title, created_by, created_at, updated_at, kind,"
+                        + " status, claimed_by) VALUES ('遗留已认领会话', 'legacyB', 1, 1, 'support',"
+                        + " 'claimed', 'legacyDev')");
+
+        initializer.remapOwnership();
+
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT title, owner, status FROM chat_session WHERE title IN"
+                        + " ('遗留转研发会话', '遗留已认领会话')");
+        assertEquals(2, rows.size());
+        for (Map<String, Object> row : rows) {
+            assertEquals("forwarded", row.get("status"), "escalated/claimed 存量统一归 forwarded");
+            if ("遗留转研发会话".equals(row.get("title"))) {
+                assertEquals("legacyA", row.get("owner"), "未认领存量 owner = created_by");
+            } else {
+                assertEquals("legacyDev", row.get("owner"), "已认领存量 owner = claimed_by");
+            }
+        }
+
+        // 幂等：重复执行不改变结果
+        initializer.remapOwnership();
+        rows = jdbc.queryForList("SELECT owner, status FROM chat_session WHERE title = '遗留已认领会话'");
+        assertEquals("forwarded", rows.get(0).get("status"));
+        assertEquals("legacyDev", rows.get(0).get("owner"));
     }
 
     /** m2：六参 insertMessage 落 ask_id，messages 取回；user 消息与五参重载该列为 NULL */

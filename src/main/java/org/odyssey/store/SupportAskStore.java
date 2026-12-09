@@ -25,21 +25,30 @@ public class SupportAskStore {
         this.jdbc = jdbc;
     }
 
-    /** 插入一条 pending 问答记录，返回 id（answer 空、ok=0，等 agent 循环回填） */
+    /** 插入一条 pending 问答记录，返回 id（answer 空、ok=0，等 agent 循环回填）；不指定模型（model 为 NULL，兼容既有调用方/测试） */
     public long insert(long sessionId, String user, String question) {
+        return insert(sessionId, user, question, null);
+    }
+
+    /**
+     * 插入一条 pending 问答记录并落本次实际使用的模型名（优化轮 Task 4：per-ask 模型切换，
+     * 缺省时由调用方解析为全局主模型名传入），供 messages 端点标注 assistant 消息所用模型。
+     */
+    public long insert(long sessionId, String user, String question, String model) {
         // KeyHolder 在同一连接上取自增 id：SQLiteDataSource 每次 jdbc 调用开新连接，
         // 事后 SELECT MAX(id) 在并发提问时会拿到别人的行号（askId 是 events/mark/update
         // 的主键，串号=事件串台+他人行被覆盖），照 BuildInfoScanStore 先例用自增主键回填
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
-                    "INSERT INTO support_ask(session_id, user, question, ok, created_at)"
-                            + " VALUES (?, ?, ?, 0, ?)",
+                    "INSERT INTO support_ask(session_id, user, question, model, ok, created_at)"
+                            + " VALUES (?, ?, ?, ?, 0, ?)",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setObject(1, sessionId);
             ps.setString(2, user);
             ps.setString(3, question);
-            ps.setLong(4, System.currentTimeMillis());
+            ps.setString(4, model);
+            ps.setLong(5, System.currentTimeMillis());
             return ps;
         }, keyHolder);
         return keyHolder.getKey().longValue();
@@ -60,7 +69,7 @@ public class SupportAskStore {
 
     /** 某会话下的问答记录（按创建顺序） */
     public List<Map<String, Object>> bySession(long sessionId) {
-        return jdbc.queryForList("SELECT id, session_id, user, question, answer, tool_calls,"
+        return jdbc.queryForList("SELECT id, session_id, user, question, model, answer, tool_calls,"
                 + " tool_trace_json, elapsed_ms, ok, note, mark, created_at"
                 + " FROM support_ask WHERE session_id = ? ORDER BY id", sessionId);
     }
@@ -68,7 +77,7 @@ public class SupportAskStore {
     /** 单条问答记录（不存在返回 null） */
     public Map<String, Object> get(long id) {
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT id, session_id, user, question, answer, tool_calls,"
+                "SELECT id, session_id, user, question, model, answer, tool_calls,"
                         + " tool_trace_json, elapsed_ms, ok, note, mark, created_at"
                         + " FROM support_ask WHERE id = ?", id);
         return rows.isEmpty() ? null : rows.get(0);

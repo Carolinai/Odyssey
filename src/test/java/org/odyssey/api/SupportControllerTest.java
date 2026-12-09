@@ -6,15 +6,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.odyssey.config.AuthedMockMvcConfig;
 import org.odyssey.model.Environment;
+import org.odyssey.model.GlobalConfig;
 import org.odyssey.service.AiGatewayClient;
 import org.odyssey.service.AuthService;
 import org.odyssey.service.SseHub;
 import org.odyssey.service.SupportAgentService;
 import org.odyssey.store.ChatStore;
 import org.odyssey.store.EnvironmentStore;
+import org.odyssey.store.GlobalConfigStore;
+import org.odyssey.store.ProjectGroupStore;
 import org.odyssey.store.SessionStore;
 import org.odyssey.store.SupportAskStore;
 import org.odyssey.store.SupportPlaybookStore;
+import org.odyssey.store.UserNameStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -44,7 +48,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -57,9 +63,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 智能支持接口测试（spec-smart-support-m1 Task 12）：
+ * 智能支持接口测试（spec-smart-support-m1 Task 12 / 优化轮 Task 1）：
  * 会话 kind 隔离、提问落库与 agent 交接、AI 未配置拦截、mark 三档校验与越权 404、
- * 他人会话/提问防泄露、SSE 事件流回放。
+ * 他人会话/提问防泄露、SSE 事件流回放；优化轮单归属人模型——转派（个人/项目组）、
+ * 原提问人只读（写 400 文案「当前由 xx 处理中」）、第三人 404 防泄露、连续转派、
+ * resolved 终态与全员可读、红点计数、会话改名。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -93,7 +101,16 @@ class SupportControllerTest {
     private SupportPlaybookStore playbookStore;
 
     @Autowired
+    private ProjectGroupStore projectGroupStore;
+
+    @Autowired
+    private GlobalConfigStore globalConfigStore;
+
+    @Autowired
     private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    @Autowired
+    private UserNameStore userNameStore;
 
     @Autowired
     private SseHub sseHub;
@@ -110,11 +127,43 @@ class SupportControllerTest {
     // 辅助
     // ------------------------------------------------------------------
 
-    /** 新建支持会话，返回 id */
+    /**
+     * 确保绑定用测试客户存在（优化轮 Task 6）：新建支持会话必绑客户且校验
+     * environmentStore.exists，测试里确保「测试客户」环境文件存在。
+     */
+    private void ensureTestCustomer() throws Exception {
+        if (!environmentStore.exists("测试客户")) {
+            Environment env = new Environment();
+            env.setName("测试客户");
+            environmentStore.create(env);
+        }
+    }
+
+    /**
+     * 确保「银河证券」环境存在且带别名「银河」（多测试共用）：若先跑的用例建了
+     * 不带别名的环境，这里补上别名，避免文本提取用例因执行顺序而失配。
+     */
+    private void ensureYinheEnv() throws Exception {
+        if (!environmentStore.exists("银河证券")) {
+            Environment env = new Environment();
+            env.setName("银河证券");
+            env.setAlias(new ArrayList<>(Arrays.asList("银河")));
+            environmentStore.create(env);
+        } else {
+            Environment env = environmentStore.get("银河证券");
+            if (env.getAlias() == null || env.getAlias().isEmpty()) {
+                env.setAlias(new ArrayList<>(Arrays.asList("银河")));
+                environmentStore.update(env);
+            }
+        }
+    }
+
+    /** 新建支持会话（绑定「测试客户」），返回 id */
     private long createSession() throws Exception {
+        ensureTestCustomer();
         MvcResult result = mvc.perform(post("/api/support/sessions")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"排查会话\"}"))
+                        .content("{\"title\":\"排查会话\",\"customerName\":\"测试客户\"}"))
                 .andExpect(status().isOk())
                 .andReturn();
         return mapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8))
@@ -139,19 +188,19 @@ class SupportControllerTest {
         return new Cookie(AuthService.TOKEN_COOKIE, token);
     }
 
-    /** 构造「第三人」的登录 Cookie（并发认领/越权用，与 other 不同账号） */
+    /** 构造「第三人」的登录 Cookie（并发转派/越权用，与 other 不同账号） */
     private Cookie thirdUserCookie() {
         String token = sessionStore.create("third", "第三人", "third-token");
         return new Cookie(AuthService.TOKEN_COOKIE, token);
     }
 
-    /** 新建支持会话并转研发（escalated 待认领态），返回会话 id */
-    private long escalatedSession() throws Exception {
-        long id = createSession();
-        mvc.perform(post("/api/support/sessions/" + id + "/escalate"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("escalated"));
-        return id;
+    /**
+     * 预写账号→姓名映射（优化轮 Task 5）：个人转派要求目标账号已有映射（生产上由
+     * AuthService 登录成功处 upsert，等效于该账号登录过），测试里直接写映射表等效模拟。
+     */
+    private void ensureUserNames() {
+        userNameStore.upsert("other", "其他人");
+        userNameStore.upsert("third", "第三人");
     }
 
     /** 重复字符串 n 次（Java 8 无 String.repeat） */
@@ -212,7 +261,7 @@ class SupportControllerTest {
     void ask正常路径_落库并交接agent() throws Exception {
         when(ai.isConfigured()).thenReturn(true);
         when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
-                any(), any(), anyString())).thenReturn(555L);
+                any(), any(), anyString(), any())).thenReturn(555L);
 
         long id = createSession();
         String uuid = uploadAttachment(id);
@@ -245,14 +294,73 @@ class SupportControllerTest {
         // agent 收到的附件清单应含附件可读路径；askId 为 insert 的 support_ask 行
         org.mockito.ArgumentCaptor<String> manifestCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(agentService).ask(eq("tester"), eq("测试用户"), eq("test-token"), eq(id),
-                eq(question), any(), manifestCaptor.capture(), anyString());
+                eq(question), any(), manifestCaptor.capture(), anyString(), any());
         String manifest = manifestCaptor.getValue();
         assertNotNull(manifest);
         assertTrue(manifest.contains("note.txt"), "附件清单应含附件文件名");
         assertTrue(manifest.contains(uuid), "附件清单应含附件目录路径（read_attachment 可读）");
     }
 
-    /** mark：非法值 400、合法值 200 且落库、会话参与人可标注（m2 双角色）、非参与人 404 */
+    /**
+     * per-ask 模型切换（优化轮 Task 4）：非法 model（∉ aiModelOptions）→ 400「不支持的模型」；
+     * options 内合法 model → 透传给 agentService.ask；不传 model → agent 收到 null（服务侧
+     * 缺省解析为全局主模型）；options 缺省（null/空）时仅全局主模型 aiModel 可用。
+     */
+    @Test
+    void ask模型切换_非法400_合法透传_缺省为空() throws Exception {
+        GlobalConfig cfg = new GlobalConfig();
+        cfg.setAiModel("glm-5.3-flash");
+        cfg.setAiModelOptions(Arrays.asList("glm-5.3-flash", "deepseek-v4.1-flash"));
+        globalConfigStore.save(cfg);
+        when(ai.isConfigured()).thenReturn(true);
+        when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
+                any(), any(), anyString(), any())).thenReturn(880L);
+
+        long id = createSession();
+
+        // 非法 model（不在 options 内）→ 400「不支持的模型」
+        mvc.perform(post("/api/support/sessions/" + id + "/ask")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"切换模型提问\",\"model\":\"gpt-x\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("不支持的模型：gpt-x"));
+
+        // options 内的合法 model → 透传给 agentService.ask
+        mvc.perform(post("/api/support/sessions/" + id + "/ask")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"切换模型提问\",\"model\":\"deepseek-v4.1-flash\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.asked").value(true))
+                .andExpect(jsonPath("$.askId").value(880));
+        verify(agentService).ask(eq("tester"), eq("测试用户"), eq("test-token"), eq(id),
+                eq("切换模型提问"), any(), any(), anyString(), eq("deepseek-v4.1-flash"));
+
+        // 不传 model → agent 收到 null（由服务侧落库/走全局主模型）
+        mvc.perform(post("/api/support/sessions/" + id + "/ask")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"默认模型提问\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.asked").value(true));
+        verify(agentService).ask(eq("tester"), eq("测试用户"), eq("test-token"), eq(id),
+                eq("默认模型提问"), any(), any(), anyString(), isNull());
+
+        // options 缺省（null/空）时仅全局主模型可用：传全局名可用，传其他名 400
+        GlobalConfig emptyOptions = new GlobalConfig();
+        emptyOptions.setAiModel("glm-5.3-flash");
+        globalConfigStore.save(emptyOptions);
+        mvc.perform(post("/api/support/sessions/" + id + "/ask")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"空options提问\",\"model\":\"glm-5.3-flash\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.asked").value(true));
+        mvc.perform(post("/api/support/sessions/" + id + "/ask")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"空options非法提问\",\"model\":\"deepseek-v4.1-flash\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("不支持的模型：deepseek-v4.1-flash"));
+    }
+
+    /** mark：非法值 400、合法值 200 且落库、归属人可标注（含历史 ask）、第三人 404 防泄露 */
     @Test
     void mark_校验与越权() throws Exception {
         long id = createSession();
@@ -273,7 +381,8 @@ class SupportControllerTest {
                 .andExpect(jsonPath("$.marked").value(true));
         assertEquals("resolved", askStore.get(ownAskId).get("mark"));
 
-        // m2 双角色：同会话内他人提问（认领人协作场景），会话参与人（tester 为创建人）也可标注 → 200
+        // 优化轮归属人口径：ask.user 不参与判定，会话当前归属人（tester）也可标注
+        // 会话内他人（前任归属人）留下的历史 ask → 200
         mvc.perform(post("/api/support/asks/" + otherAskId + "/mark")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"mark\":\"unresolved\"}"))
@@ -291,7 +400,7 @@ class SupportControllerTest {
         MvcResult created = mvc.perform(post("/api/support/sessions")
                         .cookie(otherUserCookie())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"他人会话\"}"))
+                        .content("{\"title\":\"他人会话\",\"customerName\":\"测试客户\"}"))
                 .andExpect(status().isOk())
                 .andReturn();
         long foreignSession = mapper.readTree(
@@ -369,25 +478,113 @@ class SupportControllerTest {
         assertTrue(legacy.path("mark").isNull(), "旧 assistant 消息 mark 应为 null");
     }
 
-    /** 提问含客户别名：系统提示词应注入客户主键名（SupportPrompts 按 scope_key 精确匹配） */
+    /**
+     * 存量会话（customer_name 为 NULL）回退提问文本提取（优化轮 Task 6 兼容）：
+     * 提问含客户别名 → 系统提示词仍注入客户主键名（SupportPrompts 按 scope_key 精确匹配）。
+     */
     @Test
-    void 提问含别名时系统提示词注入客户主键名() throws Exception {
+    void 存量会话无绑定客户时回退提问文本提取() throws Exception {
         // 造一个含别名的客户环境（照 EnvironmentToolTest 方式直接走 EnvironmentStore），
         // 并造一条该客户的 env 套路行（否则客户段不注入，无法断言主键名出现）
-        if (!environmentStore.exists("银河证券")) {
-            Environment env = new Environment();
-            env.setName("银河证券");
-            env.setAlias(new ArrayList<>(Arrays.asList("银河")));
-            environmentStore.create(env);
-        }
+        ensureYinheEnv();
         playbookStore.upsert("env", "银河证券", "银河证券专线排查：先查专线状态。", "tester");
 
         when(ai.isConfigured()).thenReturn(true);
         when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
-                any(), any(), anyString())).thenReturn(556L);
+                any(), any(), anyString(), any())).thenReturn(556L);
 
-        long id = createSession();
+        // 照存量数据造会话：不写 customer_name 列（NULL），owner=tester 满足写口径
+        jdbc.update("INSERT INTO chat_session(title, created_by, created_at, updated_at,"
+                + " kind, owner) VALUES ('存量会话', 'tester', 1, 1, 'support', 'tester')");
+        Long legacyId = jdbc.queryForObject("SELECT MAX(id) FROM chat_session", Long.class);
+
         String question = "银河那边生产环境部署卡住了";
+        mvc.perform(post("/api/support/sessions/" + legacyId + "/ask")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"" + question + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.asked").value(true));
+
+        org.mockito.ArgumentCaptor<String> promptCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(agentService).ask(eq("tester"), eq("测试用户"), eq("test-token"), eq(legacyId),
+                eq(question), any(), any(), promptCaptor.capture(), any());
+        String prompt = promptCaptor.getValue();
+        assertTrue(prompt.contains("银河证券"), "别名命中应向系统提示词注入客户主键名，实际：" + prompt);
+    }
+
+    // ------------------------------------------------------------------
+    // 优化轮 Task 6：客户绑定（新建会话流程）
+    // ------------------------------------------------------------------
+
+    /** 新建会话缺 customerName → 400「请先选择客户」；客户不在环境库 → 400「客户不存在：xxx」 */
+    @Test
+    void createSession缺客户与客户不存在400() throws Exception {
+        mvc.perform(post("/api/support/sessions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"没选客户\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("请先选择客户"));
+        // 空白 customerName（trim 后为空）同样 400
+        mvc.perform(post("/api/support/sessions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"没选客户\",\"customerName\":\"   \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("请先选择客户"));
+        mvc.perform(post("/api/support/sessions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"customerName\":\"不存在的客户\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("客户不存在：不存在的客户"));
+    }
+
+    /** 绑定成功：customer_name 落列，messages 响应透出 customerName */
+    @Test
+    void createSession绑定客户落列且messages透出() throws Exception {
+        ensureTestCustomer();
+        MvcResult created = mvc.perform(post("/api/support/sessions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"绑定会话\",\"customerName\":\"测试客户\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customerName").value("测试客户"))
+                .andReturn();
+        long id = mapper.readTree(
+                created.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("id").asLong();
+        assertEquals("测试客户", chatStore.findSession(id).get("customer_name"), "绑定客户应落列");
+
+        MvcResult messages = mvc.perform(get("/api/support/sessions/" + id + "/messages"))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertEquals("测试客户", mapper.readTree(
+                        messages.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .path("customerName").asText(), "messages 响应应透出绑定客户");
+    }
+
+    /**
+     * 绑定即锁定（审查修复后的口径）：提问文本不含客户名、playbook 无该客户套路行时，
+     * systemPrompt 也必含「会话绑定客户」固定条款与绑定客户名（绑定痕迹不依赖造数）。
+     */
+    @Test
+    void 绑定客户后systemPrompt含绑定客户() throws Exception {
+        // 只造客户环境，不造 playbook 套路行：绑定条款必须独立于套路注入可见
+        if (!environmentStore.exists("银河证券")) {
+            Environment env = new Environment();
+            env.setName("银河证券");
+            environmentStore.create(env);
+        }
+
+        when(ai.isConfigured()).thenReturn(true);
+        when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
+                any(), any(), anyString(), any())).thenReturn(656L);
+
+        // 新建会话时绑定银河证券；提问文本刻意不出现任何客户名/别名
+        MvcResult created = mvc.perform(post("/api/support/sessions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"绑定锁定\",\"customerName\":\"银河证券\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        long id = mapper.readTree(
+                created.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("id").asLong();
+        String question = "生产环境部署卡住了，帮我看看";
         mvc.perform(post("/api/support/sessions/" + id + "/ask")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"question\":\"" + question + "\"}"))
@@ -396,9 +593,13 @@ class SupportControllerTest {
 
         org.mockito.ArgumentCaptor<String> promptCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(agentService).ask(eq("tester"), eq("测试用户"), eq("test-token"), eq(id),
-                eq(question), any(), any(), promptCaptor.capture());
+                eq(question), any(), any(), promptCaptor.capture(), any());
         String prompt = promptCaptor.getValue();
-        assertTrue(prompt.contains("银河证券"), "别名命中应向系统提示词注入客户主键名，实际：" + prompt);
+        assertTrue(prompt.contains("【会话绑定客户】"), "绑定后 systemPrompt 应含绑定条款，实际：" + prompt);
+        assertTrue(prompt.contains("本会话已绑定客户：银河证券"),
+                "绑定条款应含绑定客户名（不依赖 playbook 造数），实际：" + prompt);
+        assertTrue(prompt.contains("所有排查围绕该客户展开"),
+                "绑定条款应明示锁定排查范围，实际：" + prompt);
     }
 
     /** 他人会话上传附件 → 404（防泄露，与 messages/mark 同策略） */
@@ -418,7 +619,7 @@ class SupportControllerTest {
     void imageNames图片转image块传给agent() throws Exception {
         when(ai.isConfigured()).thenReturn(true);
         when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
-                any(), any(), anyString())).thenReturn(557L);
+                any(), any(), anyString(), any())).thenReturn(557L);
 
         // 手工往 {dataDir}/data/images/ 写一个小 png（UUID 命名，等同 /api/images 落盘产物）
         String pngName = "11111111-2222-3333-4444-555555555555.png";
@@ -441,7 +642,7 @@ class SupportControllerTest {
         org.mockito.ArgumentCaptor<List> blocksCaptor = org.mockito.ArgumentCaptor.forClass(List.class);
         org.mockito.ArgumentCaptor<String> manifestCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(agentService).ask(eq("tester"), eq("测试用户"), eq("test-token"), eq(id),
-                eq(question), blocksCaptor.capture(), manifestCaptor.capture(), anyString());
+                eq(question), blocksCaptor.capture(), manifestCaptor.capture(), anyString(), any());
         List<Map<String, Object>> blocks = (List<Map<String, Object>>) blocksCaptor.getValue();
         assertEquals(1, blocks.size(), "只有合法且存在的 png 应转成 image 块");
         Map<String, Object> source = (Map<String, Object>) blocks.get(0).get("source");
@@ -515,14 +716,15 @@ class SupportControllerTest {
     }
 
     /**
-     * 反问作答端点（M2 Task 5）：本人作答 200 且发 question_answered 事件；空回答 400；
-     * 无挂起（Service 抛 IllegalStateException）400；他人 askId 404 防泄露。
+     * 反问作答端点（M2 Task 5 / 优化轮归属口径）：归属人作答 200 且发 question_answered 事件；
+     * 空回答 400；无挂起（Service 抛 IllegalStateException）400；原提问人（转派后非归属人）
+     * 作答 400；他人会话 askId 404 防泄露。
      */
     @Test
-    void answer端点_作答200_无挂起400_他人404() throws Exception {
+    void answer端点_作答200_无挂起400_越权拦截() throws Exception {
+        ensureUserNames();
         long id = createSession();
         long ownAskId = askStore.insert(id, "tester", "我的反问提问");
-        long otherAskId = askStore.insert(id, "other", "别人的提问");
 
         // 正常作答 → 200 answered=true，agentService.answerAsk 收到原文，并发出 question_answered 事件
         mvc.perform(post("/api/support/asks/" + ownAskId + "/answer")
@@ -551,139 +753,514 @@ class SupportControllerTest {
                         .content("{\"answer\":\"迟到作答\"}"))
                 .andExpect(status().isBadRequest());
 
-        // 他人 askId → 404（防泄露：当前登录 tester，行归属 other；越权在 answerAsk 之前拦截）
-        mvc.perform(post("/api/support/asks/" + otherAskId + "/answer")
+        // 优化轮归属人口径：answer 为写操作，仅会话当前归属人可作答。
+        // 原提问人（转派后非归属人）作答 → 400「当前由 xx 处理中」
+        long forwardedId = createSession();
+        mvc.perform(post("/api/support/sessions/" + forwardedId + "/forward")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"other\"}"))
+                .andExpect(status().isOk());
+        long creatorAskId = askStore.insert(forwardedId, "other", "归属人转出后的提问");
+        mvc.perform(post("/api/support/asks/" + creatorAskId + "/answer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"answer\":\"原提问人作答\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("当前由 other 处理中，原提问人只读"));
+
+        // 他人会话的 askId → 404（防泄露：ask 属于 other 自建会话，tester 非归属人非创建人）
+        MvcResult created = mvc.perform(post("/api/support/sessions")
+                        .cookie(otherUserCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"他人会话\",\"customerName\":\"测试客户\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        long foreignSession = mapper.readTree(
+                created.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("id").asLong();
+        long foreignAskId = askStore.insert(foreignSession, "other", "他人会话的提问");
+        mvc.perform(post("/api/support/asks/" + foreignAskId + "/answer")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"answer\":\"越权作答\"}"))
                 .andExpect(status().isNotFound());
     }
 
+    /**
+     * 中断端点（优化轮 Task 3）：归属人取消 200 且 cancelled=true（幂等，重复取消仍 200）；
+     * 第三人 404 防泄露；不存在的 askId 404。
+     */
+    @Test
+    void cancel端点_归属人幂等取消_越权拦截() throws Exception {
+        long id = createSession();
+        long askId = askStore.insert(id, "tester", "要中断的提问");
+
+        mvc.perform(post("/api/support/asks/" + askId + "/cancel"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cancelled").value(true));
+        verify(agentService).cancelAsk(askId);
+
+        // 幂等：重复取消仍成功
+        mvc.perform(post("/api/support/asks/" + askId + "/cancel"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cancelled").value(true));
+
+        // 第三人 → 404（防泄露）
+        mvc.perform(post("/api/support/asks/" + askId + "/cancel")
+                        .cookie(thirdUserCookie()))
+                .andExpect(status().isNotFound());
+
+        // 不存在的 askId → 404
+        mvc.perform(post("/api/support/asks/999999/cancel"))
+                .andExpect(status().isNotFound());
+
+        // resolved 终态拦截（T3 审查遗留补齐，照 mark/answer 同款）：已解决会话不可再中断
+        long resolvedId = createSession();
+        long resolvedAskId = askStore.insert(resolvedId, "tester", "已解决会话里的提问");
+        mvc.perform(post("/api/support/sessions/" + resolvedId + "/resolve"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/support/asks/" + resolvedAskId + "/cancel"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("会话已解决，不可再操作"));
+        verify(agentService, never()).cancelAsk(eq(resolvedAskId));
+    }
+
     // ------------------------------------------------------------------
-    // M2 状态机与双角色（Review Focus 1/2）
+    // 优化轮：委派转发 + 单归属人状态机（open → forwarded → resolved）
     // ------------------------------------------------------------------
 
     /**
-     * 状态机全链路（Review Focus 1/2 主干）：escalate → 待认领池可见 → claim → claimed_by 可续聊
-     * → resolve。认领人（非创建人）全链路均可操作。
+     * 转派全链路主干：归属人转派给个人 → owner 变更、状态归 forwarded、红点计数 →
+     * 原提问人只读（读 200、写 400「当前由 xx 处理中」）→ 第三人读写全 404（防泄露）→
+     * 归属人续聊 → 连续转派 → 新归属人标记解决 → resolved 终态（不可再转派/提问），
+     * resolved 后任何登录用户可读。
      */
     @Test
-    void 状态机全链路_转研发认领续聊解决() throws Exception {
-        long id = escalatedSession();
-
-        // 待认领池包含该会话，且透出 status/created_by 字段（照会话列表形态，不泄露无关字段）
-        MvcResult pool = mvc.perform(get("/api/support/claim-pool"))
-                .andExpect(status().isOk())
-                .andReturn();
-        String poolBody = pool.getResponse().getContentAsString(StandardCharsets.UTF_8);
-        assertTrue(poolBody.contains("\"id\":" + id), "待认领池应包含 escalated 会话");
-        assertTrue(poolBody.contains("\"status\":\"escalated\""), "池内会话应带 status 字段");
-        assertTrue(poolBody.contains("\"created_by\":\"tester\""), "池内会话应带 created_by 字段");
-
-        // 非创建人认领成功
-        mvc.perform(post("/api/support/sessions/" + id + "/claim")
-                        .cookie(otherUserCookie()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("claimed"));
-
-        // 认领后从池中消失（状态已变 claimed）
-        MvcResult poolAfter = mvc.perform(get("/api/support/claim-pool"))
-                .andExpect(status().isOk())
-                .andReturn();
-        assertFalse(poolAfter.getResponse().getContentAsString(StandardCharsets.UTF_8)
-                .contains("\"id\":" + id), "已认领会话不应再出现在待认领池");
-
-        // claimed_by 可续聊（ask）与读消息（双角色发言权）
-        when(ai.isConfigured()).thenReturn(true);
-        when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
-                any(), any(), anyString())).thenReturn(778L);
-        mvc.perform(post("/api/support/sessions/" + id + "/ask")
-                        .cookie(otherUserCookie())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"question\":\"认领人补充信息\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.asked").value(true));
-        mvc.perform(get("/api/support/sessions/" + id + "/messages")
-                        .cookie(otherUserCookie()))
-                .andExpect(status().isOk());
-
-        // 认领人可标记解决（owner 或 claimed_by 均可 resolve）
-        mvc.perform(post("/api/support/sessions/" + id + "/resolve")
-                        .cookie(otherUserCookie()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("resolved"));
-        assertEquals("resolved", chatStore.findSession(id).get("status"));
-        assertEquals("other", chatStore.findSession(id).get("claimed_by"));
-    }
-
-    /** 并发认领（Review Focus 1）：状态机原子条件保证只有一个认领人成功，其余 409 */
-    @Test
-    void 并发认领_只有一人成功() throws Exception {
-        long id = escalatedSession();
-
-        // 第一人认领成功（200）
-        mvc.perform(post("/api/support/sessions/" + id + "/claim")
-                        .cookie(otherUserCookie()))
-                .andExpect(status().isOk());
-        // 第二人紧随其后认领同一会话（状态已不是 escalated）→ 409 已被他人认领
-        mvc.perform(post("/api/support/sessions/" + id + "/claim")
-                        .cookie(thirdUserCookie()))
-                .andExpect(status().isConflict());
-
-        // open 态直接认领同样 409（原子 UPDATE 条件不命中）
-        long openId = createSession();
-        mvc.perform(post("/api/support/sessions/" + openId + "/claim")
-                        .cookie(otherUserCookie()))
-                .andExpect(status().isConflict());
-
-        // owner 认领自己的会话 → 400
-        mvc.perform(post("/api/support/sessions/" + openId + "/claim"))
-                .andExpect(status().isBadRequest());
-    }
-
-    /** 双角色越权（Review Focus 2）：非 owner 不能 escalate；escalated 态第三人不能发言/读/传附件/resolve */
-    @Test
-    void 双角色越权_escalate仅owner_第三人发言404() throws Exception {
+    void 转派全链路_个人转派_原提问人只读_解决后全员可读() throws Exception {
+        ensureUserNames();
         long id = createSession();
 
-        // 非 owner 不能转研发 → 400
-        mvc.perform(post("/api/support/sessions/" + id + "/escalate")
-                        .cookie(otherUserCookie()))
-                .andExpect(status().isBadRequest());
-
-        // owner 转研发成功；重复 escalate（状态已不是 open）→ 400
-        mvc.perform(post("/api/support/sessions/" + id + "/escalate"))
+        // 归属人（创建人）转派给 other
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"other\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("escalated"));
-        mvc.perform(post("/api/support/sessions/" + id + "/escalate"))
-                .andExpect(status().isBadRequest());
+                .andExpect(jsonPath("$.status").value("forwarded"))
+                .andExpect(jsonPath("$.owner").value("other"));
+        assertEquals("other", chatStore.findSession(id).get("owner"));
+        assertEquals("forwarded", chatStore.findSession(id).get("status"));
 
-        // escalated 态第三人（非创建人、未认领）：发言/读消息/传附件/标记解决全部 404（防泄露）
+        // 红点计数：other 名下至少本会话；third 的计数与库中 owner=third 且 forwarded 的实际行数一致
+        //（测试类共享同一 SQLite 库，其他用例可能已给 third 留下 forwarded 会话，按实际态断言）
+        MvcResult countOther = mvc.perform(get("/api/support/forwarded-count")
+                        .cookie(otherUserCookie()))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertTrue(mapper.readTree(countOther.getResponse()
+                        .getContentAsString(StandardCharsets.UTF_8)).path("count").asInt() >= 1,
+                "转派给 other 后红点计数应 ≥ 1");
+        MvcResult countThird = mvc.perform(get("/api/support/forwarded-count")
+                        .cookie(thirdUserCookie()))
+                .andExpect(status().isOk())
+                .andReturn();
+        Integer thirdExpected = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM chat_session WHERE owner = 'third'"
+                        + " AND status = 'forwarded' AND kind = 'support'", Integer.class);
+        assertEquals(thirdExpected == null ? 0 : thirdExpected.intValue(),
+                mapper.readTree(countThird.getResponse()
+                        .getContentAsString(StandardCharsets.UTF_8)).path("count").asInt(),
+                "红点计数应与 owner=third 且 forwarded 的会话数一致");
+
+        // 列表可见性：owner=other 与 created_by=tester 都能看到该会话
+        MvcResult ownerList = mvc.perform(get("/api/support/sessions")
+                        .cookie(otherUserCookie()))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertTrue(ownerList.getResponse().getContentAsString(StandardCharsets.UTF_8)
+                .contains("\"id\":" + id), "归属人列表应含转派来的会话");
+        assertTrue(mvc.perform(get("/api/support/sessions")).andReturn()
+                        .getResponse().getContentAsString(StandardCharsets.UTF_8)
+                        .contains("\"id\":" + id),
+                "原提问人列表应含自己创建（已转出）的会话");
+
+        // 原提问人只读：messages 200，但写操作 → 400「当前由 xx 处理中」
+        mvc.perform(get("/api/support/sessions/" + id + "/messages"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/support/sessions/" + id + "/ask")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"原提问人想补充\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("当前由 other 处理中，原提问人只读"));
+        mvc.perform(post("/api/support/sessions/" + id + "/resolve"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("当前由 other 处理中，原提问人只读"));
+
+        // 第三人：读写全部 404（防泄露）
+        mvc.perform(get("/api/support/sessions/" + id + "/messages")
+                        .cookie(thirdUserCookie()))
+                .andExpect(status().isNotFound());
         mvc.perform(post("/api/support/sessions/" + id + "/ask")
                         .cookie(thirdUserCookie())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"question\":\"第三人的提问\"}"))
                 .andExpect(status().isNotFound());
-        mvc.perform(get("/api/support/sessions/" + id + "/messages")
-                        .cookie(thirdUserCookie()))
-                .andExpect(status().isNotFound());
-        mvc.perform(multipart("/api/support/sessions/" + id + "/attachments")
-                        .file(new MockMultipartFile("file", "intruder.txt", "text/plain",
-                                "x".getBytes(StandardCharsets.UTF_8)))
-                        .cookie(thirdUserCookie()))
-                .andExpect(status().isNotFound());
-        mvc.perform(post("/api/support/sessions/" + id + "/resolve")
-                        .cookie(thirdUserCookie()))
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .cookie(thirdUserCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"third\"}"))
                 .andExpect(status().isNotFound());
 
-        // escalated 态 owner（创建人）仍可发言喂料
+        // 归属人 other 可写：续聊成功，随后连续转派给 third
         when(ai.isConfigured()).thenReturn(true);
         when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
-                any(), any(), anyString())).thenReturn(779L);
+                any(), any(), anyString(), any())).thenReturn(778L);
         mvc.perform(post("/api/support/sessions/" + id + "/ask")
+                        .cookie(otherUserCookie())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"question\":\"owner 补充日志\"}"))
+                        .content("{\"question\":\"归属人补充信息\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.asked").value(true));
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .cookie(otherUserCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"third\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.owner").value("third"));
+        assertEquals("third", chatStore.findSession(id).get("owner"));
+
+        // 新归属人 third 标记解决
+        mvc.perform(post("/api/support/sessions/" + id + "/resolve")
+                        .cookie(thirdUserCookie()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("resolved"));
+        assertEquals("resolved", chatStore.findSession(id).get("status"));
+
+        // resolved 终态：不可再转派/提问（对归属人 third 同样拦截）
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .cookie(thirdUserCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"other\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("当前状态不可转派"));
+        when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
+                any(), any(), anyString(), any())).thenReturn(779L);
+        mvc.perform(post("/api/support/sessions/" + id + "/ask")
+                        .cookie(thirdUserCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"终态后再问\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("会话已解决，不能再提问"));
+
+        // resolved 终态禁写（优化单 10：结束后所有人都只能查看）：
+        // 标注/作答/附件上传一律 400「会话已解决，不可再操作」
+        long terminalAskId = askStore.insert(id, "third", "终态后的提问");
+        mvc.perform(post("/api/support/asks/" + terminalAskId + "/mark")
+                        .cookie(thirdUserCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"mark\":\"unresolved\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("会话已解决，不可再操作"));
+        mvc.perform(post("/api/support/asks/" + terminalAskId + "/answer")
+                        .cookie(thirdUserCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"answer\":\"终态后再作答\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("会话已解决，不可再操作"));
+        mvc.perform(multipart("/api/support/sessions/" + id + "/attachments")
+                        .file(new MockMultipartFile("file", "late.txt", "text/plain",
+                                "x".getBytes(StandardCharsets.UTF_8)))
+                        .cookie(thirdUserCookie()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("会话已解决，不可再操作"));
+
+        // resolved 后任何登录用户可读（原提问人之外的第二批读者）
+        mvc.perform(get("/api/support/sessions/" + id + "/messages")
+                        .cookie(otherUserCookie()))
+                .andExpect(status().isOk());
+    }
+
+    /** 转派参数与归属校验：仅归属人可转派；targetUser/groupId 二选一（都传/都不传 400）；目标账号空 400 */
+    @Test
+    void 转派_归属与参数校验() throws Exception {
+        ensureUserNames();
+        long id = createSession();
+
+        // 非归属人转派：原提问人就是创建人本人（owner=created_by），用第三人触发 → 404
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .cookie(thirdUserCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"third\"}"))
+                .andExpect(status().isNotFound());
+
+        // 都不传 → 400
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+        // 都传 → 400
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"other\",\"groupId\":1}"))
+                .andExpect(status().isBadRequest());
+
+        // 转给自己 → 400（防自转派/会话僵死；账号存在性校验移交 Task 5 user_name 上线后补）
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"tester\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("不能转派给自己"));
+
+        // 正常转派后（forwarded 态），归属人 other 可再次转派（连续转派）
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"other\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .cookie(otherUserCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"third\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.owner").value("third"));
+    }
+
+    /**
+     * 转派给项目组：优先接收人（is_priority=1）直接成为 owner，会话记录 group_id；
+     * 无组 / 无成员 / 无优先接收人 / 优先接收人无姓名映射（账号不存在）→ 400。
+     */
+    @Test
+    void 转派给项目组_优先接收人接管_异常分支400() throws Exception {
+        // 组一：dev1 普通成员、dev2 优先接收人（映射预写：组转派存在性校验要求登录过）
+        userNameStore.upsert("dev2", "开发二号");
+        long groupId = projectGroupStore.createGroup("支持转派一组", "tester");
+        projectGroupStore.addMember(groupId, "dev1", false);
+        projectGroupStore.addMember(groupId, "dev2", true);
+
+        long id = createSession();
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"groupId\":" + groupId + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("forwarded"))
+                .andExpect(jsonPath("$.owner").value("dev2"));
+        assertEquals("dev2", chatStore.findSession(id).get("owner"), "优先接收人直接成为归属人");
+        // group_id 列为 TEXT，SQLite JDBC 以 String 返回：按实际类型断言，不做 (Number) 强转
+        assertEquals(String.valueOf(groupId),
+                String.valueOf(chatStore.findSession(id).get("group_id")), "组转派记录 group_id");
+
+        // 优先接收人无姓名映射（拼错账号，等效从未登录过）→ 400，与个人转派同口径
+        long ghostGroup = projectGroupStore.createGroup("支持转派幽灵优先组", "tester");
+        projectGroupStore.addMember(ghostGroup, "t5-ghost", true);
+        long idGhost = createSession();
+        mvc.perform(post("/api/support/sessions/" + idGhost + "/forward")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"groupId\":" + ghostGroup + "}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("转派对象不存在：t5-ghost"));
+
+        // 无优先接收人 → 400
+        long noPriorityGroup = projectGroupStore.createGroup("支持转派无优先组", "tester");
+        projectGroupStore.addMember(noPriorityGroup, "dev1", false);
+        long id2 = createSession();
+        mvc.perform(post("/api/support/sessions/" + id2 + "/forward")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"groupId\":" + noPriorityGroup + "}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("项目组「支持转派无优先组」没有设置优先接收人，无法转派"));
+
+        // 组无成员 → 400
+        long emptyGroup = projectGroupStore.createGroup("支持转派空组", "tester");
+        long id3 = createSession();
+        mvc.perform(post("/api/support/sessions/" + id3 + "/forward")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"groupId\":" + emptyGroup + "}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("项目组「支持转派空组」没有成员，无法转派"));
+
+        // 组不存在 → 400
+        long id4 = createSession();
+        mvc.perform(post("/api/support/sessions/" + id4 + "/forward")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"groupId\":99999999}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("项目组不存在：99999999"));
+    }
+
+    /** 会话改名：仅归属人；空标题/超 30 字 400；转派后原提问人改名 400、第三人 404 */
+    @Test
+    void 会话改名_仅归属人_长度校验() throws Exception {
+        ensureUserNames();
+        long id = createSession();
+
+        // 归属人（创建人本人）改名成功并落库
+        mvc.perform(post("/api/support/sessions/" + id + "/rename")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"打印机排查\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.renamed").value(true))
+                .andExpect(jsonPath("$.title").value("打印机排查"));
+        assertEquals("打印机排查", chatStore.findSession(id).get("title"));
+
+        // 空标题 → 400；超 30 字 → 400
+        mvc.perform(post("/api/support/sessions/" + id + "/rename")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"   \"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/support/sessions/" + id + "/rename")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"" + repeat("标", 31) + "\"}"))
+                .andExpect(status().isBadRequest());
+
+        // 转派后：原提问人改名 → 400「当前由 xx 处理中」；第三人 → 404；新归属人 → 200
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"other\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/support/sessions/" + id + "/rename")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"原提问人改名\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("当前由 other 处理中，原提问人只读"));
+        mvc.perform(post("/api/support/sessions/" + id + "/rename")
+                        .cookie(thirdUserCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"第三人改名\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/support/sessions/" + id + "/rename")
+                        .cookie(otherUserCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"归属人改名\"}"))
+                .andExpect(status().isOk());
+        assertEquals("归属人改名", chatStore.findSession(id).get("title"));
+    }
+
+    /**
+     * 首问标题生成只补空（优化单 4 终审 I-1 修复回归）：已有标题（新建命名/手动改名）
+     * 的会话首问不覆盖；无标题会话首问仍自动生成。
+     */
+    @Test
+    void 首问不覆盖已有标题_无标题时自动生成() throws Exception {
+        when(ai.isConfigured()).thenReturn(true);
+        when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
+                any(), any(), anyString())).thenReturn(880L);
+
+        // 新建时已带标题 → 首问不覆盖
+        long id = createSession();
+        mvc.perform(post("/api/support/sessions/" + id + "/ask")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"第一问，帮我看看服务为什么起不来\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.asked").value(true));
+        assertEquals("排查会话", chatStore.findSession(id).get("title"),
+                "首问不应覆盖新建时手动命名的标题");
+
+        // 手动改名后再首问 → 仍不覆盖
+        mvc.perform(post("/api/support/sessions/" + id + "/rename")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"改名标题\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/support/sessions/" + id + "/ask")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"第二问\"}"))
+                .andExpect(status().isOk());
+        assertEquals("改名标题", chatStore.findSession(id).get("title"),
+                "首问不应覆盖改名后的标题");
+
+        // 无标题会话（新建不带 title）→ 首问自动生成（去空白截 30 字内不截断）
+        ensureTestCustomer();
+        MvcResult created = mvc.perform(post("/api/support/sessions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"customerName\":\"测试客户\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        long untitled = mapper.readTree(
+                created.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("id").asLong();
+        mvc.perform(post("/api/support/sessions/" + untitled + "/ask")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"无标题会话的首问\"}"))
+                .andExpect(status().isOk());
+        assertEquals("无标题会话的首问", chatStore.findSession(untitled).get("title"),
+                "无标题会话首问应自动生成标题");
+    }
+
+    // ------------------------------------------------------------------
+    // 优化轮 Task 5：姓名映射 + 各端展示点旁注
+    // ------------------------------------------------------------------
+
+    /**
+     * 姓名映射（优化轮 Task 5）：resolve 响应附 ownerName（映射中文姓名）；sessions 列表
+     * 每项旁注 ownerName/createdByName；GET /users/names 一次性全量映射；映射缺失回显账号兜底。
+     */
+    @Test
+    void 姓名映射_resolve与列表旁注姓名_全量映射接口_缺失回显账号() throws Exception {
+        // 模拟登录：生产上 AuthService 登录成功处 upsert 映射，测试直接写映射表等效
+        userNameStore.upsert("tester", "测试用户");
+
+        long id = createSession();
+        mvc.perform(post("/api/support/sessions/" + id + "/resolve"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("resolved"))
+                .andExpect(jsonPath("$.ownerName").value("测试用户"));
+
+        // sessions 列表：owner/created_by 旁注中文姓名
+        MvcResult list = mvc.perform(get("/api/support/sessions"))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode sessions = mapper.readTree(
+                list.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("sessions");
+        JsonNode mine = null;
+        for (JsonNode item : sessions) {
+            if (item.path("id").asLong() == id) {
+                mine = item;
+            }
+        }
+        assertNotNull(mine, "列表应含新建会话");
+        assertEquals("测试用户", mine.path("ownerName").asText(), "ownerName 应为映射姓名");
+        assertEquals("测试用户", mine.path("createdByName").asText(), "createdByName 应为映射姓名");
+
+        // 一次性全量映射接口（前端兜底渲染用）
+        mvc.perform(get("/api/support/users/names"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tester").value("测试用户"));
+
+        // 映射缺失回显账号兜底：用从未 upsert 过的独立账号 t5-fresh（避免与本类其他
+        // 用例 ensureUserNames 写入的 other/third 映射互相污染）；防御性先清一次映射
+        jdbc.update("DELETE FROM user_name WHERE user = 't5-fresh'");
+        String freshToken = sessionStore.create("t5-fresh", "映射缺失用户", "t5-fresh-token");
+        Cookie freshCookie = new Cookie(AuthService.TOKEN_COOKIE, freshToken);
+        MvcResult created = mvc.perform(post("/api/support/sessions")
+                        .cookie(freshCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"他人会话\",\"customerName\":\"测试客户\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        long freshId = mapper.readTree(
+                created.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("id").asLong();
+        MvcResult freshList = mvc.perform(get("/api/support/sessions").cookie(freshCookie))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode freshSessions = mapper.readTree(
+                freshList.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("sessions");
+        JsonNode freshItem = null;
+        for (JsonNode item : freshSessions) {
+            if (item.path("id").asLong() == freshId) {
+                freshItem = item;
+            }
+        }
+        assertNotNull(freshItem, "列表应含 t5-fresh 的会话");
+        assertEquals("t5-fresh", freshItem.path("ownerName").asText(), "映射缺失应回显账号");
+        assertEquals("t5-fresh", freshItem.path("createdByName").asText(), "映射缺失应回显账号");
+    }
+
+    /**
+     * 个人转派对象存在性校验（T1 审查移交，优化轮 Task 5）：目标账号无姓名映射
+     * （等效从未登录过 Odyssey）→ 400「转派对象不存在」，归属不变。
+     */
+    @Test
+    void forward转给不存在账号400() throws Exception {
+        long id = createSession();
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"t5-ghost\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("转派对象不存在：t5-ghost"));
+        assertEquals("tester", chatStore.findSession(id).get("owner"), "转派失败归属不变");
     }
 
     // ------------------------------------------------------------------

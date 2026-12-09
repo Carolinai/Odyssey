@@ -96,6 +96,17 @@ public class SessionStore {
         return sessions.get(token);
     }
 
+    /**
+     * 全部会话的只读快照（令牌 → 会话信息）：供启动回填姓名映射等只读场景遍历，
+     * 返回副本，外部修改不影响内部缓存。
+     */
+    public synchronized Map<String, SessionInfo> readAll() {
+        if (sessions == null) {
+            load();
+        }
+        return new HashMap<>(sessions);
+    }
+
     /** 注销：删除会话 */
     public synchronized void remove(String token) {
         if (sessions == null) {

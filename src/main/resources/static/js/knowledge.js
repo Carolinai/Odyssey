@@ -9,6 +9,19 @@ const el = id => document.getElementById(id);
 let items = [];        // 列表缓存
 let editingId = null;  // 当前编辑的知识 id；null = 新增
 let saving = false;    // 保存请求进行中（防重复提交）
+let userNames = {};    // 账号→姓名映射（users/names，后端未带 createdByName 时前端兜底翻译）
+
+/** 账号 → 展示名：优先姓名映射，缺失回显账号（冒烟反馈 2 兜底口径） */
+function displayName(account) {
+    if (!account) return '';
+    const name = userNames[String(account)];
+    return (name && String(name).trim()) ? String(name) : String(account);
+}
+
+/** 创建人展示名：后端 createdByName 优先（T5 已输出），缺失走前端映射翻译，再缺失回显账号 */
+function creatorName(item) {
+    return item.createdByName || displayName(item.created_by) || '—';
+}
 
 /** 来源 → 中文标签 */
 const SOURCE_LABELS = { session: '会话提炼', manual: '手动' };
@@ -71,9 +84,9 @@ async function loadList() {
         src.textContent = SOURCE_LABELS[item.source] || item.source || '—';
         tdSrc.appendChild(src);
         tr.appendChild(tdSrc);
-        // 创建人
+        // 创建人（优化单 14：显示中文姓名；后端 createdByName 优先，缺失走前端映射兜底）
         const tdBy = document.createElement('td');
-        tdBy.textContent = item.created_by || '—';
+        tdBy.textContent = creatorName(item);
         tr.appendChild(tdBy);
         // 更新时间
         const tdTime = document.createElement('td');
@@ -108,7 +121,7 @@ async function openView(id) {
     el('kn-view-title').textContent = item ? (item.title || '（无标题）') : '知识 #' + id;
     el('kn-view-meta').textContent = item
         ? '来源：' + (SOURCE_LABELS[item.source] || item.source || '—')
-            + ' · 创建人：' + (item.created_by || '—')
+            + ' · 创建人：' + creatorName(item)
             + ' · 更新：' + fmtDate(item.updated_at)
         : '';
     el('kn-view-body').innerHTML = item ? renderMd(item.content_md || '（内容为空）') : '加载中…';
@@ -170,7 +183,7 @@ async function saveEdit() {
         closeEdit();
         loadList();
     } catch (e) {
-        alert('保存失败：' + e.message);
+        toast('保存失败：' + e.message);
     } finally {
         saving = false;
         saveBtn.disabled = false;
@@ -186,7 +199,7 @@ async function removeItem(item) {
         toast('已删除');
         loadList();
     } catch (e) {
-        alert('删除失败：' + e.message);
+        toast('删除失败：' + e.message);
     }
 }
 
@@ -210,3 +223,9 @@ el('kn-view-mask').addEventListener('click', e => {
 });
 
 loadList();
+// 姓名映射兜底：后端正常时列表已带 createdByName；此拉取覆盖旧后端/映射缺失场景，
+// 到达后重刷一次列表让创建人显示中文姓名（冒烟反馈 2）
+api('/api/support/users/names').then(map => {
+    userNames = map || {};
+    loadList();
+}).catch(() => { /* 拉取失败按账号回显 */ });

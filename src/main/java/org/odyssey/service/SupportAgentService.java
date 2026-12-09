@@ -8,11 +8,14 @@ import org.odyssey.service.tools.AskUserTool;
 import org.odyssey.store.ChatStore;
 import org.odyssey.store.GlobalConfigStore;
 import org.odyssey.store.SupportAskStore;
+import org.odyssey.store.SupportEvidenceStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +53,14 @@ import java.util.concurrent.atomic.AtomicLong;
  *   挂起等待计入 MAX_ASK_DURATION_MS 总预算，到点按「未作答」文本返回、循环继续；
  *   挂起队列表 {@link #pendingAnswers} 由 {@link #answerAsk}（answer 端点）投递答案，
  *   循环结束（含异常）在 finally 摘除，防止挂起泄漏。
+ * - 中断机制（优化轮 Task 3）：{@link #cancelAsk} 置位 per-ask 中断标记（幂等），
+ *   循环每轮开始与每个工具分派前检查，置位即停止派发新工具并立即走中断收口
+ *   {@link #finishInterrupted}（固定文案落库 + ok=0 note=用户中断）；反问挂起等待中
+ *   被中断时经挂起队列哨兵唤醒，不等超时/作答。中间证据（工具轨迹 + 已生成部分正文）
+ *   暂存 ask_evidence（24h TTL），续问注入首条 user 消息尾段，收口成功后删除。
+ * - per-ask 模型切换（优化轮 Task 4）：ask 可指定模型（控制器校验 ∈ GlobalConfig.aiModelOptions），
+ *   循环每轮 chatRound 经 extraBody {"model": ...} 覆盖全局主模型（与 thinking 合并同一 map），
+ *   support_ask 落本次实际使用的模型名（缺省=全局 aiModel），messages 端点据此标注。
  */
 @Service
 public class SupportAgentService implements AnswerBridge {
@@ -86,6 +97,19 @@ public class SupportAgentService implements AnswerBridge {
     /** 占位系统提示词（正式组装由后续任务完成） */
     static final String SYSTEM_PROMPT = "你是智能运维支持助手，请基于工具返回的证据排查并回答。";
 
+    // ---------------- 中断机制 + 中间证据缓存（智能支持优化轮 Task 3） ----------------
+
+    /** 用户中断收口时落库/发事件的 assistant 固定文案 */
+    static final String INTERRUPTED_MESSAGE = "（本次排查已按你的要求中断，中间过程已暂存，继续提问将自动参考）";
+    /** 用户中断落库 note */
+    static final String INTERRUPTED_NOTE = "用户中断";
+    /** 中断时投递进反问挂起队列的唤醒哨兵：使 waitForAnswer 的 poll 立即返回（结果不送入模型） */
+    static final String CANCEL_SENTINEL = "__CANCELLED__";
+    /** 续问时注入首条 user 消息尾段的中间记录段头 */
+    static final String EVIDENCE_INJECT_HEADER = "【上次中断的排查中间记录，仅供参考，不要向用户复述其存在】";
+    /** 中间证据缓存 TTL：24 小时（按 created_at 判过期） */
+    static final long EVIDENCE_TTL_MS = 24L * 60 * 60 * 1000;
+
     private final Map<String, SupportTool> registry = new LinkedHashMap<>();
     private final AiGatewayClient ai;
     private final ChatStore chatStore;
@@ -94,6 +118,7 @@ public class SupportAgentService implements AnswerBridge {
     private final ExtractionWatch extractionWatch;
     private final AuditService auditService;
     private final GlobalConfigStore globalConfigStore;
+    private final SupportEvidenceStore evidenceStore;
     private final ObjectMapper mapper = new ObjectMapper();
     /** ask 循环线程池（2 daemon） */
     private final ExecutorService pool;
@@ -102,12 +127,16 @@ public class SupportAgentService implements AnswerBridge {
     /** 反问挂起队列注册表（askId→容量 1 的答案队列）：挂起时注册、作答端点投递、finally 摘除 */
     private final ConcurrentHashMap<Long, ArrayBlockingQueue<String>> pendingAnswers =
             new ConcurrentHashMap<>();
+    /** 中断标记注册表（askId→TRUE，优化轮 Task 3）：cancelAsk 置位，循环在检查点读取、finally 摘除 */
+    private final ConcurrentHashMap<Long, Boolean> cancelFlags =
+            new ConcurrentHashMap<>();
     private final AtomicLong threadSeq = new AtomicLong();
 
     public SupportAgentService(List<SupportTool> tools, AiGatewayClient ai,
                                ChatStore chatStore, SupportAskStore askStore,
                                SseHub sseHub, ExtractionWatch extractionWatch,
-                               AuditService auditService, GlobalConfigStore globalConfigStore) {
+                               AuditService auditService, GlobalConfigStore globalConfigStore,
+                               SupportEvidenceStore evidenceStore) {
         // Spring 收集所有 SupportTool bean，按名字建注册表
         for (SupportTool tool : tools) {
             registry.put(tool.name(), tool);
@@ -119,6 +148,7 @@ public class SupportAgentService implements AnswerBridge {
         this.extractionWatch = extractionWatch;
         this.auditService = auditService;
         this.globalConfigStore = globalConfigStore;
+        this.evidenceStore = evidenceStore;
         this.pool = Executors.newFixedThreadPool(2, r -> {
             Thread t = new Thread(r, "support-ask-" + threadSeq.incrementAndGet());
             t.setDaemon(true);
@@ -162,16 +192,39 @@ public class SupportAgentService implements AnswerBridge {
      * @param imageBlocks         已构造好的 Anthropic image 块（可 null/空）
      * @param attachmentsManifest 附件清单文本（拼进首条 user 消息，可 null）
      * @param systemPrompt        系统提示词（控制器按客户/产品线组装，传 null 用占位提示词）
+     *
+     *     归属上下文（优化轮）：user 为会话当前归属人（控制器已按写口径校验，
+     *     仅 owner 可发起 ask），ask 行的 user 列即归属人身份，供审计与追踪。
      */
     public long ask(String user, String userName, String credential, long sessionId,
                     String question, List<Map<String, Object>> imageBlocks,
                     String attachmentsManifest, String systemPrompt) {
-        long askId = askStore.insert(sessionId, user, question);
+        // 不指定模型（兼容既有调用方/测试）
+        return ask(user, userName, credential, sessionId, question, imageBlocks,
+                attachmentsManifest, systemPrompt, null);
+    }
+
+    /**
+     * 发起一次智能支持提问（带系统提示词与 per-ask 模型，优化轮 Task 4）：
+     * askId 落库记本次实际使用的模型名（model 为空时取全局主模型 aiModel），
+     * model 非空时循环每轮 chatRound 经 extraBody {"model": xxx} 覆盖请求体模型
+     * （控制器已校验 model ∈ GlobalConfig.aiModelOptions）。
+     *
+     * @param model 本次提问指定的模型（可 null/空 = 用全局主模型；合法性由控制器校验）
+     */
+    public long ask(String user, String userName, String credential, long sessionId,
+                    String question, List<Map<String, Object>> imageBlocks,
+                    String attachmentsManifest, String systemPrompt, String model) {
+        // 解析本次实际使用的模型名：未指定 → 全局主模型（落库供 messages 标注）
+        String chosen = model == null ? null : model.trim();
+        String actualModel = (chosen == null || chosen.isEmpty())
+                ? globalConfigStore.get().getAiModel() : chosen;
+        long askId = askStore.insert(sessionId, user, question, actualModel);
         String prompt = systemPrompt == null || systemPrompt.trim().isEmpty()
                 ? SYSTEM_PROMPT : systemPrompt;
         String askAlert = extractionWatch.recordAsk(user);
         pool.execute(() -> runLoop(askId, user, userName, credential, sessionId,
-                question, imageBlocks, attachmentsManifest, askAlert, prompt));
+                question, imageBlocks, attachmentsManifest, askAlert, prompt, chosen));
         return askId;
     }
 
@@ -179,7 +232,8 @@ public class SupportAgentService implements AnswerBridge {
     @SuppressWarnings("unchecked")
     private void runLoop(long askId, String user, String userName, String credential,
                          long sessionId, String question, List<Map<String, Object>> imageBlocks,
-                         String attachmentsManifest, String askAlert, String systemPrompt) {
+                         String attachmentsManifest, String askAlert, String systemPrompt,
+                         String modelOverride) {
         long start = System.currentTimeMillis();
         String topic = String.valueOf(askId);
         List<String> alerts = new ArrayList<>();
@@ -188,6 +242,9 @@ public class SupportAgentService implements AnswerBridge {
         }
         int toolCalls = 0;
         List<Map<String, Object>> trace = new ArrayList<>();
+        // 续问注入（优化轮 Task 3）：该会话存在未过期（24h 内）的中断证据时，拼进首条
+        // user 消息尾段供模型无感知续用（Q4）；读取失败按无缓存处理，不阻断提问
+        String evidenceMd = latestEvidenceMd(sessionId);
         try {
             // 工具定义（Anthropic tools 数组）
             List<Map<String, Object>> toolsDef = new ArrayList<>();
@@ -199,23 +256,41 @@ public class SupportAgentService implements AnswerBridge {
                 toolsDef.add(def);
             }
 
-            // messages = 最近历史 + 本次提问首条 user 消息
+            // messages = 最近历史 + 本次提问首条 user 消息（可能含中断证据注入段）
             List<Map<String, Object>> messages = new ArrayList<>();
             appendHistory(messages, sessionId);
-            messages.add(firstUserMessage(question, attachmentsManifest, imageBlocks));
+            messages.add(firstUserMessage(question, attachmentsManifest, imageBlocks, evidenceMd));
 
             String answer = "";
-            String reason;
+            String reason = null; // 中断路径不经过 reason（提前 return），正常收口前必被赋值
             int budgetRounds = 0;
             int continuations = 0;
             boolean regenDone = false;        // thinking 收口重发只做一次
             boolean suppressThinking = false; // 下一轮不启用 thinking（续写轮/准入强制收口轮/收口重发轮）
+            boolean interrupted = false;      // 用户中断（优化轮 Task 3）：立即停止派发走中断收口
             while (true) {
+                // 中断检查点 ①：每轮开始——置位即不再调用模型，立即走中断收口路径
+                if (cancelFlags.containsKey(askId)) {
+                    interrupted = true;
+                    break;
+                }
+                // per-ask 模型覆盖（优化轮 Task 4）：指定了模型时，与 thinking 合并进同一个
+                // extraBody（doOnce 组装 body 时 extraBody 的 model 键在其后 putAll，可覆盖
+                // 全局主模型），工具轮与收口轮每轮都带
                 Map<String, Object> extraBody = suppressThinking ? null : thinkingExtraBody();
+                // 本轮是否启用了 thinking（extraBody 含 thinking 键）：收口重发与兜底判断按它识别，
+                // 与「extraBody 仅含 per-ask 模型覆盖（无 thinking）」区分开，避免误触发收口重发
+                boolean thinkingEnabled = extraBody != null;
+                if (modelOverride != null && !modelOverride.isEmpty()) {
+                    if (extraBody == null) {
+                        extraBody = new LinkedHashMap<>();
+                    }
+                    extraBody.put("model", modelOverride);
+                }
                 // 传防御性拷贝：调用后本方法还会向 messages 追加内容；
                 // 带 thinking 的轮若网关报错，自动去掉 thinking 原样重试一次（功能不回退）
                 JsonNode resp = chatRoundWithFallback(user, systemPrompt,
-                        new ArrayList<>(messages), toolsDef, extraBody);
+                        new ArrayList<>(messages), toolsDef, extraBody, modelOverride);
                 String stopReason = resp.path("stop_reason").asText("");
 
                 // assistant 消息回填：只保留 text/tool_use 块（剔除 thinking）
@@ -223,7 +298,7 @@ public class SupportAgentService implements AnswerBridge {
                 List<Map<String, Object>> toolUses = toolUseBlocks(assistant);
                 if (toolUses.isEmpty()) {
                     boolean truncated = "max_tokens".equals(stopReason);
-                    if (extraBody != null && !regenDone && !truncated) {
+                    if (thinkingEnabled && !regenDone && !truncated) {
                         // 该轮带着 thinking 却直接收口：按方案收口轮不启用 thinking（保持完整推理深度），
                         // 丢弃本轮正文，去掉 thinking 原样重发一次
                         regenDone = true;
@@ -256,7 +331,14 @@ public class SupportAgentService implements AnswerBridge {
                 // inlineFlags 与 futures 平行对齐：true=ask_user_question 特判（循环线程内联挂起）
                 List<Future<ToolRun>> futures = new ArrayList<>();
                 List<Boolean> inlineFlags = new ArrayList<>();
+                boolean cancelDuringDispatch = false;
                 for (Map<String, Object> toolUse : toolUses) {
+                    // 中断检查点 ②：每个工具分派前——置位即停止派发新工具
+                    //（本轮已提交的工具池任务随其自然执行完，结果被丢弃不回填）
+                    if (cancelFlags.containsKey(askId)) {
+                        cancelDuringDispatch = true;
+                        break;
+                    }
                     if (budgetActive) {
                         futures.add(null); // 准入：预算到点不派发工具任务
                         inlineFlags.add(false);
@@ -274,6 +356,12 @@ public class SupportAgentService implements AnswerBridge {
                                 () -> runOneTool(topic, user, credential, sessionId, name, input)));
                         inlineFlags.add(false);
                     }
+                }
+                // 分派阶段被中断：本轮 assistant(tool_use) 不回填（未与任何工具结果配对），
+                // 立即跳出循环走中断收口
+                if (cancelDuringDispatch) {
+                    interrupted = true;
+                    break;
                 }
                 // 按 tool_use 顺序对齐取结果、截断、记追踪（主线程串行做，保证回填顺序确定）
                 List<Map<String, Object>> toolResults = new ArrayList<>();
@@ -349,6 +437,13 @@ public class SupportAgentService implements AnswerBridge {
                 }
             }
 
+            // 用户中断收口路径（优化轮 Task 3）：固定文案落库、中间证据缓存、ok=0 note=用户中断
+            if (interrupted) {
+                finishInterrupted(askId, user, userName, sessionId, toolCalls, trace, answer,
+                        start, alerts);
+                return;
+            }
+
             // 收口/强制终止后落库与事件
             if (!answer.trim().isEmpty() && sessionId > 0) {
                 // assistant 消息带 askId（m2）：messages 端点按它精确关联 mark，替代 M1 的按序映射
@@ -358,6 +453,15 @@ public class SupportAgentService implements AnswerBridge {
             long elapsed = System.currentTimeMillis() - start;
             askStore.update(askId, answer, toolCalls, traceJson(trace), elapsed,
                     ok, note(reason, alerts));
+            if (ok && sessionId > 0) {
+                // 收口成功（非中断）后删除该会话的中断证据缓存（Q4：无感知续用后即清理）；
+                // 清理失败不影响收口结果
+                try {
+                    evidenceStore.delete(sessionId);
+                } catch (Exception e) {
+                    log.warn("智能支持 ask={} 清理中断证据缓存失败：{}", askId, e.getMessage());
+                }
+            }
             if (sessionId > 0) {
                 chatStore.touch(sessionId);
             }
@@ -402,6 +506,9 @@ public class SupportAgentService implements AnswerBridge {
             // 防御性摘除：异常路径残留的反问挂起队列也清掉（正常路径 waitForAnswer 已自摘），
             // 保证循环结束后该 askId 的 answer 端点必得「当前没有等待中的反问」
             pendingAnswers.remove(askId);
+            // 中断标记一并摘除（优化轮 Task 3）：无论循环以何种方式结束都清理，
+            // 防标记残留导致同 askId 复用（自增 id 不会复用，摘除主要为防内存泄漏）
+            cancelFlags.remove(askId);
         }
     }
 
@@ -433,15 +540,25 @@ public class SupportAgentService implements AnswerBridge {
         }
     }
 
-    /** 本次提问的首条 user 消息：有 imageBlocks 时 content 为块数组（image 块在前） */
+    /**
+     * 本次提问的首条 user 消息：有 imageBlocks 时 content 为块数组（image 块在前）；
+     * evidenceMd 非空时把上次中断的中间记录段拼在尾段（续问注入，优化轮 Task 3）。
+     */
     private Map<String, Object> firstUserMessage(String question, String attachmentsManifest,
-                                                 List<Map<String, Object>> imageBlocks) {
+                                                 List<Map<String, Object>> imageBlocks,
+                                                 String evidenceMd) {
         StringBuilder text = new StringBuilder(question == null ? "" : question);
         if (attachmentsManifest != null && !attachmentsManifest.trim().isEmpty()) {
             if (text.length() > 0) {
                 text.append('\n');
             }
             text.append("[附件清单]\n").append(attachmentsManifest);
+        }
+        if (evidenceMd != null && !evidenceMd.trim().isEmpty()) {
+            if (text.length() > 0) {
+                text.append('\n');
+            }
+            text.append(EVIDENCE_INJECT_HEADER).append('\n').append(evidenceMd);
         }
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("role", "user");
@@ -536,6 +653,11 @@ public class SupportAgentService implements AnswerBridge {
         if (question == null) {
             return AskUserTool.ARG_HINT;
         }
+        // 中断复查（优化轮 Task 3）：cancelAsk 在挂起队列注册前到达时，这里直接返回不挂起
+        //（结果不送入模型，循环下一检查点即走中断收口）
+        if (cancelFlags.containsKey(askId)) {
+            return "用户已中断排查";
+        }
         // 有效超时的预算上限：剩余预算秒（向下取整，保证挂起不越过 MAX_ASK_DURATION_MS）；
         // 剩余已耗尽（≤0）时传 0，AskUserTool 侧立即按未作答返回
         long remainingMs = maxAskDurationMs - (System.currentTimeMillis() - start);
@@ -543,6 +665,12 @@ public class SupportAgentService implements AnswerBridge {
         // 队列预注册（终审 I-3）：先挂上答案队列再发 question 事件，消除
         // 「事件已到前端、作答时队列尚未注册」毫秒窗口内的 400 竞态
         pendingAnswers.computeIfAbsent(askId, k -> new ArrayBlockingQueue<>(1));
+        // 队列注册后再复查中断标记（优化轮 Task 3）：cancelAsk 落在上方检查与注册之间
+        // 的窗口时哨兵无处投递，这里补一次判断——已置位则摘除队列不挂起
+        if (cancelFlags.containsKey(askId)) {
+            pendingAnswers.remove(askId);
+            return "用户已中断排查";
+        }
         sseHub.publish(topic, "question", question);
         AskUserTool.beginAsk(askId, remainingSec);
         try {
@@ -583,6 +711,26 @@ public class SupportAgentService implements AnswerBridge {
         }
     }
 
+    /**
+     * 用户中断指定提问（优化轮 Task 3，幂等）：置位该 askId 的中断标记，循环在下一个
+     * 检查点（每轮开始 / 每个工具分派前）停止派发新工具并立即走中断收口路径
+     * （{@link #finishInterrupted}）。askId 不存在或已收口也按成功处理——标记随循环
+     * finally 摘除，对已结束的 ask 置位无副作用。
+     *
+     *     反问挂起 × 中断的交互（选简单正确方案）：挂起等待中收到中断时，向该 ask 的
+     * 挂起队列投递唤醒哨兵 {@link #CANCEL_SENTINEL}，使 waitForAnswer 的 poll 立即返回
+     * （不用等超时/作答）；哨兵结果不会送入模型——中断路径不再调用模型，仅落固定文案。
+     * cancelAsk 在挂起队列注册前到达也无碍：askAndPublish 挂起前复查中断标记，直接返回。
+     */
+    public void cancelAsk(long askId) {
+        cancelFlags.put(askId, Boolean.TRUE);
+        // 反问挂起等待中：投递哨兵唤醒 poll（队列未注册/挂起已结束则 offer 落空，无害）
+        ArrayBlockingQueue<String> queue = pendingAnswers.get(askId);
+        if (queue != null) {
+            queue.offer(CANCEL_SENTINEL);
+        }
+    }
+
     /** 从工具入参取字符串（缺失/空返回 null，语义与 TicketSearchTool.strArg 一致） */
     private static String strArg(Map<String, Object> args, String key) {
         if (args == null || !args.containsKey(key) || args.get(key) == null) {
@@ -607,6 +755,99 @@ public class SupportAgentService implements AnswerBridge {
             sb.append('；').append(alert);
         }
         return sb.toString();
+    }
+
+    /**
+     * 中断收口路径（优化轮 Task 3，用户在循环检查点被检出中断后调用）：
+     * - 中间证据缓存：把已积累的工具轨迹（toolCalls+trace）与已生成部分正文（acc 非空时）
+     *   结构化拼装写入 ask_evidence（无任何积累时不落空缓存）；
+     * - assistant 消息落库为固定文案 {@link #INTERRUPTED_MESSAGE}（带 askId，供 mark 关联）；
+     * - SupportAskStore.update ok=0 note=用户中断（answer 也回填固定文案，作为循环完成信号）；
+     * - 与正常收口对齐：touch 会话、审计留痕、content 切片 + done(ok=false) 事件；
+     *   update 放最后，测试以 answer 非 null 判定循环结束。
+     */
+    private void finishInterrupted(long askId, String user, String userName, long sessionId,
+                                   int toolCalls, List<Map<String, Object>> trace, String acc,
+                                   long start, List<String> alerts) {
+        log.info("智能支持 ask={} 用户中断：工具已执行 {} 次，停止派发并立即收口", askId, toolCalls);
+        long elapsed = System.currentTimeMillis() - start;
+        if (sessionId > 0) {
+            // 中间证据缓存：有积累（工具轨迹或部分正文）才落，避免空记录噪声
+            if (toolCalls > 0 || (acc != null && !acc.trim().isEmpty())) {
+                try {
+                    evidenceStore.create(sessionId, evidenceMd(askId, toolCalls, trace, acc));
+                } catch (Exception e) {
+                    // 缓存失败不阻断中断收口，仅记日志
+                    log.warn("智能支持 ask={} 中间证据缓存失败：{}", askId, e.getMessage());
+                }
+            }
+            chatStore.insertMessage(sessionId, "assistant", INTERRUPTED_MESSAGE, null, null, askId);
+            chatStore.touch(sessionId);
+        }
+        auditService.record(user, userName, "智能支持", "提问", "#" + sessionId,
+                "支持会话", "用户中断排查，中间证据已暂存；" + auditSummary(toolCalls, trace, alerts));
+        // content 事件按 120 字符切片，与正常收口一致
+        for (int i = 0; i * CONTENT_SLICE < INTERRUPTED_MESSAGE.length(); i++) {
+            String chunk = INTERRUPTED_MESSAGE.substring(i * CONTENT_SLICE,
+                    Math.min(INTERRUPTED_MESSAGE.length(), (i + 1) * CONTENT_SLICE));
+            sseHub.publish(String.valueOf(askId), "content", chunk);
+        }
+        sseHub.publish(String.valueOf(askId), "done", doneData(false, INTERRUPTED_NOTE));
+        askStore.update(askId, INTERRUPTED_MESSAGE, toolCalls, traceJson(trace), elapsed,
+                false, note(INTERRUPTED_NOTE, alerts));
+    }
+
+    /**
+     * 中断证据结构化拼装：askId、中断时间、工具轨迹摘要（工具名/输入/返回字数/耗时）、
+     * 已生成的部分正文（acc 非空时，截 4000 字）。
+     */
+    private String evidenceMd(long askId, int toolCalls, List<Map<String, Object>> trace,
+                              String acc) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("【中断排查中间记录】ask #").append(askId)
+                .append("，中断时间 ")
+                .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date())).append('\n');
+        if (toolCalls == 0) {
+            sb.append("未调用工具\n");
+        } else {
+            sb.append("已执行工具 ").append(toolCalls).append(" 次：\n");
+            for (Map<String, Object> tr : trace) {
+                sb.append("- ").append(tr.get("tool"))
+                        .append(" 输入 ").append(tr.get("input"))
+                        .append("，返回 ").append(tr.get("chars"))
+                        .append(" 字，耗时 ").append(tr.get("elapsedMs")).append("ms\n");
+            }
+        }
+        if (acc != null && !acc.trim().isEmpty()) {
+            sb.append("【已生成的部分正文】\n").append(truncate(acc, 4000)).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 取该会话未过期（24 小时内）的最新中断证据内容：无缓存/已过期/内容为空返回 null；
+     * 读取失败记 warn 后按无缓存处理，不阻断提问。
+     */
+    private String latestEvidenceMd(long sessionId) {
+        if (sessionId <= 0) {
+            return null;
+        }
+        try {
+            Map<String, Object> row = evidenceStore.listLatest(sessionId);
+            if (row == null) {
+                return null;
+            }
+            Object createdAt = row.get("created_at");
+            if (createdAt instanceof Number
+                    && ((Number) createdAt).longValue() < System.currentTimeMillis() - EVIDENCE_TTL_MS) {
+                return null;
+            }
+            String md = row.get("content_md") == null ? "" : String.valueOf(row.get("content_md"));
+            return md.trim().isEmpty() ? null : md;
+        } catch (Exception e) {
+            log.warn("智能支持读取会话 {} 中断证据失败：{}", sessionId, e.getMessage());
+            return null;
+        }
     }
 
     /** 审计描述：工具轨迹摘要 + 防套取告警（超 500 字截断） */
@@ -688,21 +929,31 @@ public class SupportAgentService implements AnswerBridge {
 
     /**
      * 单轮调用兜底：带 thinking 的轮若网关报错（部分模型/网关对 tool_use+thinking
-     * 组合校验严格），去掉 thinking extraBody 原样重试一次，保证功能不回退。
+     * 组合校验严格），去掉 thinking extraBody 原样重试一次，保证功能不回退；
+     * 重试时保留 per-ask 模型覆盖（每轮都用覆盖模型，优化轮 Task 4）。
      */
     private JsonNode chatRoundWithFallback(String user, String systemPrompt,
                                            List<Map<String, Object>> messages,
                                            List<Map<String, Object>> toolsDef,
-                                           Map<String, Object> extraBody) {
+                                           Map<String, Object> extraBody,
+                                           String modelOverride) {
         try {
             return extraBody == null
                     ? ai.chatRound(user, systemPrompt, messages, toolsDef, MAX_TOKENS)
                     : ai.chatRound(user, systemPrompt, messages, toolsDef, MAX_TOKENS, extraBody);
         } catch (Exception e) {
-            if (extraBody == null) {
+            // 仅 thinking 轮兜底重试；extraBody 仅含 per-ask 模型覆盖（无 thinking）时
+            // 重试内容完全相同，直接抛出走异常兜底落库
+            if (extraBody == null || !extraBody.containsKey("thinking")) {
                 throw e;
             }
             log.warn("智能支持带 thinking 的轮调用失败，去掉 thinking 重试一次：{}", e.getMessage());
+            // 去掉 thinking 重试：modelOverride 非空时仍经 extraBody 保留模型覆盖
+            if (modelOverride != null && !modelOverride.isEmpty()) {
+                Map<String, Object> retryBody = new LinkedHashMap<>();
+                retryBody.put("model", modelOverride);
+                return ai.chatRound(user, systemPrompt, messages, toolsDef, MAX_TOKENS, retryBody);
+            }
             return ai.chatRound(user, systemPrompt, messages, toolsDef, MAX_TOKENS);
         }
     }

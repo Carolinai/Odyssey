@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Odyssey - 项目组设置</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/style.css">
+    <style>
+        /* 项目组设置页：组列表 + 建组/改名 + 成员管理（骨架照排查知识页） */
+        .pg-toolbar { display: flex; gap: 8px; align-items: center; }
+        .pg-member-count { font-size: 12px; color: #888; }
+        .pg-priority-tag {
+            font-size: 12px; padding: 2px 8px; border-radius: 10px; white-space: nowrap;
+            background: #f7f3e3; color: #7d6608;
+        }
+        .pg-modal { width: min(560px, calc(100vw - 48px)); }
+        .pg-form-label { display: block; font-size: 13px; color: #555; margin-bottom: 4px; }
+        .pg-form-input {
+            width: 100%; box-sizing: border-box; border: 1px solid #ccd6e0;
+            border-radius: 6px; padding: 8px 10px; font-size: 13px; font-family: inherit;
+        }
+        .pg-form-input:focus { outline: none; border-color: #2980b9; }
+        .pg-form-hint { font-size: 12px; color: #999; margin-top: 4px; }
+        .pg-add-row { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; }
+        .pg-add-row input[type="text"] {
+            flex: 1; border: 1px solid #ccd6e0; border-radius: 6px;
+            padding: 6px 10px; font-size: 13px; font-family: inherit;
+        }
+        .pg-add-row input[type="text"]:focus { outline: none; border-color: #2980b9; }
+        .pg-add-row label { font-size: 13px; color: #555; white-space: nowrap; }
+    </style>
+</head>
+<body data-page="project-groups">
+<div class="layout">
+<aside class="sidebar" id="sidebar"></aside>
+
+<main class="container">
+    <h1>项目组设置</h1>
+    <p class="page-hint">
+        维护智能支持「委派转发」用的项目组：组 = 成员列表 + 唯一优先接收人。<br>
+        会话转给项目组时，优先接收人（★）直接成为会话归属人。成员只需填登录账号，转派时才校验账号是否存在。
+    </p>
+
+    <div class="form-section">
+        <div class="pg-toolbar">
+            <button id="pg-new" class="btn btn-primary" type="button" style="margin-left:auto;">+ 新建项目组</button>
+        </div>
+    </div>
+
+    <div class="form-section">
+        <h2>项目组列表</h2>
+        <div id="pg-list">尚未加载</div>
+    </div>
+</main>
+</div>
+
+<!-- 建组 / 改名弹层（显式保存按钮） -->
+<div class="dash-modal-mask" id="pg-edit-mask" style="display:none;">
+    <div class="dash-modal pg-modal">
+        <div class="dash-modal-head">
+            <span id="pg-edit-title">新建项目组</span>
+            <button type="button" class="dash-modal-close" id="pg-edit-close">×</button>
+        </div>
+        <div class="dash-modal-body" style="padding-top:12px;">
+            <label class="pg-form-label" for="pg-f-name">组名（≤50 字）</label>
+            <input type="text" id="pg-f-name" class="pg-form-input" maxlength="50"
+                   placeholder="如：采集服务支持组">
+            <div class="pg-form-hint">组名全局唯一，建组后可在成员管理中添加成员。</div>
+        </div>
+        <div class="dash-modal-foot">
+            <button type="button" class="btn" id="pg-edit-cancel">取消</button>
+            <button type="button" class="btn btn-primary" id="pg-edit-save">保存</button>
+        </div>
+    </div>
+</div>
+
+<!-- 成员管理弹层 -->
+<div class="dash-modal-mask" id="pg-member-mask" style="display:none;">
+    <div class="dash-modal pg-modal">
+        <div class="dash-modal-head">
+            <span id="pg-member-title">成员管理</span>
+            <button type="button" class="dash-modal-close" id="pg-member-close">×</button>
+        </div>
+        <div class="dash-modal-body" style="padding-top:12px;">
+            <div class="pg-add-row">
+                <input type="text" id="pg-m-user" placeholder="登录账号" maxlength="64">
+                <label><input type="checkbox" id="pg-m-priority"> 设为优先接收人★</label>
+                <button id="pg-m-add" class="btn btn-primary" type="button">添加</button>
+            </div>
+            <div id="pg-member-list">尚未加载</div>
+        </div>
+        <div class="dash-modal-foot">
+            <button type="button" class="btn" id="pg-member-done">完成</button>
+        </div>
+    </div>
+</div>
+
+<script src="/js/common.js"></script>
+<script src="/js/group-management.js"></script>
+</body>
+</html>

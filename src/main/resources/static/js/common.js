@@ -62,6 +62,7 @@ function toast(message) {
 const DEFAULT_MENUS = [
     { key: 'support', label: '智能支持', url: '/support.html' },
     { key: 'knowledge', label: '排查知识', url: '/knowledge.html' },
+    { key: 'project-groups', label: '项目组设置', url: '/group-management.html' },
     { key: 'envs', label: '客户列表', url: '/' },
     { key: 'build-info', label: '构建信息', url: '/build-info.html' },
     { key: 'jenkins', label: 'Jenkins 视图', url: '/jenkins.html' },
@@ -84,7 +85,7 @@ const DEFAULT_MENUS = [
 
 const MENU_STORE_KEY = 'odyssey.menus.custom';
 /** 内置菜单版本：结构调整或新增内置菜单项时 +1，落后的个人存档会自动迁移/补入 */
-const MENU_VERSION = 8;
+const MENU_VERSION = 9;
 
 // 把 DEFAULT_MENUS 中个人存档缺失的内置项补入：平铺项追加到末尾，组子项补到对应组 children 末尾。
 // 按 key/url 判重，尊重用户已有的排序与改名；组节点在存档中不存在时不凭空生成（尊重用户已删除整组）
@@ -150,7 +151,17 @@ function loadMenuOverride() {
         }
         if (!items || items.length === 0) return null;
         // 过滤 null/非对象项（手工编辑或历史脏数据），避免后续渲染抛错致侧栏整体失效
-        items = items.filter(m => m && typeof m === 'object');
+        const seenMenuSig = new Set();
+        let dedupChanged = false;
+        items = items.filter(m => {
+            if (!m || typeof m !== 'object') return false;
+            // 按 key/url 去重：历史版本迁移曾把「构建信息」重复插入平铺层，就地修复已污染存档
+            const sig = (m.key || m.url) ? (m.key || '') + '|' + (m.url || '') : null;
+            if (!sig) return true;
+            if (seenMenuSig.has(sig)) { dedupChanged = true; return false; }
+            seenMenuSig.add(sig);
+            return true;
+        });
         // 内置菜单地址变更时同步旧的个人覆盖（仅纠正未被用户改过的默认地址）
         items.forEach(m => {
             if (m && m.key === 'jenkins' && m.url === '/index.html?view=jenkins') {
@@ -177,7 +188,9 @@ function loadMenuOverride() {
                     if (!flatInfo) flatInfo = moved;
                 }
             }
-            if (flatInfo) {
+            // 仅当构建信息是从工单组搬出（原存档没有平铺项）时才插到 Jenkins 上方；
+            // 已是平铺项则保持原位，避免再次插入致菜单出现两个「构建信息」
+            if (flatInfo && !items.includes(flatInfo)) {
                 const at = items.findIndex(m => m && m.key === 'jenkins');
                 items.splice(at >= 0 ? at : items.length, 0, flatInfo);
             }
@@ -211,7 +224,19 @@ function loadMenuOverride() {
                     items.splice(items.findIndex(m => m && (m.key === 'support' || m.url === '/support.html')) + 1, 0, knowledgeItem);
                 }
             }
+            // v8→v9：「项目组设置」为新增一级菜单，addMissingBuiltins 补入在末尾后，归位到「排查知识」下方
+            const pgItem = items.find(m => m && (m.key === 'project-groups' || m.url === '/group-management.html'));
+            if (pgItem) {
+                const cur = items.indexOf(pgItem);
+                const knowledgeIdx = items.findIndex(m => m && (m.key === 'knowledge' || m.url === '/knowledge.html'));
+                if (knowledgeIdx >= 0 && cur !== knowledgeIdx + 1) {
+                    items.splice(cur, 1);
+                    items.splice(knowledgeIdx + 1, 0, pgItem);
+                }
+            }
             saveMenuOverride(items); // 以当前版本重新存档
+        } else if (dedupChanged) {
+            saveMenuOverride(items); // 版本已最新但清除了历史重复项：就地重存
         }
         return items;
     } catch (e) {
@@ -236,6 +261,7 @@ function currentMenus() {
 const MENU_ICONS = {
     support: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
     knowledge: '<path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.9 10.6c.6.6.9 1.3.9 2.1v.3h6v-.3c0-.8.3-1.5.9-2.1A6 6 0 0 0 12 3z"/>',
+    'project-groups': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     envs: '<path d="M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     jenkins: '<circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="8"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
     decrypt: '<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>',
@@ -335,7 +361,8 @@ function setMenuBadge(key, count) {
     document.head.appendChild(st);
 })();
 
-// 待认领红点轮询：任何页面每 30s 拉一次 claim-pool，把待认领数挂到「智能支持」菜单项上
+// 「转派给我」红点轮询：任何页面每 30s 拉一次 forwarded-count（owner=me 且 forwarded），
+// 把待处理数挂到「智能支持」菜单项上（优化轮：红点语义由「待认领」改为「转派给我」）
 let badgePollStarted = false;
 function startBadgePoll() {
     if (badgePollStarted) return;
@@ -346,8 +373,8 @@ function startBadgePoll() {
     badgePollStarted = true;
     const poll = async () => {
         try {
-            const data = await api('/api/support/claim-pool');
-            setMenuBadge('support', (data.sessions || []).length);
+            const data = await api('/api/support/forwarded-count');
+            setMenuBadge('support', data && typeof data.count === 'number' ? data.count : 0);
         } catch (e) { /* 瞬时失败保留上次数值 */ }
     };
     poll();
@@ -651,18 +678,55 @@ function loadGlobalConfig() {
 }
 
 /**
- * 轻量 Markdown 渲染（AI 报告/经验为受控生成内容，结构固定：标题/列表/引用/分隔线/粗体/行内代码）。
+ * 轻量 Markdown 渲染（AI 报告/经验为受控生成内容，结构固定：标题/列表/引用/分隔线/粗体/行内代码/表格）。
  * 先整体转义 HTML 再做替换，防注入。报告页与经验库页共用。
+ * 表格语法（优化单 6）：| 起止的行 + 下一行 ---|--- 分隔行 → <table>；空单元格容错，列数按表头对齐。
  */
 function renderMd(md) {
     const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const inline = s => esc(s)
         .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
         .replace(/`([^`]+)`/g, '<code>$1</code>');
+    // 表格行拆单元格：去首 | 与尾 |（尾 | 允许缺省）后按 | 切分，单元格内已由 inline 转义
+    const splitRow = row => row.trim().replace(/^\|/, '').replace(/\|\s*$/, '').split('|');
+    // 表格行：以 | 开头且至少还有一个 |（单格行 "| a |" 也满足）；避免把普通文本误判
+    const isTableRow = line => {
+        const t = line.trim();
+        return t.charAt(0) === '|' && t.length >= 2 && t.indexOf('|', 1) >= 0;
+    };
+    // 分隔行：每个单元格均为 :?---?:? 形态（容错空单元格）
+    const isSepRow = line => isTableRow(line)
+        && splitRow(line).every(c => /^\s*:?-+:?\s*$/.test(c) || c.trim() === '');
     let html = '', listOpen = false;
     const closeList = () => { if (listOpen) { html += '</ul>'; listOpen = false; } };
-    md.split('\n').forEach(raw => {
-        const line = raw.trimEnd();
+    const lines = md.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trimEnd();
+        // Markdown 表格：当前行是表格行且下一行是分隔行时整块渲染为 <table>，
+        // 连续表格行并入表体；列数不齐时按表头列数补空单元格
+        if (isTableRow(line) && i + 1 < lines.length && isSepRow(lines[i + 1])) {
+            closeList();
+            const headerCells = splitRow(line);
+            const rows = [];
+            let j = i + 2;
+            while (j < lines.length && isTableRow(lines[j]) && !isSepRow(lines[j])) {
+                rows.push(splitRow(lines[j]));
+                j++;
+            }
+            html += '<table class="md-table"><thead><tr>';
+            headerCells.forEach(cell => { html += '<th>' + inline(cell.trim()) + '</th>'; });
+            html += '</tr></thead><tbody>';
+            rows.forEach(cells => {
+                html += '<tr>';
+                for (let k = 0; k < headerCells.length; k++) {
+                    html += '<td>' + inline((cells[k] || '').trim()) + '</td>';
+                }
+                html += '</tr>';
+            });
+            html += '</tbody></table>';
+            i = j - 1;
+            continue;
+        }
         const heading = line.match(/^(#{1,4})\s+(.*)$/);
         if (heading) {
             closeList();
@@ -683,7 +747,7 @@ function renderMd(md) {
             closeList();
             html += '<p>' + inline(line) + '</p>';
         }
-    });
+    }
     closeList();
     return html;
 }

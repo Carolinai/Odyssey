@@ -10,7 +10,8 @@ import java.util.Map;
 
 /**
  * 工单问答会话/消息存储（spec-phase2 §4.3）：
- * chat_session 按创建者隔离，列表按 updated_at 倒序（继续对话的会话排前）；
+ * chat_session 列表语义（优化轮）：owner=本人（归属人）或 created_by=本人（原提问人），
+ * 按 updated_at 倒序（继续对话的会话排前）；
  * chat_message 多轮持久化，assistant 消息的 refs_json 记录引用的工单 uuid 列表。
  */
 @Repository
@@ -28,11 +29,24 @@ public class ChatStore {
         return createSession(user, title, "qa");
     }
 
-    /** 创建指定类型的会话（kind：qa = 工单问答 / support = 智能支持），返回 id */
+    /**
+     * 创建指定类型的会话（kind：qa = 工单问答 / support = 智能支持），返回 id。
+     * 优化轮：创建即归属——owner = created_by（新状态机 open → forwarded → resolved，
+     * 转派后 owner 改指向新归属人，created_by 恒为原提问人）。
+     */
     public long createSession(String user, String title, String kind) {
+        return createSession(user, title, kind, null);
+    }
+
+    /**
+     * 创建会话并可携带绑定客户（优化轮 task 6）：新建支持会话必填 customerName
+     * （校验在接口层），AI 排查按该客户锁定；qa 会话与存量路径传 null。
+     */
+    public long createSession(String user, String title, String kind, String customerName) {
         long now = System.currentTimeMillis();
-        jdbc.update("INSERT INTO chat_session(title, created_by, created_at, updated_at, kind)"
-                        + " VALUES (?, ?, ?, ?, ?)", title, user, now, now, kind);
+        jdbc.update("INSERT INTO chat_session(title, created_by, created_at, updated_at, kind, owner, customer_name)"
+                        + " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                title, user, now, now, kind, user, customerName);
         return jdbc.queryForObject("SELECT MAX(id) FROM chat_session", Long.class);
     }
 
@@ -43,47 +57,51 @@ public class ChatStore {
 
     /**
      * 某用户指定类型（kind）的会话列表（新更新的在前）。
-     * m2 双角色：认领人（claimed_by = 本人）的会话同样出现在其列表中，可续聊；
-     * 列表级透出 status/created_by/claimed_by，供前端渲染状态徽标与「已由 xx 认领」提示。
+     * 优化轮单归属人模型：本人是归属人（owner = 本人）或本人是原提问人（created_by = 本人）
+     * 的会话都出现在列表中；列表级透出 status/created_by/owner/group_id，
+     * 供前端渲染状态徽标与「当前由 xx 处理中」提示。
      */
     public List<Map<String, Object>> listSessions(String user, String kind) {
         return jdbc.queryForList("SELECT id, title, created_at, updated_at,"
-                        + " status, created_by, claimed_by"
-                        + " FROM chat_session WHERE (created_by = ? OR claimed_by = ?) AND kind = ?"
+                        + " status, created_by, owner, group_id"
+                        + " FROM chat_session WHERE (created_by = ? OR owner = ?) AND kind = ?"
                         + " ORDER BY updated_at DESC, id DESC", user, user, kind);
     }
 
     /**
-     * 待认领池查询：指定状态的 support 会话列表（新更新的在前）；
-     * 仅透出列表级字段（id/title/created_at/updated_at/status/created_by），不泄露消息等无关内容。
+     * 转派给本人（owner = 本人）且处于 forwarded 态的会话列表（新更新的在前），
+     * 红点计数数据源（GET /api/support/forwarded-count）；
+     * 仅透出列表级字段，不泄露消息等无关内容。
      */
-    public List<Map<String, Object>> listByStatus(String status) {
-        return jdbc.queryForList("SELECT id, title, created_at, updated_at, status, created_by"
-                + " FROM chat_session WHERE status = ? AND kind = 'support'"
-                + " ORDER BY updated_at DESC, id DESC", status);
+    public List<Map<String, Object>> listByStatusFor(String user) {
+        return jdbc.queryForList("SELECT id, title, created_at, updated_at, status, created_by, owner"
+                + " FROM chat_session WHERE owner = ? AND status = 'forwarded' AND kind = 'support'"
+                + " ORDER BY updated_at DESC, id DESC", user);
     }
 
-    /** 单个会话（不存在返回 null）；含 m2 协作状态机列（status/claimed_by/ticket_number） */
+    /** 单个会话（不存在返回 null）；含状态机列（status/owner/group_id/ticket_number）
+     * 与绑定客户（customer_name，优化轮 task 6，存量会话为 NULL） */
     public Map<String, Object> findSession(long id) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT id, title, created_by, created_at, updated_at,"
-                        + " status, claimed_by, ticket_number"
+                        + " status, owner, group_id, ticket_number, customer_name"
                         + " FROM chat_session WHERE id = ?", id);
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    /** 更新会话状态（open / escalated / claimed / resolved；流转约束由服务层负责） */
+    /** 更新会话状态（open / forwarded / resolved；流转约束由服务层负责） */
     public void setStatus(long id, String status) {
         jdbc.update("UPDATE chat_session SET status = ? WHERE id = ?", status, id);
     }
 
-    /**
-     * 认领（原子操作）：仅 escalated 态可认领，一次 UPDATE 同时置 status='claimed' 与 claimed_by；
-     * 返回受影响行数（1 = 认领成功，0 = 状态已不是 escalated，即已被他人认领/非待认领态）。
-     */
-    public int setClaimedBy(long id, String user) {
-        return jdbc.update("UPDATE chat_session SET status = 'claimed', claimed_by = ?"
-                + " WHERE id = ? AND status = 'escalated'", user, id);
+    /** 变更会话归属人（转派）：仅当前归属人可发起，校验在服务/接口层 */
+    public void setOwner(long id, String owner) {
+        jdbc.update("UPDATE chat_session SET owner = ? WHERE id = ?", owner, id);
+    }
+
+    /** 记录/清除转派项目组 id（groupId 为 null 表示个人转派，清除组关联） */
+    public void setGroupId(long id, Long groupId) {
+        jdbc.update("UPDATE chat_session SET group_id = ? WHERE id = ?", groupId, id);
     }
 
     /** 回填关联工单号（智能支持 m2 工单草稿→回填链路） */

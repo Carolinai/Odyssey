@@ -20,6 +20,19 @@
         }
         .support-side-title { font-size: 13px; color: #888; padding: 0 4px; }
         .support-session-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+        /* 状态分组头（优化单 11）：进行中 / 已解决 两组折叠显示 */
+        .support-group-head {
+            display: flex; align-items: center; gap: 6px;
+            font-size: 12px; color: #667f8a; font-weight: 600;
+            padding: 6px 6px 2px; cursor: pointer; user-select: none;
+        }
+        .support-group-head:hover { color: #2980b9; }
+        .support-group-chev { font-size: 10px; transition: transform .15s; }
+        .support-group-head.open .support-group-chev { transform: rotate(90deg); }
+        .support-group-count {
+            background: #e3e8ef; color: #667f8a; border-radius: 8px;
+            padding: 0 7px; font-size: 11px; font-weight: 600;
+        }
         .support-session-item {
             display: flex; align-items: center; gap: 6px;
             padding: 8px 10px; border-radius: 6px; cursor: pointer;
@@ -27,7 +40,10 @@
         }
         .support-session-item:hover { background: #eef3f8; }
         .support-session-item.active { background: #e2eef8; border-color: #bcd8ec; color: #1b5e8f; font-weight: 600; }
-        .support-session-title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .support-session-item .support-session-col { flex: 1; min-width: 0; overflow: hidden; display: flex; flex-direction: column; gap: 2px; }
+        .support-session-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+        /* 会话最近消息时间（优化单 8）：北京时间 yyyy-MM-dd HH:mm */
+        .support-session-time { font-size: 11px; color: #98a2ad; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .support-session-del {
             border: none; background: none; color: #bbb; cursor: pointer;
             font-size: 14px; padding: 0 2px; visibility: hidden; flex-shrink: 0;
@@ -37,40 +53,7 @@
         .support-session-del:disabled { visibility: hidden; }
         .support-empty-side { color: #767f8a; font-size: 12px; padding: 12px 6px; text-align: center; }
 
-        /* 待认领折叠区：转研发后的会话进入待认领池，任何登录用户可认领 */
-        .support-claim-toggle {
-            width: 100%; display: flex; align-items: center; gap: 6px;
-            text-align: left; font-size: 12px; font-family: inherit;
-            background: #fff7ec; border: 1px solid #f0dcc0; color: #b9770e;
-            border-radius: 6px; padding: 6px 10px; cursor: pointer;
-        }
-        .support-claim-toggle:hover { background: #fdefd8; }
-        .support-claim-chev { font-size: 10px; transition: transform .15s; }
-        .support-claim-toggle.open .support-claim-chev { transform: rotate(90deg); }
-        .support-claim-count {
-            background: #e67e22; color: #fff; border-radius: 8px;
-            padding: 1px 7px; font-size: 11px; font-weight: 600;
-        }
-        .support-claim-count.zero { background: #b6bfc8; }
-        .support-claim-list {
-            display: flex; flex-direction: column; gap: 4px;
-            max-height: 200px; overflow-y: auto;
-        }
-        .support-claim-item {
-            display: flex; align-items: center; gap: 6px;
-            font-size: 12px; color: #444; background: #fff;
-            border: 1px solid #e3e8ef; border-radius: 6px; padding: 6px 8px;
-        }
-        .support-claim-title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .support-claim-btn {
-            font-size: 12px; padding: 2px 10px; border-radius: 10px; cursor: pointer;
-            border: 1px solid #2980b9; background: #fff; color: #2980b9; flex-shrink: 0;
-        }
-        .support-claim-btn:hover { background: #2980b9; color: #fff; }
-        .support-claim-btn:disabled { opacity: .5; cursor: default; }
-        .support-claim-mine { font-size: 11px; color: #999; flex-shrink: 0; }
-
-        /* 会话状态徽标：open 灰 / escalated 橙 / claimed 蓝 / resolved 绿 */
+        /* 会话状态徽标：open 灰 / forwarded 蓝 / resolved 绿 */
         .support-status-badge {
             font-size: 12px; padding: 2px 10px; border-radius: 10px;
             flex-shrink: 0; white-space: nowrap;
@@ -78,24 +61,41 @@
         /* 「分析中…」直播标记：该会话有未完成的回答流（切走后仍提示） */
         .support-live-mark { font-size: 11px; color: #2980b9; flex-shrink: 0; white-space: nowrap; }
         .support-status-open { background: #eef1f5; color: #667f8a; }
-        .support-status-escalated { background: #fdebd0; color: #b9770e; }
-        .support-status-claimed { background: #d6eaf8; color: #21618c; }
+        .support-status-forwarded { background: #d6eaf8; color: #21618c; }
         .support-status-resolved { background: #d5f5e3; color: #1e8449; }
 
-        /* 会话头部工具条：状态 + 认领提示 + 关联工单 + 操作按钮 */
+        /* 会话头部工具条：状态 + 归属提示 + 绑定客户 + 关联工单 + 操作按钮 */
         .support-head {
             display: none; align-items: center; gap: 10px; flex-wrap: wrap;
             padding: 10px 32px; border-bottom: 1px solid #e3e8ef; background: #fff;
         }
         .support-head-title {
-            font-weight: 600; font-size: 14px; color: #333; flex: 1; min-width: 120px;
-            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+            font-weight: 600; font-size: 14px; color: #333;
+            min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         }
-        .support-claimed-hint { font-size: 12px; color: #7d3c98; flex-shrink: 0; }
+        /* 标题 + 改名 icon 组：icon 紧贴标题文字，标题过长时先截断（优化单 4） */
+        .support-title-wrap { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
+        .support-rename-btn {
+            border: none; background: none; color: #98a2ad; cursor: pointer;
+            padding: 3px; display: flex; align-items: center; flex-shrink: 0; border-radius: 4px;
+        }
+        .support-rename-btn:hover { color: #2980b9; background: #eef3f8; }
+        .support-rename-btn:disabled { opacity: .5; cursor: default; }
+        .support-rename-btn svg { width: 13px; height: 13px; display: block; }
+        .support-owner-hint { font-size: 12px; color: #7d3c98; flex-shrink: 0; }
+        /* 头部内联错误（如「转回失败」）：独占一行红字，随下次重渲染清除 */
+        .support-head-error { display: none; font-size: 12px; color: #c0392b; flex-basis: 100%; }
         .support-linked-chip {
             font-size: 12px; background: #eaf2f8; border: 1px solid #bcd8ec;
             color: #1b5e8f; border-radius: 12px; padding: 2px 10px; flex-shrink: 0;
         }
+        /* 头部「改名」按钮：标题旁的小字按钮 */
+        .support-head .support-rename-btn {
+            font-size: 12px; padding: 2px 8px; border: none; background: none;
+            color: #2980b9; cursor: pointer; flex-shrink: 0;
+        }
+        .support-head .support-rename-btn:hover { text-decoration: underline; }
+        .support-head .support-rename-btn:disabled { opacity: .5; cursor: default; }
         .support-head-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
         .support-head-actions .btn { font-size: 12px; padding: 4px 10px; }
         .support-head-actions .btn:disabled { opacity: .5; cursor: default; }
@@ -104,6 +104,42 @@
             border: 1px solid #ccd6e0; border-radius: 6px; font-family: inherit;
         }
         .support-head-actions input:focus { outline: none; border-color: #2980b9; }
+
+        /* 会话状态提示条（优化单 7/10/11）：转派给我 / 只读 / 已解决 的顶部提示 */
+        .support-state-tip {
+            display: none; padding: 8px 32px; font-size: 13px;
+            background: #fff7ec; color: #b9770e; border-bottom: 1px solid #f0dcc0;
+        }
+        .support-state-tip.readonly { background: #f4f6f8; color: #7a8694; border-bottom-color: #dfe5eb; }
+
+        /* 模型切换器（优化单 3；冒烟五轮重做）：按钮显示当前模型名 + 自绘两行选项面板。
+        弃用原生 select——Windows 下原生下拉渲染不可控且没有逐选项描述位；
+        options 缓存、面板静态构建一次，点击只切换显隐（照 MES 弹层：点外部/Esc 收起） */
+        .support-model-select { position: relative; flex-shrink: 0; }
+        .support-model-btn {
+            display: flex; align-items: center; gap: 6px; height: 44px; max-width: 220px;
+            padding: 0 10px; cursor: pointer; font-size: 12px; font-family: inherit;
+            color: #555; background: #fff; border: 1px solid #ccd6e0; border-radius: 8px;
+            transition: border-color .15s, box-shadow .15s;
+        }
+        .support-model-btn:hover { border-color: #9dbdd6; }
+        .support-model-btn:focus { outline: none; border-color: #2980b9; box-shadow: 0 0 0 2px rgba(41,128,185,.12); }
+        .support-model-btn:disabled { opacity: .5; cursor: default; }
+        .support-model-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .support-model-chev { font-size: 10px; color: #98a2ad; flex-shrink: 0; }
+        /* 面板挂在按钮上方（输入区贴页底，向上展开）；每选项常显两行：模型名 + 特点描述 */
+        .support-model-panel {
+            position: absolute; left: 0; bottom: calc(100% + 6px); min-width: 240px; max-width: 320px;
+            background: #fff; border: 1px solid #ccd6e0; border-radius: 8px;
+            box-shadow: 0 8px 24px rgba(31,56,88,.16); padding: 4px; z-index: 40;
+            max-height: 240px; overflow-y: auto;
+        }
+        .support-model-option { padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+        .support-model-option:hover { background: #eef3f8; }
+        .support-model-option.selected { background: #e2eef8; }
+        .support-model-name { font-size: 13px; font-weight: 600; color: #333; overflow-wrap: break-word; }
+        .support-model-option.selected .support-model-name { color: #1b5e8f; }
+        .support-model-hint { font-size: 11px; color: #98a2ad; margin-top: 2px; line-height: 1.5; }
 
         /* 反问卡片：AI ask_user_question 挂起等待用户作答 */
         .support-question-card {
@@ -131,6 +167,15 @@
         .draft-body h2 { font-size: 15px; margin: 10px 0 4px; }
         .draft-body h3, .draft-body h4, .draft-body h5 { font-size: 14px; margin: 8px 0 4px; }
 
+        /* Markdown 表格样式（优化单 6）：消息正文与草稿弹层共用 */
+        .md-table { border-collapse: collapse; margin: 8px 0; font-size: 13px; max-width: 100%; }
+        .md-table th, .md-table td {
+            border: 1px solid #ccd6e0; padding: 5px 10px; text-align: left;
+            overflow-wrap: break-word;
+        }
+        .md-table th { background: #eef3f8; font-weight: 600; }
+        .support-content .md-table, .draft-body .md-table { color: #333; }
+
         .support-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
         .support-messages {
             flex: 1; overflow-y: auto; padding: 24px 32px;
@@ -144,6 +189,8 @@
             font-size: 12px; color: #888; margin-bottom: 4px;
             display: flex; align-items: center; gap: 6px;
         }
+        /* 消息时间（优化单 8）：角色名旁的北京时间 */
+        .support-msg-time { font-size: 11px; color: #a5aeb8; font-weight: 400; }
         .support-bubble-assistant { align-self: flex-start; }
         .support-bubble-user { align-self: flex-end; }
         .support-bubble-user .support-role { justify-content: flex-end; }
@@ -161,12 +208,14 @@
             border-left: 3px solid #b5c8dc; margin: 4px 0; padding: 2px 10px; color: #667;
         }
 
-        /* 消息里的附件名芯片（回显历史消息附带的附件） */
+        /* 消息里的附件名芯片（回显历史消息附带的附件）；文本类/图片可点击预览（优化单 15） */
         .support-msg-atts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
         .support-msg-att {
             display: inline-block; font-size: 12px; color: #555; background: #eef1f5;
             border: 1px solid #d5dde6; border-radius: 12px; padding: 2px 10px;
         }
+        .support-msg-att-link { cursor: pointer; color: #2980b9; }
+        .support-msg-att-link:hover { border-color: #2980b9; background: #eaf2f8; }
 
         /* 「分析过程」折叠块：agent 每轮工具调用一行 */
         .support-trace { margin-bottom: 8px; font-size: 12px; color: #667; }
@@ -233,9 +282,67 @@
             max-height: 160px;
         }
         .support-input-row textarea:focus { outline: none; border-color: #2980b9; }
+        .support-input-row textarea:disabled { background: #f4f6f8; color: #9aa4af; }
         .support-input-row .btn { min-width: 76px; }
         .support-input-row .btn:disabled { opacity: .5; cursor: default; }
         .support-foot-hint { color: #767f8a; font-size: 12px; text-align: center; padding: 0 32px 10px; background: #fff; margin: 0; }
+
+        /* 新建会话客户选择弹层（优化单 5） */
+        .customer-modal { width: min(520px, calc(100vw - 48px)); }
+        .customer-modal input[type="text"] {
+            width: 100%; box-sizing: border-box; border: 1px solid #ccd6e0; border-radius: 6px;
+            padding: 8px 10px; font-size: 13px; font-family: inherit;
+        }
+        .customer-modal input[type="text"]:focus { outline: none; border-color: #2980b9; }
+        .customer-list {
+            margin-top: 10px; max-height: 280px; overflow-y: auto;
+            display: flex; flex-direction: column; gap: 4px;
+        }
+        .customer-item {
+            display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+            border: 1px solid #e3e8ef; border-radius: 6px; cursor: pointer; font-size: 13px;
+        }
+        .customer-item:hover { background: #eef3f8; }
+        .customer-item.selected { background: #e2eef8; border-color: #2980b9; }
+        .customer-item-name { font-weight: 600; flex-shrink: 0; }
+        .customer-item-alias { font-size: 12px; color: #98a2ad; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .customer-empty { color: #767f8a; font-size: 12px; text-align: center; padding: 16px 0; }
+        .customer-actions { margin-top: 10px; text-align: right; }
+        .customer-new-link { font-size: 12px; color: #2980b9; }
+
+        /* 弹层内联错误提示（冒烟反馈 1：校验错误在弹层内红字显示，不用浏览器原生弹窗） */
+        .modal-error { display: none; color: #c0392b; font-size: 12px; margin-top: 10px; line-height: 1.6; }
+
+        /* 转派弹层（优化单 9）：个人 / 项目组 二选一 */
+        .forward-modal { width: min(480px, calc(100vw - 48px)); }
+        .forward-type-row { display: flex; gap: 18px; margin-top: 6px; font-size: 13px; }
+        .forward-type-row label { cursor: pointer; display: flex; align-items: center; gap: 4px; }
+        .forward-modal input[type="text"] {
+            width: 100%; box-sizing: border-box; border: 1px solid #ccd6e0; border-radius: 6px;
+            padding: 8px 10px; font-size: 13px; font-family: inherit; margin-top: 10px;
+        }
+        .forward-modal input[type="text"]:focus { outline: none; border-color: #2980b9; }
+        .forward-list {
+            margin-top: 10px; max-height: 260px; overflow-y: auto;
+            display: flex; flex-direction: column; gap: 4px;
+        }
+        .forward-item {
+            display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+            border: 1px solid #e3e8ef; border-radius: 6px; cursor: pointer; font-size: 13px;
+        }
+        .forward-item:hover { background: #eef3f8; }
+        .forward-item.selected { background: #e2eef8; border-color: #2980b9; }
+        .forward-item-name { font-weight: 600; flex-shrink: 0; }
+        .forward-item-sub { font-size: 12px; color: #98a2ad; margin-left: auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+        /* 附件文本预览弹层（优化单 15） */
+        .preview-modal { width: min(860px, calc(100vw - 48px)); }
+        .preview-content {
+            margin: 0; padding: 12px; max-height: 62vh; overflow: auto;
+            background: #f7f9fb; border: 1px solid #e3e8ef; border-radius: 6px;
+            font-size: 12px; line-height: 1.7; font-family: Consolas, Monaco, monospace;
+            white-space: pre-wrap; overflow-wrap: break-word; color: #333;
+        }
     </style>
 </head>
 <body data-page="support">
@@ -243,41 +350,46 @@
 <aside class="sidebar" id="sidebar"></aside>
 
 <div class="support-wrap">
-    <!-- 左侧会话列表 -->
+    <!-- 左侧会话列表：按状态分组（进行中 / 已解决），红点=转派给我的待处理会话 -->
     <div class="support-side">
         <button id="support-new" class="btn btn-primary" type="button" style="width:100%;">+ 新建会话</button>
-        <!-- 待认领折叠区：转研发的会话在此出现，任何登录用户可认领协作 -->
-        <button id="support-claim-toggle" class="support-claim-toggle" type="button">
-            <span class="support-claim-chev">▸</span>待认领
-            <span id="support-claim-count" class="support-claim-count zero">0</span>
-        </button>
-        <div id="support-claim-list" class="support-claim-list" style="display:none;"></div>
-        <div class="support-side-title">历史会话</div>
+        <div class="support-side-title">会话列表</div>
         <div id="support-session-list" class="support-session-list"></div>
     </div>
 
     <!-- 右侧对话区 -->
     <div class="support-main">
-        <!-- 会话头部工具条：状态徽标 / 认领提示 / 关联工单 / 状态与草稿操作 -->
+        <!-- 会话头部工具条：状态徽标 / 标题+改名 / 绑定客户 / 归属提示 / 状态与草稿操作 -->
         <div id="support-head" class="support-head">
             <span id="support-head-status" class="support-status-badge support-status-open"></span>
-            <span id="support-head-title" class="support-head-title"></span>
-            <span id="support-head-claimed" class="support-claimed-hint"></span>
+            <span class="support-title-wrap">
+                <span id="support-head-title" class="support-head-title"></span>
+                <button id="support-rename" class="support-rename-btn" type="button" title="重命名会话" aria-label="重命名会话">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
+                </button>
+            </span>
+            <span id="support-head-customer" class="support-linked-chip" style="display:none;"></span>
             <span id="support-head-linked" class="support-linked-chip" style="display:none;"></span>
+            <span id="support-head-owner" class="support-owner-hint"></span>
+            <span id="support-head-error" class="support-head-error"></span>
             <div class="support-head-actions">
-                <button id="support-escalate" class="btn btn-plain" type="button" title="转入待认领池，供其他同事认领协作">转研发</button>
+                <button id="support-forward-back" class="btn btn-plain" type="button" title="转回给原提问者，由其继续处理">转回提交者</button>
+                <button id="support-forward" class="btn btn-plain" type="button" title="转派给其他同事或项目组，由新归属人继续处理">转派</button>
                 <button id="support-resolve" class="btn btn-plain" type="button" title="标记已解决，AI 自动提炼排查知识">标记解决</button>
                 <button id="support-draft" class="btn btn-plain" type="button" title="按会话内容组装工单草稿（Markdown）">生成工单草稿</button>
                 <input id="support-ticket-no" type="text" placeholder="关联工单号">
                 <button id="support-link-ticket" class="btn btn-plain" type="button" title="校验工单号存在后回填关联">回填</button>
             </div>
         </div>
+        <!-- 会话状态提示条：被转派/只读/已解决 时自动出现（30s 轮询感知） -->
+        <div id="support-state-tip" class="support-state-tip"></div>
         <div id="support-messages" class="support-messages support-empty">
             <div>
                 <h2>智能支持</h2>
                 <p>
-                    向支持助手描述问题（可附日志、截图、归档包等附件），助手会自动检索客户环境、工单、
-                    经验库与代码仓库逐步排查，并给出结论与建议。<br>
+                    点击左上「新建会话」选择客户后开始提问（可附日志、截图、归档包等附件），助手会围绕所选客户，
+                    自动检索其环境、工单、经验库与代码仓库逐步排查，并给出结论与建议。<br>
                     分析过程可在「分析过程」折叠块中展开查看；AI 回答可能不准确，请结合实际情况判断。
                 </p>
             </div>
@@ -286,6 +398,14 @@
             <div class="support-input-col">
                 <div id="support-chips" class="support-chips" style="display:none;"></div>
                 <div class="support-input-row">
+                    <div id="support-model" class="support-model-select" style="display:none;">
+                        <button type="button" id="support-model-btn" class="support-model-btn" aria-expanded="false"
+                                title="选择本次提问使用的模型">
+                            <span id="support-model-label" class="support-model-label">模型</span>
+                            <span class="support-model-chev">▾</span>
+                        </button>
+                        <div id="support-model-panel" class="support-model-panel" style="display:none;"></div>
+                    </div>
                     <textarea id="support-input" rows="2"
                               placeholder="描述你遇到的问题，如：XX 客户测试环境 Jenkins 构建一直卡在排队，日志见附件"></textarea>
                     <button id="support-attach" class="btn btn-plain" type="button" title="选择附件（图片 ≤10MB，其他文件 ≤100MB）">📎 附件</button>
@@ -294,8 +414,8 @@
             </div>
         </div>
         <p class="support-foot-hint">
-            非图片附件（日志/归档/office）与图片截图（≤10MB）随提问一起供 AI 分析。
-            每条回答下方可标注「已解决 / 未解决 / 不算问题」
+            非图片附件（日志/归档/office）与图片截图（≤10MB）随提问一起供 AI 分析；
+            流式回答期间可点「停止」中断排查。每条回答下方可标注「已解决 / 未解决 / 不算问题」
         </p>
     </div>
 </div>
@@ -303,6 +423,63 @@
 
 <input type="file" id="support-file" multiple class="hidden" style="display:none;"
        accept=".jpg,.jpeg,.png,.webp,.gif,.zip,.7z,.tar,.tgz,.tar.gz,.tar.bz2,.tar.xz,.docx,.pptx,.xlsx,.txt,.log,.md,.json,.xml,.yaml,.yml,.csv,.properties,.conf,.ini,.sh,.bat,.sql,.java,.py,.html,.htm">
+
+<!-- 新建会话客户选择弹层（优化单 5）：搜索 → 勾选 → 确认无误后才创建会话 -->
+<div class="dash-modal-mask" id="customer-mask" style="display:none;">
+    <div class="dash-modal customer-modal">
+        <div class="dash-modal-head">
+            <span>新建会话：选择客户</span>
+            <button type="button" class="dash-modal-close" id="customer-close">×</button>
+        </div>
+        <div class="dash-modal-body">
+            <p class="dash-page-hint">AI 排查将围绕所选客户进行，请先搜索并勾选客户，确认无误后再创建会话</p>
+            <input id="customer-q" type="text" placeholder="搜索客户名称或别名">
+            <div id="customer-list" class="customer-list"></div>
+            <div class="customer-actions">
+                <a href="/" class="customer-new-link">没有找到客户？去客户列表新增</a>
+            </div>
+            <div id="customer-error" class="modal-error"></div>
+        </div>
+        <div class="dash-modal-foot">
+            <button type="button" class="btn btn-primary" id="customer-confirm" disabled>确认无误，创建会话</button>
+            <span class="dash-page-hint">创建后该客户将绑定本会话</span>
+        </div>
+    </div>
+</div>
+
+<!-- 转派弹层（优化单 9）：个人 / 项目组 二选一，确认后新归属人接管 -->
+<div class="dash-modal-mask" id="forward-mask" style="display:none;">
+    <div class="dash-modal forward-modal">
+        <div class="dash-modal-head">
+            <span>转派会话</span>
+            <button type="button" class="dash-modal-close" id="forward-close">×</button>
+        </div>
+        <div class="dash-modal-body">
+            <p class="dash-page-hint">转派后由新归属人继续处理，你将变为只读；项目组转派由其优先接收人直接接管</p>
+            <div class="forward-type-row">
+                <label><input type="radio" name="forward-type" value="user" checked> 转派给个人</label>
+                <label><input type="radio" name="forward-type" value="group"> 转派给项目组</label>
+            </div>
+            <input id="forward-q" type="text" placeholder="搜索姓名 / 账号 / 项目组名">
+            <div id="forward-list" class="forward-list"></div>
+            <div id="forward-error" class="modal-error"></div>
+        </div>
+        <div class="dash-modal-foot">
+            <button type="button" class="btn btn-primary" id="forward-confirm" disabled>确认转派</button>
+        </div>
+    </div>
+</div>
+
+<!-- 附件文本预览弹层（优化单 15）：文本类附件就地弹窗预览，图片复用 lightbox -->
+<div class="dash-modal-mask" id="preview-mask" style="display:none;">
+    <div class="dash-modal preview-modal">
+        <div class="dash-modal-head">
+            <span id="preview-title">附件预览</span>
+            <button type="button" class="dash-modal-close" id="preview-close">×</button>
+        </div>
+        <pre id="preview-content" class="preview-content"></pre>
+    </div>
+</div>
 
 <!-- 工单草稿弹层：Markdown 渲染 + 复制 -->
 <div class="dash-modal-mask" id="draft-mask" style="display:none;">

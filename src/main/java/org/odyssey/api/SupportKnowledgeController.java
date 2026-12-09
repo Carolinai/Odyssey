@@ -3,6 +3,7 @@ package org.odyssey.api;
 import org.odyssey.service.AuditService;
 import org.odyssey.service.AuthService;
 import org.odyssey.store.SupportKnowledgeStore;
+import org.odyssey.store.UserNameStore;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,6 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import javax.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -42,21 +44,43 @@ public class SupportKnowledgeController {
     private final SupportKnowledgeStore knowledgeStore;
     private final AuthService authService;
     private final AuditService auditService;
+    private final UserNameStore userNameStore;
 
     public SupportKnowledgeController(SupportKnowledgeStore knowledgeStore,
-                                      AuthService authService, AuditService auditService) {
+                                      AuthService authService, AuditService auditService,
+                                      UserNameStore userNameStore) {
         this.knowledgeStore = knowledgeStore;
         this.authService = authService;
         this.auditService = auditService;
+        this.userNameStore = userNameStore;
     }
 
-    /** 知识检索：q 可选（命中 title 或 content_md），空/缺省为全量列表 */
+    /**
+     * 知识检索：q 可选（命中 title 或 content_md），空/缺省为全量列表。
+     * 姓名映射旁注（优化轮 Task 5）：每条 created_by 旁附 createdByName，
+     * 映射缺失回显账号兜底。
+     */
     @GetMapping
     public Map<String, Object> list(@RequestParam(required = false) String q,
                                     HttpServletRequest request) {
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("items", knowledgeStore.list(q));
+        result.put("items", withCreatorNames(knowledgeStore.list(q)));
         return result;
+    }
+
+    /** 每条知识条目的 created_by 旁附 createdByName（映射缺失回显账号） */
+    private List<Map<String, Object>> withCreatorNames(List<Map<String, Object>> items) {
+        for (Map<String, Object> item : items) {
+            Object createdBy = item.get("created_by");
+            if (createdBy == null) {
+                item.put("createdByName", null);
+                continue;
+            }
+            String name = userNameStore.nameOf(String.valueOf(createdBy));
+            item.put("createdByName",
+                    name == null ? String.valueOf(createdBy) : name);
+        }
+        return items;
     }
 
     /**

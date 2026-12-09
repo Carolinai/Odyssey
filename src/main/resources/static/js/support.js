@@ -1,10 +1,16 @@
-// 智能支持页（spec-smart-support-m1 Task 13 + m2 Task 6）：
-// 左侧会话列表（新建/切换/删除 + 状态徽标）与待认领折叠区（认领协作），
-// 右侧会话头部工具条（状态/认领提示/关联工单/转研发/标记解决/草稿/回填）+ 对话区
-// （流式回答 + 「分析过程」折叠块 + 三档标注 + 反问卡片）。
+// 智能支持页（spec-smart-support-m1/m2 + 优化轮 Task 7）：
+// 左侧会话列表按状态分组（进行中 / 已解决，优化单 11），右侧头部工具条（状态徽标 /
+// 标题+改名 / 绑定客户 / 归属提示 / 转派 / 标记解决 / 草稿 / 回填）+ 对话区（流式回答 +
+// 「分析过程」折叠块 + 反问卡片 + 三档标注）。
+// 优化轮要点（优化单 1~15）：消息所属人（自己的标「我」、他人的显示姓名）、转派提示用
+// 姓名、per-ask 模型切换下拉与 AI 消息标模型名、会话改名、新建会话先选客户（确认无误后
+// 才创建，确认前不能提问）、renderMd 表格、30s 轮询状态 diff 自动刷新、消息北京时间 +
+// AI 耗时、流式中「停止」按钮（POST cancel）、转派弹层（个人 / 项目组）、只读态（非
+// 归属人与 resolved 输入区禁用）、附件文本弹窗预览。
 // 提问走 POST ask 拿 askId，再订阅 SSE 事件流（status=工具轮次、content=答案增量、
 // question/question_answered=反问卡、done/error=收口）；已收 seq 存 sessionStorage，
-// 页面刷新后自动接回未完成的流（askId 名单已随 m2 按 askId 精确关联移除）。
+// 页面刷新后自动接回未完成的流。单归属人模型：写操作仅当前归属人（owner），
+// 原提问人与 resolved 后所有人只读。
 // XSS 防线：用户内容一律 textContent，助手回答/草稿/知识正文经 renderMd（内部先转义 HTML）。
 
 const listEl = document.getElementById('support-session-list');
@@ -14,37 +20,77 @@ const sendBtn = document.getElementById('support-send');
 const attachBtn = document.getElementById('support-attach');
 const fileInput = document.getElementById('support-file');
 const chipsEl = document.getElementById('support-chips');
+const modelWrap = document.getElementById('support-model');
+const modelBtn = document.getElementById('support-model-btn');
+const modelLabel = document.getElementById('support-model-label');
+const modelPanel = document.getElementById('support-model-panel');
 
-// M2 新增元素：待认领区 / 会话头部工具条 / 草稿弹层
-const claimToggleEl = document.getElementById('support-claim-toggle');
-const claimCountEl = document.getElementById('support-claim-count');
-const claimListEl = document.getElementById('support-claim-list');
+// 会话头部 / 提示条
 const headEl = document.getElementById('support-head');
 const headTitleEl = document.getElementById('support-head-title');
 const headStatusEl = document.getElementById('support-head-status');
-const headClaimedEl = document.getElementById('support-head-claimed');
+const headCustomerEl = document.getElementById('support-head-customer');
 const headLinkedEl = document.getElementById('support-head-linked');
-const escalateBtn = document.getElementById('support-escalate');
+const headOwnerEl = document.getElementById('support-head-owner');
+const stateTipEl = document.getElementById('support-state-tip');
+const renameBtn = document.getElementById('support-rename');
+const forwardBtn = document.getElementById('support-forward');
 const resolveBtn = document.getElementById('support-resolve');
 const draftBtn = document.getElementById('support-draft');
 const ticketNoEl = document.getElementById('support-ticket-no');
 const linkTicketBtn = document.getElementById('support-link-ticket');
+const forwardBackBtn = document.getElementById('support-forward-back');
+const headErrorEl = document.getElementById('support-head-error');
+
+// 弹层：新建会话选客户 / 转派 / 附件预览 / 工单草稿
+const customerMask = document.getElementById('customer-mask');
+const customerQ = document.getElementById('customer-q');
+const customerListEl = document.getElementById('customer-list');
+const customerConfirmBtn = document.getElementById('customer-confirm');
+const forwardMask = document.getElementById('forward-mask');
+const forwardQ = document.getElementById('forward-q');
+const forwardListEl = document.getElementById('forward-list');
+const forwardConfirmBtn = document.getElementById('forward-confirm');
+const customerErrorEl = document.getElementById('customer-error');
+const forwardErrorEl = document.getElementById('forward-error');
+const previewMask = document.getElementById('preview-mask');
+const previewTitleEl = document.getElementById('preview-title');
+const previewContentEl = document.getElementById('preview-content');
 const draftMask = document.getElementById('draft-mask');
 const draftBody = document.getElementById('draft-body');
 const draftCopyBtn = document.getElementById('draft-copy');
 const draftCloseBtn = document.getElementById('draft-close');
 
 const PENDING_KEY = 'odyssey.support.pending';   // {askId, sessionId, since}，刷新后接回流用
+const GROUP_STATE_KEY = 'odyssey.support.groups'; // 状态分组折叠记忆 {active:bool, resolved:bool}
 
 /** 图片扩展名（与后端 ImageController 实际接收的五类对齐）：走 /api/images 上传 */
 const IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
 
-/** 会话状态 → 中文徽标文案（与后端状态机 open/escalated/claimed/resolved 对应） */
-const STATUS_LABELS = { open: '进行中', escalated: '待认领', claimed: '处理中', resolved: '已解决' };
+/** 附件文本预览支持的扩展名（与后端 preview 端点白名单一致，优化单 15） */
+const PREVIEW_TEXT_EXTS = ['txt', 'log', 'md', 'csv', 'json', 'xml', 'yaml', 'yml', 'properties', 'conf', 'ini'];
+
+/** 会话状态 → 中文徽标文案（状态机 open/forwarded/resolved） */
+const STATUS_LABELS = { open: '进行中', forwarded: '处理中', resolved: '已解决' };
+
+/**
+ * 模型特点提示（冒烟反馈 1③）：按模型名前缀映射悬停提示；
+ * 未知模型不显示提示（下拉选项文本本就是模型原名）。
+ */
+const MODEL_HINTS = [
+    { key: 'glm-5.3-flash', hint: '响应快，适合常规排查' },
+    { key: 'deepseek-v4.1-flash', hint: '分析更深入细致，适合疑难问题' }
+];
+function modelHint(name) {
+    const hit = MODEL_HINTS.find(h => name && String(name).indexOf(h.key) === 0);
+    return hit ? hit.hint : '';
+}
+
+const DEFAULT_PLACEHOLDER = '描述你遇到的问题，如：XX 客户测试环境 Jenkins 构建一直卡在排队，日志见附件';
 
 let sessions = [];        // 会话列表缓存
 let currentId = null;     // 当前会话 id
-let streaming = false;    // 是否有进行中的回答流（期间禁止再次提问/上传）
+let streaming = false;    // 是否有进行中的回答流（期间发送按钮变「停止」）
 let uploading = false;    // 附件上传中（期间禁止发送）
 let pendingFiles = [];    // 待发送附件：{img:true,name,url} 或 {img:false,name,uuid,kind}
 let es = null;            // 当前 EventSource
@@ -53,14 +99,78 @@ let reconnectFails = 0;   // 连续重连失败次数（超过上限停止）
 let reconnectTimer = null;
 let curAsk = null;        // 进行中的提问状态：{askId, sessionId, since, round, acc, traceLines, bubble, contentEl, traceBody, qaCard}
 
-// M2 新增状态
-let currentUser = null;       // 当前登录账号（/api/auth/me），用于待认领池识别自己的会话
-let claimSessions = [];       // 待认领池缓存
-let claimOpen = false;        // 待认领折叠区是否展开（用户手动收起后尊重其选择）
-let claimTouched = false;     // 用户是否手动操作过折叠区（之前有单时自动展开一次）
+// 优化轮新增状态
+let currentUser = null;       // 当前登录账号（/api/auth/me）
+let userNames = {};           // 账号→中文姓名映射（/api/support/users/names），缺失时前端按账号回显
+let modelOptions = [];        // 每次提问可选模型（/api/support/model-options），≤1 个时隐藏切换器
+let selectedModel = '';       // 模型切换器当前选中值（默认取第一个选项）
+let statusSnapshot = null;    // 轮询 diff 基准 {id: 'status|owner|title'}
+let lastListSig = null;       // 会话列表内容签名（轮询无变化时跳过重渲染，防交互卡顿）
+let lastMsgCount = 0;         // 当前会话最近一次渲染的消息条数（轮询比对新消息用）
 let curLinkedTicket = null;   // 当前会话关联的工单快照 {number,name,status_name,customer_name}
+let curCustomerName = null;   // 当前会话绑定客户（messages 响应透出，存量会话为 null）
 let curDraft = '';            // 最近一次生成的工单草稿原文（复制用）
 let resolving = false;        // 标记解决请求进行中（同步调 AI 提炼，防重复点击）
+let envList = [];             // 客户列表缓存（/api/environments 摘要，新建会话弹层用）
+let customerSelected = null;  // 客户弹层当前勾选的客户 {name, alias}
+let forwardData = { users: [], groups: [] }; // 转派弹层数据
+let forwardSelected = null;   // 转派弹层当前选中项 {type:'user'|'group', value, label}
+let forwardType = 'user';     // 转派弹层类型单选
+
+// ---------- 通用工具 ----------
+
+function pad(n) { return String(n).padStart(2, '0'); }
+
+/** 毫秒 → 北京时间 yyyy-MM-dd HH:mm:ss（用户在国内时区，本地时间即北京时间） */
+function fmtTime(ms) {
+    if (!ms) return '';
+    const d = new Date(Number(ms));
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+        + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+}
+
+/** 会话列表用短时间：MM-dd HH:mm（完整时间悬停可见） */
+function fmtShort(ms) {
+    const full = fmtTime(ms);
+    return full ? full.substring(5, 16) : '';
+}
+
+/** AI 回答耗时（优化单 8）：思考+回答总时长，1 分钟内显示秒，超过显示分秒 */
+function fmtElapsed(ms) {
+    ms = Number(ms);
+    if (!ms || ms <= 0) return '';
+    if (ms < 1000) return ms + 'ms';
+    const s = ms / 1000;
+    if (s < 60) return (Math.round(s * 10) / 10) + ' 秒';
+    return Math.floor(s / 60) + ' 分 ' + Math.round(s % 60) + ' 秒';
+}
+
+/** 账号 → 展示名：优先姓名映射，缺失回显账号（与后端 displayName 同口径） */
+function displayName(account) {
+    if (!account) return '';
+    const name = userNames[String(account)];
+    return (name && String(name).trim()) ? String(name) : String(account);
+}
+
+function currentSession() {
+    return sessions.find(s => s.id === currentId) || null;
+}
+
+/** 当前用户是否可写当前会话（归属人且未解决；与后端写口径一致） */
+function canWriteCurrent() {
+    const s = currentSession();
+    if (!s) return true; // 未进入会话（无绑定），发送时会先走选客户流程
+    return s.owner === currentUser && s.status !== 'resolved';
+}
+
+function extOf(name) {
+    const dot = String(name || '').lastIndexOf('.');
+    return dot >= 0 ? String(name).substring(dot + 1).toLowerCase() : '';
+}
+
+function isImageFile(name) {
+    return IMAGE_EXTS.includes(extOf(name));
+}
 
 // ---------- sessionStorage：未完成流接回 ----------
 
@@ -77,12 +187,120 @@ function clearPending() {
     try { sessionStorage.removeItem(PENDING_KEY); } catch (e) { /* 忽略 */ }
 }
 
-// ---------- 左栏：会话列表 ----------
+// ---------- 左栏：会话列表（按状态分组，优化单 11/12） ----------
+
+function loadGroupState() {
+    try {
+        const raw = JSON.parse(localStorage.getItem(GROUP_STATE_KEY));
+        return (raw && typeof raw === 'object') ? raw : {};
+    } catch (e) { return {}; }
+}
+function saveGroupState(state) {
+    try { localStorage.setItem(GROUP_STATE_KEY, JSON.stringify(state)); } catch (e) { /* 忽略 */ }
+}
 
 async function loadSessions() {
     const data = await api('/api/support/sessions');
     sessions = data.sessions || [];
-    renderSessions();
+    // 内容签名比对：30s 轮询拉到的列表无任何变化时跳过 renderSessions，
+    // 避免每次轮询全量重建列表 DOM（冒烟反馈 1② 卡顿排查：轮询期交互卡顿主因）
+    const sig = sessions.map(s =>
+        [s.id, s.status, s.owner, s.title || '', s.updated_at].join('§')).join('|');
+    if (sig !== lastListSig) {
+        lastListSig = sig;
+        renderSessions();
+    }
+    // 「转派给我」红点：owner=me 且 forwarded 的会话数（与 common.js 的全站轮询同口径校正）
+    if (typeof setMenuBadge === 'function') {
+        setMenuBadge('support', sessions.filter(s => s.owner === currentUser && s.status === 'forwarded').length);
+    }
+    // 30s 轮询感知（优化单 7）：
+    // - 当前会话状态/归属/标题变化 → 头部/提示条自动刷新，并补拉一次消息
+    //   （原提问人被动看到被转派方接管后的新回答）；
+    // - 无状态变化的轮询做一次静默消息条数比对，有新消息才重渲染，
+    //   不打无变化的刷新；直播进行中一律不覆盖直播区（收口 finishStream 统一刷新）
+    const next = {};
+    sessions.forEach(s => { next[s.id] = s.status + '|' + String(s.owner) + '|' + String(s.title || ''); });
+    const prev = statusSnapshot;
+    statusSnapshot = next;
+    if (prev && currentId != null && prev[currentId] !== next[currentId]) {
+        renderHeader();
+        refreshCurrentMessages(true);
+    } else {
+        refreshCurrentMessages(false);
+    }
+}
+
+/**
+ * 当前会话消息的被动刷新（优化单 7）：force=true（状态 diff 触发）直接重拉重渲染；
+ * 否则先静默拉 messages 比对条数，有新增才重渲染。直播进行中/上传中不执行，
+ * 避免覆盖直播气泡或打断附件芯片。
+ */
+async function refreshCurrentMessages(force) {
+    if (!currentId || streaming || uploading) return;
+    const id = currentId;
+    try {
+        const data = await api('/api/support/sessions/' + id + '/messages');
+        if (id !== currentId || streaming || uploading) return; // 期间已切走/开播：丢弃
+        const messages = data.messages || [];
+        if (!force && messages.length === lastMsgCount) return; // 无新消息不重渲染
+        await loadMessages(id, data);
+    } catch (e) { /* 瞬时失败保留下次轮询重试 */ }
+}
+
+function buildSessionItem(s, livePending) {
+    const item = document.createElement('div');
+    item.className = 'support-session-item' + (s.id === currentId ? ' active' : '');
+    const col = document.createElement('div');
+    col.className = 'support-session-col';
+    const title = document.createElement('span');
+    title.className = 'support-session-title';
+    title.textContent = s.title || '（未命名会话）';
+    title.title = (s.title || '') + '（最近更新：' + fmtTime(s.updated_at) + '）';
+    col.appendChild(title);
+    // 最近消息时间（优化单 8）：列表行显示 MM-dd HH:mm，悬停看完整北京时间
+    const timeEl = document.createElement('span');
+    timeEl.className = 'support-session-time';
+    timeEl.textContent = fmtShort(s.updated_at);
+    col.appendChild(timeEl);
+    item.appendChild(col);
+    if (livePending && livePending.sessionId === s.id) {
+        const live = document.createElement('span');
+        live.className = 'support-live-mark';
+        live.textContent = '分析中…';
+        item.appendChild(live);
+    }
+    // 状态徽标：open 灰 / forwarded 蓝 / resolved 绿
+    const badge = document.createElement('span');
+    badge.className = 'support-status-badge support-status-' + (s.status || 'open');
+    badge.textContent = STATUS_LABELS[s.status] || s.status || '';
+    item.appendChild(badge);
+    // 删除按钮仅会话归属人可见（优化轮写口径：删除仅 owner，创建人删除会 400/404）
+    if (s.owner === currentUser) {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'support-session-del';
+        del.textContent = '×';
+        del.title = '删除会话';
+        del.addEventListener('click', async e => {
+            e.stopPropagation();
+            if (!confirm('删除会话「' + (s.title || '未命名') + '」及其全部消息与附件？')) return;
+            del.disabled = true;
+            try {
+                // 删的是正在流式输出的会话：先断流清理，避免悬挂的 EventSource
+                if (streaming && curAsk && curAsk.sessionId === s.id) cleanupStream();
+                await api('/api/support/sessions/' + s.id, { method: 'DELETE' });
+                if (currentId === s.id) { currentId = null; curCustomerName = null; showWelcome(); }
+                await loadSessions();
+                renderHeader();
+            } finally {
+                del.disabled = false;
+            }
+        });
+        item.appendChild(del);
+    }
+    item.addEventListener('click', () => switchSession(s.id));
+    return item;
 }
 
 function renderSessions() {
@@ -94,66 +312,41 @@ function renderSessions() {
         listEl.appendChild(tip);
         return;
     }
-    // 未完成直播所在会话（pending 记录）：切走后列表里也标「分析中…」，用户知道哪个在跑
+    // 未完成直播所在会话（pending 记录）：切走后列表里也标「分析中…」
     const livePending = loadPending();
-    sessions.forEach(s => {
-        const item = document.createElement('div');
-        item.className = 'support-session-item' + (s.id === currentId ? ' active' : '');
-        const title = document.createElement('span');
-        title.className = 'support-session-title';
-        title.textContent = s.title || '（未命名会话）';
-        title.title = s.title || '';
-        item.appendChild(title);
-        if (livePending && livePending.sessionId === s.id) {
-            const live = document.createElement('span');
-            live.className = 'support-live-mark';
-            live.textContent = '分析中…';
-            item.appendChild(live);
-        }
-        // 状态徽标：open 灰 / escalated 橙 / claimed 蓝 / resolved 绿
-        const badge = document.createElement('span');
-        badge.className = 'support-status-badge support-status-' + (s.status || 'open');
-        badge.textContent = STATUS_LABELS[s.status] || s.status || '';
-        item.appendChild(badge);
-        // 删除按钮仅会话创建人可见（终审 M-3）：认领人删除必 404，不渲染按钮
-        if (s.created_by === currentUser) {
-            const del = document.createElement('button');
-            del.type = 'button';
-            del.className = 'support-session-del';
-            del.textContent = '×';
-            del.title = '删除会话';
-            del.addEventListener('click', async e => {
-                e.stopPropagation();
-                if (!confirm('删除会话「' + (s.title || '未命名') + '」及其全部消息与附件？')) return;
-                del.disabled = true;
-                try {
-                    // 删的是正在流式输出的会话：先断流清理，避免悬挂的 EventSource
-                    if (streaming && curAsk && curAsk.sessionId === s.id) cleanupStream();
-                    await api('/api/support/sessions/' + s.id, { method: 'DELETE' });
-                    if (currentId === s.id) { currentId = null; showWelcome(); }
-                    await loadSessions();
-                } finally {
-                    del.disabled = false;
-                }
-            });
-            item.appendChild(del);
-        }
-        item.addEventListener('click', () => switchSession(s.id));
-        listEl.appendChild(item);
+    // 状态分组（优化单 11）：进行中（open/forwarded）与已解决（resolved）两组折叠显示，
+    // 折叠状态记 localStorage
+    const groupState = loadGroupState();
+    const groups = [
+        { key: 'active', label: '进行中', items: sessions.filter(s => s.status !== 'resolved') },
+        { key: 'resolved', label: '已解决', items: sessions.filter(s => s.status === 'resolved') }
+    ];
+    groups.forEach(g => {
+        if (g.items.length === 0) return;
+        const open = groupState[g.key] !== false; // 默认展开
+        const head = document.createElement('div');
+        head.className = 'support-group-head' + (open ? ' open' : '');
+        const chev = document.createElement('span');
+        chev.className = 'support-group-chev';
+        chev.textContent = '▸';
+        head.appendChild(chev);
+        const label = document.createElement('span');
+        label.textContent = g.label;
+        head.appendChild(label);
+        const count = document.createElement('span');
+        count.className = 'support-group-count';
+        count.textContent = g.items.length;
+        head.appendChild(count);
+        head.addEventListener('click', () => {
+            const st = loadGroupState();
+            st[g.key] = !open;
+            saveGroupState(st);
+            renderSessions();
+        });
+        listEl.appendChild(head);
+        if (!open) return;
+        g.items.forEach(s => listEl.appendChild(buildSessionItem(s, livePending)));
     });
-}
-
-async function newSession() {
-    const data = await api('/api/support/sessions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({})
-    });
-    currentId = data.id;
-    curLinkedTicket = null;
-    showWelcome();
-    await loadSessions();
-    renderHeader();
 }
 
 async function switchSession(id) {
@@ -171,110 +364,122 @@ async function switchSession(id) {
     if (pending && pending.sessionId === id) resumeStream(pending);
 }
 
-// ---------- 待认领池（M2）：转研发的会话在此列出，任何登录用户可认领 ----------
+// ---------- 新建会话：客户选择弹层（优化单 5） ----------
 
-async function loadClaimPool() {
+/** 打开客户选择弹层：拉客户列表 → 渲染候选 → 未确认前不能创建会话 */
+async function openCustomerModal() {
+    customerSelected = null;
+    customerConfirmBtn.disabled = true;
+    customerQ.value = '';
+    customerErrorEl.style.display = 'none'; // 清上次内联错误
+    customerMask.style.display = 'flex';
+    renderCustomerList();
+    customerQ.focus();
     try {
-        const data = await api('/api/support/claim-pool');
-        claimSessions = data.sessions || [];
+        envList = await api('/api/environments') || [];
     } catch (e) {
-        return; // 轮询失败保留上次列表，不打断页面
+        envList = [];
     }
-    // 同步导航红点（common.js 的 30s 轮询在别的页面兜底，本页认领/转研发后立即校正）
-    if (typeof setMenuBadge === 'function') setMenuBadge('support', claimSessions.length);
-    claimCountEl.textContent = claimSessions.length;
-    claimCountEl.classList.toggle('zero', claimSessions.length === 0);
-    renderClaimPool();
-    // 首次发现有待领会话且用户未手动操作过折叠区时，自动展开一次
-    if (!claimTouched && claimSessions.length > 0) claimOpen = true;
-    claimListEl.style.display = claimOpen && claimSessions.length > 0 ? 'flex' : 'none';
+    renderCustomerList();
 }
 
-function renderClaimPool() {
-    claimListEl.innerHTML = '';
-    if (claimSessions.length === 0) {
+/** 客户候选列表：按名称/别名过滤（客户端过滤，/api/environments 现成列表接口） */
+function renderCustomerList() {
+    customerListEl.innerHTML = '';
+    const kw = customerQ.value.trim().toLowerCase();
+    const hits = envList.filter(env => {
+        if (!kw) return true;
+        const name = String(env.name || '').toLowerCase();
+        const aliases = (env.alias || []).map(a => String(a || '').toLowerCase());
+        return name.includes(kw) || aliases.some(a => a.includes(kw));
+    });
+    if (hits.length === 0) {
         const tip = document.createElement('div');
-        tip.className = 'support-empty-side';
-        tip.textContent = '暂无待认领会话';
-        claimListEl.appendChild(tip);
+        tip.className = 'customer-empty';
+        tip.textContent = '没有匹配的客户，可点下方「去客户列表新增」';
+        customerListEl.appendChild(tip);
         return;
     }
-    claimSessions.forEach(s => {
+    hits.forEach(env => {
         const row = document.createElement('div');
-        row.className = 'support-claim-item';
-        const title = document.createElement('span');
-        title.className = 'support-claim-title';
-        title.textContent = s.title || '（未命名会话）';
-        title.title = '会话 #' + s.id + '：' + (s.title || '');
-        row.appendChild(title);
-        if (s.created_by === currentUser) {
-            // 自己转研发的会话不能自己认领（后端 400），只给提示
-            const mine = document.createElement('span');
-            mine.className = 'support-claim-mine';
-            mine.textContent = '我的会话';
-            row.appendChild(mine);
-        } else {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'support-claim-btn';
-            btn.textContent = '认领';
-            btn.addEventListener('click', async () => {
-                btn.disabled = true;
-                try {
-                    await api('/api/support/sessions/' + s.id + '/claim', { method: 'POST' });
-                    toast('认领成功，已打开会话');
-                    currentId = s.id;
-                    curLinkedTicket = null;
-                    await loadSessions(); // 认领后会话进入本人列表（内部已 renderSessions）
-                    renderHeader();
-                    await loadMessages(s.id);
-                    loadClaimPool();
-                } catch (e) {
-                    if (e.status === 409) {
-                        alert('该会话已被他人认领，列表即将刷新');
-                        loadClaimPool();
-                    } else {
-                        alert('认领失败：' + e.message);
-                        btn.disabled = false;
-                    }
-                }
-            });
-            row.appendChild(btn);
+        row.className = 'customer-item' + (customerSelected && customerSelected.name === env.name ? ' selected' : '');
+        const nameEl = document.createElement('span');
+        nameEl.className = 'customer-item-name';
+        nameEl.textContent = env.name || '';
+        row.appendChild(nameEl);
+        if (env.alias && env.alias.length) {
+            const aliasEl = document.createElement('span');
+            aliasEl.className = 'customer-item-alias';
+            aliasEl.textContent = '别名：' + env.alias.filter(Boolean).join('、');
+            row.appendChild(aliasEl);
         }
-        claimListEl.appendChild(row);
+        row.addEventListener('click', () => {
+            customerSelected = { name: env.name, alias: env.alias };
+            customerConfirmBtn.disabled = false;
+            renderCustomerList();
+        });
+        customerListEl.appendChild(row);
     });
 }
 
-claimToggleEl.addEventListener('click', () => {
-    claimTouched = true;
-    claimOpen = !claimOpen;
-    claimToggleEl.classList.toggle('open', claimOpen);
-    claimListEl.style.display = claimOpen && claimSessions.length > 0 ? 'flex' : 'none';
+customerQ.addEventListener('input', renderCustomerList);
+
+/** 确认无误后才 POST createSession（customerName 必填，后端再校验存在性） */
+customerConfirmBtn.addEventListener('click', async () => {
+    if (!customerSelected) return;
+    customerConfirmBtn.disabled = true;
+    try {
+        const data = await api('/api/support/sessions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ customerName: customerSelected.name })
+        });
+        // 切换会话语义：旧的未发送附件芯片清掉（非图片附件归属旧会话目录，带到新会话会失效）
+        if (streaming) cleanupStream(true);
+        clearPendingFiles();
+        customerMask.style.display = 'none';
+        currentId = data.id;
+        curCustomerName = data.customerName || customerSelected.name;
+        curLinkedTicket = null;
+        showWelcome();
+        await loadSessions();
+        renderHeader();
+        toast('会话已创建，绑定客户：' + curCustomerName);
+        inputEl.focus();
+    } catch (e) {
+        // 校验错误（如客户不存在）在弹层内红字内联显示，不用浏览器原生弹窗
+        customerErrorEl.textContent = '创建会话失败：' + e.message;
+        customerErrorEl.style.display = 'block';
+        customerConfirmBtn.disabled = false;
+    }
 });
 
-// ---------- 会话头部工具条（M2）：状态徽标 / 认领提示 / 关联工单 / 操作按钮 ----------
+// ---------- 会话头部工具条：状态徽标 / 归属提示 / 绑定客户 / 操作按钮 / 只读态 ----------
 
 /**
- * 按当前会话（sessions 缓存行含 status/created_by/claimed_by）渲染头部。
+ * 按当前会话（sessions 缓存行含 status/owner/created_by/ownerName）渲染头部、
+ * 状态提示条（优化单 7/10/11）与输入区只读态。
  * 找不到会话行（刚新建、列表未返回等）时隐藏整个工具条。
  */
 function renderHeader() {
-    const s = sessions.find(x => x.id === currentId);
-    if (!s) { headEl.style.display = 'none'; return; }
+    const s = currentSession();
+    if (!s) {
+        headEl.style.display = 'none';
+        stateTipEl.style.display = 'none';
+        updateComposer();
+        return;
+    }
     headEl.style.display = 'flex';
     headTitleEl.textContent = s.title || '（未命名会话）';
     headTitleEl.title = s.title || '';
     headStatusEl.textContent = STATUS_LABELS[s.status] || s.status || '';
     headStatusEl.className = 'support-status-badge support-status-' + (s.status || 'open');
-    // 认领提示：创建人看到「已由 xx 认领」，认领人看到自己已认领
-    if (s.status === 'claimed' && s.claimed_by) {
-        headClaimedEl.textContent = s.claimed_by === currentUser
-            ? '我已认领，可与创建人协作续聊'
-            : '已由 ' + s.claimed_by + ' 认领';
-    } else if (s.status === 'escalated' && s.created_by === currentUser) {
-        headClaimedEl.textContent = '已转研发，等待认领';
+    // 绑定客户徽标（优化单 5）：存量会话为 null 时隐藏
+    if (curCustomerName) {
+        headCustomerEl.textContent = '客户：' + curCustomerName;
+        headCustomerEl.style.display = '';
     } else {
-        headClaimedEl.textContent = '';
+        headCustomerEl.style.display = 'none';
     }
     // 关联工单徽标：#号 + 状态名，悬停看工单名与客户
     if (curLinkedTicket) {
@@ -285,10 +490,68 @@ function renderHeader() {
     } else {
         headLinkedEl.style.display = 'none';
     }
-    // 按钮可见性：转研发仅 open 态（列表内 open 会话必为本人创建）；
-    // 标记解决在非终态均可（创建人或认领人）；草稿/回填对参与者始终可用
-    escalateBtn.style.display = s.status === 'open' ? '' : 'none';
-    resolveBtn.style.display = s.status !== 'resolved' ? '' : 'none';
+    // 转派提示用姓名（优化单 2）：「已转派给 <姓名>」而非账号
+    if (s.status === 'forwarded' && s.owner) {
+        headOwnerEl.textContent = s.owner === currentUser ? '已转派给你，待处理' : '已转派给 ' + displayName(s.owner);
+    } else {
+        headOwnerEl.textContent = '';
+    }
+    // 状态提示条（优化单 7/10/11）：只读 / 已解决 / 转派给我
+    if (s.status === 'resolved') {
+        stateTipEl.textContent = '会话已解决，全员只读';
+        stateTipEl.className = 'support-state-tip readonly';
+        stateTipEl.style.display = 'block';
+    } else if (s.owner && s.owner !== currentUser) {
+        stateTipEl.textContent = '当前由 ' + displayName(s.owner) + ' 处理中，你为只读';
+        stateTipEl.className = 'support-state-tip readonly';
+        stateTipEl.style.display = 'block';
+    } else if (s.status === 'forwarded' && s.owner === currentUser) {
+        stateTipEl.textContent = '该会话已转派给你，由你继续处理（可继续提问、转派或标记解决）';
+        stateTipEl.className = 'support-state-tip';
+        stateTipEl.style.display = 'block';
+    } else {
+        stateTipEl.style.display = 'none';
+    }
+    // 按钮可见性（优化轮写口径：写操作仅归属人，resolved 终态全禁）：
+    const writable = s.owner === currentUser && s.status !== 'resolved';
+    const forwardable = writable && (s.status === 'open' || s.status === 'forwarded');
+    // 「转回提交者」（冒烟五轮 1）：会话来自他人（owner ≠ created_by）且 open/forwarded 时
+    // 一键转回；open 态转派过的存量映射也会出现（owner=claimed_by 迁移）
+    const forwardBackable = writable && s.created_by && s.created_by !== currentUser
+        && (s.status === 'open' || s.status === 'forwarded');
+    renameBtn.style.display = writable ? '' : 'none';
+    forwardBtn.style.display = forwardable ? '' : 'none';
+    forwardBackBtn.style.display = forwardBackable ? '' : 'none';
+    resolveBtn.style.display = writable ? '' : 'none';
+    draftBtn.style.display = writable ? '' : 'none';
+    ticketNoEl.style.display = writable ? '' : 'none';
+    linkTicketBtn.style.display = writable ? '' : 'none';
+    // 头部内联错误（转回失败等）随重渲染清除：成功操作/轮询 diff 后自然消失
+    headErrorEl.style.display = 'none';
+    updateComposer();
+}
+
+/**
+ * 输入区只读态（优化单 10/11）：非归属人（原提问人只读）与 resolved 全员禁用输入区；
+ * 流式回答期间发送按钮变「停止」（其余输入禁用）。
+ */
+function updateComposer() {
+    const s = currentSession();
+    const readonly = !!s && (s.status === 'resolved' || (s.owner && s.owner !== currentUser));
+    const blocked = readonly || uploading;
+    inputEl.disabled = blocked || streaming;
+    attachBtn.disabled = blocked || streaming;
+    modelBtn.disabled = blocked || streaming;
+    if (modelBtn.disabled) closeModelPanel(); // 只读/流式期间面板一并收起
+    // 流式中发送按钮保持可用（点击=停止），其余情况按只读/上传态禁用
+    sendBtn.disabled = streaming ? false : blocked;
+    sendBtn.textContent = streaming ? '停止' : '发送';
+    if (readonly) {
+        inputEl.placeholder = s.status === 'resolved'
+            ? '会话已解决，只能查看' : '当前由 ' + displayName(s.owner) + ' 处理中，你为只读';
+    } else {
+        inputEl.placeholder = DEFAULT_PLACEHOLDER;
+    }
 }
 
 // ---------- 右栏：消息渲染 ----------
@@ -296,26 +559,55 @@ function renderHeader() {
 function showWelcome() {
     msgsEl.className = 'support-messages support-empty';
     msgsEl.innerHTML = '<div><h2>智能支持</h2><p>'
-        + '向支持助手描述问题（可附日志、截图、归档包等附件），助手会自动检索客户环境、工单、'
-        + '经验库与代码仓库逐步排查，并给出结论与建议。<br>'
+        + '点击左上「新建会话」选择客户后开始提问（可附日志、截图、归档包等附件），助手会围绕所选客户，'
+        + '自动检索其环境、工单、经验库与代码仓库逐步排查，并给出结论与建议。<br>'
         + '分析过程可在「分析过程」折叠块中展开查看；AI 回答可能不准确，请结合实际情况判断。</p></div>';
 }
 
-async function loadMessages(id) {
-    const data = await api('/api/support/sessions/' + id + '/messages');
+/**
+ * 消息所属人标注（优化单 1）：chat_message 不落发送人，这里用每条 assistant 消息携带的
+ * askUser（后端按 askId 关联 support_ask.user 透出）回填其前一条 user 消息的发送人；
+ * 没有关联到 ask 的兜底按当前归属人标注（归属人是当前唯一写者）。
+ */
+function attributeSenders(messages) {
+    for (let i = 0; i < messages.length; i++) {
+        const m = messages[i];
+        if (m.role === 'assistant' && m.askUser) {
+            for (let j = i - 1; j >= 0; j--) {
+                if (messages[j].role === 'user') {
+                    messages[j].sender = m.askUser;
+                    break;
+                }
+            }
+        }
+    }
+    const s = currentSession();
+    messages.forEach(m => {
+        if (m.role === 'user' && !m.sender) {
+            m.sender = s && s.owner ? s.owner : currentUser;
+        }
+    });
+}
+
+/** prefetched：轮询静默比对已拉到的 messages 响应，直接复用免二次请求（可选） */
+async function loadMessages(id, prefetched) {
+    const data = prefetched || await api('/api/support/sessions/' + id + '/messages');
     const messages = data.messages || [];
+    attributeSenders(messages);
     msgsEl.className = 'support-messages';
     msgsEl.innerHTML = '';
     messages.forEach(m => {
         if (m.role === 'assistant') {
             // m2 起 assistant 消息直接携带 askId（按 ask 精确关联，替代 M1 按序映射）
-            appendAssistantBubble(m, m.askId || null);
+            appendAssistantBubble(m);
         } else {
             appendUserBubble(m);
         }
     });
-    // 会话级关联工单快照（M2 Task 4）：未关联或工单已删为 null
+    // 会话级快照：绑定客户（优化轮 Task 6，存量会话 null）与关联工单（M2 Task 4）
     if (id === currentId) {
+        lastMsgCount = messages.length; // 轮询静默比对的基准
+        curCustomerName = data.customerName || null;
         curLinkedTicket = data.linkedTicket || null;
         renderHeader();
     }
@@ -324,13 +616,21 @@ async function loadMessages(id) {
     return messages;
 }
 
-/** 用户消息：文本经 textContent（pre-wrap），附件名渲染为只读芯片 */
+/** 用户消息：文本经 textContent（pre-wrap），附件名渲染为芯片（可预览的点击弹窗） */
 function appendUserBubble(m) {
     const bubble = document.createElement('div');
     bubble.className = 'support-bubble support-bubble-user';
     const roleEl = document.createElement('div');
     roleEl.className = 'support-role';
-    roleEl.textContent = '我';
+    // 消息所属人（优化单 1）：自己的标「我」，他人的显示姓名
+    const sender = m.sender || currentUser;
+    roleEl.textContent = sender === currentUser ? '我' : displayName(sender);
+    if (m.created_at) {
+        const timeEl = document.createElement('span');
+        timeEl.className = 'support-msg-time';
+        timeEl.textContent = fmtTime(m.created_at);
+        roleEl.appendChild(timeEl);
+    }
     bubble.appendChild(roleEl);
     const contentEl = document.createElement('div');
     contentEl.className = 'support-content';
@@ -340,7 +640,14 @@ function appendUserBubble(m) {
     msgsEl.appendChild(bubble);
 }
 
-/** 消息附带的附件元数据 → 只读文件名芯片（图片附件 M1 不落 attachments，此处多为文件名） */
+/** 附件是否可点击预览（优化单 15）：图片走 lightbox，纯文本类走弹层读文本 */
+function attachmentClickable(att) {
+    if (!att) return false;
+    if (att.source === 'images' || att.kind === 'image') return true;
+    return att.kind === 'text' && PREVIEW_TEXT_EXTS.includes(extOf(att.name));
+}
+
+/** 消息附带的附件元数据 → 文件名芯片；可预览的类型高亮可点击 */
 function appendAttachmentChips(bubble, attachments) {
     if (!attachments.length) return;
     const box = document.createElement('div');
@@ -348,39 +655,81 @@ function appendAttachmentChips(bubble, attachments) {
     attachments.forEach(a => {
         const chip = document.createElement('span');
         chip.className = 'support-msg-att';
+        if (attachmentClickable(a)) {
+            chip.classList.add('support-msg-att-link');
+            chip.title = '点击预览';
+            chip.addEventListener('click', () => openAttachmentPreview(a));
+        } else {
+            chip.title = '不支持预览，请下载后查看';
+        }
         chip.textContent = '📎 ' + (a.name || '附件');
         box.appendChild(chip);
     });
     bubble.appendChild(box);
 }
 
-/** 助手消息：renderMd 渲染 + 三档标注（有 askId 才可点，无 askId 只回显标注结果） */
-function appendAssistantBubble(m, askId) {
+/**
+ * 附件预览（优化单 15）：图片复用 lightbox；文本类（txt/log/md/csv/json 等纯文本）
+ * 弹层读文本（后端 preview 端点，≤200KB）；其他类型芯片不可点（悬停提示下载）。
+ */
+async function openAttachmentPreview(att) {
+    if (!att) return;
+    if (att.source === 'images' || att.kind === 'image') {
+        openLightbox('/api/images/' + encodeURIComponent(att.name || ''));
+        return;
+    }
+    if (!currentId) { toast('会话不存在，无法预览'); return; }
+    // 附件根相对路径：{relPath|uuid}/{name}（旧数据无 relPath 时回退 uuid 目录名）
+    const path = (att.relPath || att.uuid || '') + '/' + (att.name || '');
+    previewTitleEl.textContent = att.name || '附件预览';
+    previewContentEl.textContent = '加载中…';
+    previewMask.style.display = 'flex';
+    try {
+        const data = await api('/api/support/sessions/' + currentId
+            + '/attachments/preview?path=' + encodeURIComponent(path));
+        previewContentEl.textContent = data.content || '（空文件）';
+    } catch (e) {
+        previewMask.style.display = 'none';
+        toast('预览失败：' + e.message);
+    }
+}
+
+/** 助手消息：renderMd 渲染 + 模型名标注（优化单 3）+ 时间与耗时（优化单 8）+ 三档标注 */
+function appendAssistantBubble(m) {
     const bubble = document.createElement('div');
     bubble.className = 'support-bubble support-bubble-assistant';
     const roleEl = document.createElement('div');
     roleEl.className = 'support-role';
-    roleEl.textContent = '支持助手';
+    // AI 消息所属标识用模型名称（优化单 3）；旧数据无 model 回退「支持助手」
+    roleEl.textContent = m.model || '支持助手';
+    if (m.created_at) {
+        const timeEl = document.createElement('span');
+        timeEl.className = 'support-msg-time';
+        timeEl.textContent = fmtTime(m.created_at)
+            + (m.elapsedMs ? ' · 耗时 ' + fmtElapsed(m.elapsedMs) : '');
+        roleEl.appendChild(timeEl);
+    }
     bubble.appendChild(roleEl);
     const contentEl = document.createElement('div');
     contentEl.className = 'support-content';
     contentEl.innerHTML = renderMd(m.content_md || '');
     bubble.appendChild(contentEl);
-    bubble.appendChild(buildMarkRow(askId, m.mark || null));
+    bubble.appendChild(buildMarkRow(m.askId || null, m.mark || null));
     msgsEl.appendChild(bubble);
     return bubble;
 }
 
 /**
  * 三档标注行：已解决 / 未解决 / 不算问题 → POST /api/support/asks/{askId}/mark。
- * m2 起 mark 归属为「会话参与人」（创建人或认领人，后端 canParticipate），
- * assistant 消息携带的 askId 直接渲染按钮；无 askId 的旧消息只回显已有标注。
+ * 归属校验（优化轮）：仅会话当前归属人可标注且 resolved 后全禁——非归属人/终态
+ * 只回显已有标注；无 askId 的旧消息只回显标注结果。
  * 防重复提交：请求进行中整行禁用（data-busy），完成后按当前档高亮。
  */
 function buildMarkRow(askId, mark) {
     const row = document.createElement('div');
     row.className = 'support-mark-row';
-    if (!askId) {
+    const operable = !!askId && canWriteCurrent();
+    if (!operable) {
         if (mark) {
             const staticEl = document.createElement('span');
             staticEl.className = 'support-mark-static';
@@ -453,14 +802,10 @@ function scrollToBottom() {
 
 // ---------- 附件：图片走 /api/images，其余走会话附件端点 ----------
 
-function isImageFile(name) {
-    const dot = name.lastIndexOf('.');
-    const ext = dot >= 0 ? name.substring(dot + 1).toLowerCase() : '';
-    return IMAGE_EXTS.includes(ext);
-}
-
 attachBtn.addEventListener('click', () => {
     if (streaming) { toast('回答生成中，暂不能上传附件'); return; }
+    if (currentId && !canWriteCurrent()) { toast('当前为只读状态，不能上传附件'); return; }
+    if (!currentId) { toast('请先新建会话并选择客户，再上传附件'); return; }
     fileInput.click();
 });
 
@@ -468,20 +813,19 @@ fileInput.addEventListener('change', async () => {
     const files = Array.from(fileInput.files || []);
     fileInput.value = ''; // 先复位，允许下次重复选择同一文件
     if (files.length === 0 || uploading) return;
+    if (!currentId) { toast('请先新建会话并选择客户，再上传附件'); return; }
     uploading = true;
-    attachBtn.disabled = true;
-    sendBtn.disabled = true;
+    updateComposer();
     try {
         for (const f of files) {
             if (isImageFile(f.name)) {
-                if (f.size > 10 * 1024 * 1024) { alert('「' + f.name + '」超过 10MB，已跳过'); continue; }
+                if (f.size > 10 * 1024 * 1024) { toast('「' + f.name + '」超过 10MB，已跳过'); continue; }
                 const fd = new FormData();
                 fd.append('file', f);
                 const r = await api('/api/images', { method: 'POST', body: fd });
                 pendingFiles.push({ img: true, name: r.name, url: r.url });
             } else {
-                if (f.size > 100 * 1024 * 1024) { alert('「' + f.name + '」超过 100MB，已跳过'); continue; }
-                if (!currentId) await newSession(); // 会话附件端点需要会话归属
+                if (f.size > 100 * 1024 * 1024) { toast('「' + f.name + '」超过 100MB，已跳过'); continue; }
                 const fd = new FormData();
                 fd.append('file', f);
                 const r = await api('/api/support/sessions/' + currentId + '/attachments', { method: 'POST', body: fd });
@@ -491,11 +835,12 @@ fileInput.addEventListener('change', async () => {
         }
         toast('附件已上传，随下一条提问发送');
     } catch (e) {
-        alert('上传失败：' + e.message);
+        // 上传失败用消息流内灰色提示条（持续可见，toast 1.5s 易错过）
+        appendNotice('附件上传失败：' + e.message);
+        scrollToBottom();
     } finally {
         uploading = false;
-        attachBtn.disabled = false;
-        sendBtn.disabled = false;
+        updateComposer();
     }
 });
 
@@ -569,20 +914,27 @@ function openLightbox(src) {
 async function send() {
     const question = inputEl.value.trim();
     if (!question || streaming || uploading) return;
-    if (!currentId) await newSession();
+    // 只读态（非归属人 / resolved）不允许提问
+    if (currentId && !canWriteCurrent()) { toast('当前为只读状态，不能提问'); return; }
+    // 优化单 5：先确认客户绑定，确认无误创建了会话才能提问（不再隐式创建空会话）
+    if (!currentId) {
+        openCustomerModal();
+        toast('请先选择客户并创建会话');
+        return;
+    }
 
     streaming = true;
-    sendBtn.disabled = true;
-    attachBtn.disabled = true;
+    updateComposer();
 
     // 图片走 /api/images 上传，提问时以 imageNames（上传返回的 name）传给后端转 AI；
     // 其他附件照旧 attachmentIds。名单发送时从 pendingFiles 现取，芯片已移除的图片不会带上
     const imageNames = pendingFiles.filter(f => f.img).map(f => f.name);
     const attachmentIds = pendingFiles.filter(f => !f.img).map(f => f.uuid);
+    const chosenModel = modelOptions.length > 1 ? String(selectedModel || modelOptions[0] || '') : '';
 
     // 先本地渲染用户气泡与临时助手气泡
     msgsEl.className = 'support-messages';
-    appendUserBubble({ content_md: question, attachments: pendingFiles.filter(f => !f.img) });
+    appendUserBubble({ content_md: question, attachments: pendingFiles.filter(f => !f.img), sender: currentUser, created_at: Date.now() });
     const keptFiles = pendingFiles.slice();
     clearPendingFiles();
     inputEl.value = '';
@@ -591,7 +943,7 @@ async function send() {
     bubble.className = 'support-bubble support-bubble-assistant';
     const roleEl = document.createElement('div');
     roleEl.className = 'support-role';
-    roleEl.textContent = '支持助手';
+    roleEl.textContent = chosenModel || '支持助手'; // 本次使用的模型名（收口后以落库 model 为准）
     bubble.appendChild(roleEl);
     const traceBlock = buildTraceBlock([]);
     bubble.appendChild(traceBlock);
@@ -610,10 +962,12 @@ async function send() {
 
     let data;
     try {
+        const body = { question: question, attachmentIds: attachmentIds, imageNames: imageNames };
+        if (chosenModel) body.model = chosenModel; // per-ask 模型切换（优化单 3）
         data = await api('/api/support/sessions/' + currentId + '/ask', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ question: question, attachmentIds: attachmentIds, imageNames: imageNames })
+            body: JSON.stringify(body)
         });
     } catch (e) {
         restoreOnFailure(e.message, question, keptFiles);
@@ -629,6 +983,20 @@ async function send() {
     connectEvents(data.askId, 0);
 }
 
+/**
+ * 停止按钮（优化单 12）：流式回答期间点击发送位（已变「停止」）→ POST cancel，
+ * agent 循环在下一个检查点收口（中间证据缓存待续问注入），SSE 会随后收到 done。
+ */
+async function cancelAsk() {
+    if (!curAsk || !curAsk.askId) return;
+    try {
+        await api('/api/support/asks/' + curAsk.askId + '/cancel', { method: 'POST' });
+        toast('已请求中断，AI 将在当前步骤结束后停止');
+    } catch (e) {
+        toast('中断失败：' + e.message);
+    }
+}
+
 /** 提问失败（未开始流式）的现场还原：撤掉本地气泡、恢复输入与附件芯片 */
 function restoreOnFailure(message, question, files) {
     if (curAsk && curAsk.bubble) curAsk.bubble.remove();
@@ -640,8 +1008,7 @@ function restoreOnFailure(message, question, files) {
     renderChips();
     curAsk = null;
     streaming = false;
-    sendBtn.disabled = false;
-    attachBtn.disabled = false;
+    updateComposer();
     appendNotice('提问失败：' + message);
     scrollToBottom();
 }
@@ -657,7 +1024,6 @@ function appendNotice(text) {
     const contentEl = document.createElement('div');
     contentEl.className = 'support-content';
     contentEl.innerHTML = renderMd('**' + text + '**');
-    bubble.appendChild(contentEl);
     msgsEl.appendChild(bubble);
 }
 
@@ -817,7 +1183,7 @@ function markQuestionAnswered(answerText) {
     qa.done.textContent = '已回答：' + (answerText || '');
 }
 
-/** 正常收口：清 pending → 刷新会话列表与消息（标注按钮回显）→ 把分析过程折叠块挂回最后一条回答 */
+/** 正常收口：清 pending → 刷新会话列表与消息（模型名/耗时/标注回显）→ 把分析过程折叠块挂回最后一条回答 */
 async function finishStream(askId, ok) {
     const traceLines = curAsk ? curAsk.traceLines : [];
     const sessionId = curAsk ? curAsk.sessionId : currentId;
@@ -871,8 +1237,7 @@ function cleanupStream(keepPending) {
     curAsk = null;
     streaming = false;
     doneSeen = true;
-    sendBtn.disabled = false;
-    attachBtn.disabled = false;
+    updateComposer();
 }
 
 /**
@@ -906,35 +1271,170 @@ function resumeStream(pending) {
         traceBlock: traceBlock, traceBody: traceBlock.querySelector('.support-trace-body')
     };
     streaming = true;
-    sendBtn.disabled = true;
-    attachBtn.disabled = true;
+    updateComposer();
     connectEvents(pending.askId, 0);
 }
 
-// ---------- 会话状态与草稿操作（M2） ----------
+// ---------- 转派（优化单 9）：个人 / 项目组 二选一 ----------
 
-/** 转研发：仅 open 态会话出现此按钮（列表内 open 会话必为本人创建），confirm 后进待认领池 */
-escalateBtn.addEventListener('click', async () => {
-    if (!currentId) return;
-    if (!(await appConfirm('确认将该会话转研发？转入后进入待认领池，其他同事可认领并协作续聊。'))) return;
-    escalateBtn.disabled = true;
+/** 打开转派弹层：个人候选 = 全量账号姓名映射排除自己；项目组 = /api/project-groups 列表 */
+async function openForwardModal() {
+    forwardType = 'user';
+    forwardSelected = null;
+    forwardQ.value = '';
+    forwardConfirmBtn.disabled = true;
+    forwardErrorEl.style.display = 'none'; // 清上次内联错误
+    document.querySelectorAll('input[name="forward-type"]').forEach(r => { r.checked = r.value === 'user'; });
+    forwardMask.style.display = 'flex';
+    forwardData = { users: [], groups: [] };
+    renderForwardList();
+    // 个人候选：账号→姓名映射（排除自己，后端也拦自转派）；打开时现拉一次最新映射，
+    // 避免init 的异步映射尚未返回或期间有新账号登录导致列表缺失/显示账号兜底
     try {
-        await api('/api/support/sessions/' + currentId + '/escalate', { method: 'POST' });
-        toast('已转研发，进入待认领池');
+        userNames = await api('/api/support/users/names') || {};
+    } catch (e) { /* 拉取失败用 init 时的缓存 */ }
+    const users = Object.keys(userNames)
+        .filter(u => u !== currentUser)
+        .map(u => ({ user: u, name: userNames[u] }));
+    forwardData.users = users;
+    try {
+        const data = await api('/api/project-groups');
+        forwardData.groups = (data && data.groups) || [];
+    } catch (e) {
+        forwardData.groups = [];
+    }
+    renderForwardList();
+}
+
+/** 转派候选列表：按类型 + 关键词过滤，点击勾选 */
+function renderForwardList() {
+    forwardListEl.innerHTML = '';
+    const kw = forwardQ.value.trim().toLowerCase();
+    let rows;
+    if (forwardType === 'user') {
+        rows = forwardData.users.filter(u => {
+            if (!kw) return true;
+            return String(u.name || '').toLowerCase().includes(kw)
+                || String(u.user || '').toLowerCase().includes(kw);
+        }).map(u => ({
+            type: 'user', value: u.user, name: u.name || u.user,
+            sub: u.user === u.name ? '' : u.user
+        }));
+    } else {
+        rows = forwardData.groups.filter(g => {
+            if (!kw) return true;
+            return String(g.name || '').toLowerCase().includes(kw);
+        }).map(g => {
+            const members = g.members || [];
+            const priority = members.find(m => m && Number(m.isPriority) === 1);
+            return {
+                type: 'group', value: g.id, name: g.name || ('项目组 #' + g.id),
+                sub: members.length === 0 ? '无成员'
+                    : ('' + members.length + ' 人 · 优先接收人：' + (priority ? (priority.name || priority.user) : '未设置'))
+            };
+        });
+    }
+    if (rows.length === 0) {
+        const tip = document.createElement('div');
+        tip.className = 'customer-empty';
+        tip.textContent = forwardType === 'user'
+            ? '暂无可转派的其他账号（同事需先登录过系统）'
+            : '暂无项目组，可到「项目组设置」维护';
+        forwardListEl.appendChild(tip);
+        return;
+    }
+    rows.forEach(r => {
+        const row = document.createElement('div');
+        row.className = 'forward-item' + (forwardSelected
+            && forwardSelected.type === r.type && forwardSelected.value === r.value ? ' selected' : '');
+        const nameEl = document.createElement('span');
+        nameEl.className = 'forward-item-name';
+        nameEl.textContent = r.name;
+        row.appendChild(nameEl);
+        if (r.sub) {
+            const subEl = document.createElement('span');
+            subEl.className = 'forward-item-sub';
+            subEl.textContent = r.sub;
+            row.appendChild(subEl);
+        }
+        row.addEventListener('click', () => {
+            forwardSelected = r;
+            forwardConfirmBtn.disabled = false;
+            renderForwardList();
+        });
+        forwardListEl.appendChild(row);
+    });
+}
+
+// 类型单选与搜索
+document.querySelectorAll('input[name="forward-type"]').forEach(radio => {
+    radio.addEventListener('change', () => {
+        forwardType = radio.value;
+        forwardSelected = null;
+        forwardConfirmBtn.disabled = true;
+        renderForwardList();
+    });
+});
+forwardQ.addEventListener('input', renderForwardList);
+
+/** 确认转派：POST forward {targetUser} 或 {groupId}，成功后头部与列表自动刷新 */
+forwardConfirmBtn.addEventListener('click', async () => {
+    if (!forwardSelected || !currentId) return;
+    forwardConfirmBtn.disabled = true;
+    try {
+        const body = forwardSelected.type === 'user'
+            ? { targetUser: forwardSelected.value }
+            : { groupId: forwardSelected.value };
+        const data = await api('/api/support/sessions/' + currentId + '/forward', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+        forwardMask.style.display = 'none';
+        toast('已转派给 ' + (data.ownerName || forwardSelected.name));
         await loadSessions();
         renderHeader();
-        loadClaimPool();
     } catch (e) {
-        alert('转研发失败：' + e.message);
+        // 校验错误（如「不能转派给自己」/组无优先接收人）在弹层内红字内联显示
+        forwardErrorEl.textContent = '转派失败：' + e.message;
+        forwardErrorEl.style.display = 'block';
+        forwardConfirmBtn.disabled = false;
+    }
+});
+
+// ---------- 会话状态操作：改名 / 标记解决 / 草稿 / 回填 ----------
+
+/** 改名入口（优化单 4）：prompt 输入 → POST rename（≤30 字）→ 刷新列表与头部 */
+renameBtn.addEventListener('click', async () => {
+    const s = currentSession();
+    if (!s) return;
+    const title = prompt('修改会话名称（30 字以内）', s.title || '');
+    if (title === null) return; // 取消
+    const t = title.trim();
+    if (!t) { toast('标题不能为空'); return; }
+    if (t.length > 30) { toast('标题不能超过 30 字'); return; }
+    renameBtn.disabled = true;
+    try {
+        await api('/api/support/sessions/' + currentId + '/rename', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: t })
+        });
+        s.title = t;
+        toast('已改名');
+        renderSessions();
+        renderHeader();
+    } catch (e) {
+        toast('改名失败：' + e.message);
     } finally {
-        escalateBtn.disabled = false;
+        renameBtn.disabled = false;
     }
 });
 
 /** 标记解决：同步调 AI 提炼知识（可能数秒），按钮 loading 态防重复点击 */
 resolveBtn.addEventListener('click', async () => {
     if (!currentId || resolving) return;
-    if (!(await appConfirm('确认标记该会话已解决？标记后将由 AI 自动提炼排查知识（可能需要数秒）。'))) return;
+    if (!(await appConfirm('确认标记该会话已解决？标记后将由 AI 自动提炼排查知识（可能需要数秒），且所有人变为只读。'))) return;
     resolving = true;
     resolveBtn.disabled = true;
     resolveBtn.textContent = '解决中…';
@@ -945,14 +1445,16 @@ resolveBtn.addEventListener('click', async () => {
         if (data.knowledgeId) {
             toast('已标记解决，并沉淀到排查知识库');
         } else if (data.knowledgeError) {
-            // AI 提炼失败不阻断终态：提示手动编辑
-            alert('已标记解决，但 AI 提炼失败：' + data.knowledgeError
-                + '\n请到「排查知识」页手动编辑沉淀内容。');
+            // AI 提炼失败不阻断终态：消息流内灰色提示条（持续可见）指引手动编辑
+            appendNotice('已标记解决，但 AI 提炼失败：' + data.knowledgeError
+                + '。请到「排查知识」页手动编辑沉淀内容。');
+            scrollToBottom();
         } else {
             toast('已标记解决');
         }
     } catch (e) {
-        alert('标记解决失败：' + e.message);
+        appendNotice('标记解决失败：' + e.message);
+        scrollToBottom();
     } finally {
         resolving = false;
         resolveBtn.disabled = false;
@@ -970,7 +1472,7 @@ draftBtn.addEventListener('click', async () => {
         draftBody.innerHTML = renderMd(curDraft); // renderMd 内部先转义，防注入
         draftMask.style.display = 'flex';
     } catch (e) {
-        alert('生成草稿失败：' + e.message);
+        toast('生成草稿失败：' + e.message);
     } finally {
         draftBtn.disabled = false;
     }
@@ -996,7 +1498,7 @@ linkTicketBtn.addEventListener('click', async () => {
         toast('已关联工单 #' + raw);
         await loadMessages(currentId); // linkedTicket 快照随 messages 返回，重拉刷新徽标
     } catch (e) {
-        alert('回填失败：' + e.message);
+        toast('回填失败：' + e.message);
     } finally {
         linkTicketBtn.disabled = false;
     }
@@ -1005,28 +1507,165 @@ ticketNoEl.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); linkTicketBtn.click(); }
 });
 
+// ---------- 模型切换（优化单 3） ----------
+
+async function loadModelOptions() {
+    try {
+        const data = await api('/api/support/model-options');
+        modelOptions = (data && data.options) || [];
+    } catch (e) {
+        modelOptions = [];
+    }
+    renderModelSelect();
+}
+
+/**
+ * 单选项（仅全局模型）时隐藏切换器，多选项才显示。
+ * options 在 init 时一次拉取缓存（modelOptions），面板 DOM 仅在本函数调用时静态构建——
+ * 点击只切换显隐，无逐次重建 DOM / 同步请求。自绘面板替代原生 select：
+ * Windows 下原生下拉渲染不可控且没有逐选项描述位（冒烟五轮，参照 MES 弹层模式：
+ * 点外部 / Esc 收起，aria-expanded 同步）。
+ */
+function renderModelSelect() {
+    modelPanel.innerHTML = '';
+    if (modelOptions.length <= 1) {
+        modelWrap.style.display = 'none';
+        closeModelPanel();
+        return;
+    }
+    // 默认/兜底选中第一个选项（与后端 allowed 集合口径一致）
+    if (!selectedModel || !modelOptions.includes(selectedModel)) {
+        selectedModel = modelOptions[0];
+    }
+    modelOptions.forEach(m => {
+        const row = document.createElement('div');
+        row.className = 'support-model-option' + (m === selectedModel ? ' selected' : '');
+        row.setAttribute('role', 'option');
+        row.setAttribute('aria-selected', m === selectedModel ? 'true' : 'false');
+        const nameEl = document.createElement('div');
+        nameEl.className = 'support-model-name';
+        nameEl.textContent = m;
+        row.appendChild(nameEl);
+        const hint = modelHint(m);
+        if (hint) {
+            // 特点描述常显两行（不依赖 hover；未知模型只显示模型名一行）
+            const hintEl = document.createElement('div');
+            hintEl.className = 'support-model-hint';
+            hintEl.textContent = hint;
+            row.appendChild(hintEl);
+        }
+        row.addEventListener('click', () => {
+            selectedModel = m;
+            closeModelPanel();
+            renderModelSelect(); // options 未变，纯本地重画高亮（选项个位数，开销可忽略）
+        });
+        modelPanel.appendChild(row);
+    });
+    modelWrap.style.display = '';
+    modelLabel.textContent = selectedModel;
+}
+
+/** 面板显隐（照 MES toggleBranchPop 模式：force 可选，aria-expanded 同步） */
+function toggleModelPanel(force) {
+    const show = typeof force === 'boolean' ? force : modelPanel.style.display === 'none';
+    if (show && modelBtn.disabled) return;
+    modelPanel.style.display = show ? 'block' : 'none';
+    modelBtn.setAttribute('aria-expanded', show ? 'true' : 'false');
+}
+function closeModelPanel() { toggleModelPanel(false); }
+
+modelBtn.addEventListener('click', e => {
+    e.stopPropagation(); // 防止紧随其后的「点外部收起」监听立即把它关掉
+    toggleModelPanel();
+});
+// 点外部收起：面板/按钮之外的任意点击
+document.addEventListener('click', e => {
+    if (modelPanel.style.display !== 'none' && !modelWrap.contains(e.target)) {
+        closeModelPanel();
+    }
+});
+// Esc 收起
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && modelPanel.style.display !== 'none') {
+        closeModelPanel();
+        e.stopPropagation();
+    }
+});
+
 // ---------- 事件绑定与初始化 ----------
 
-sendBtn.addEventListener('click', send);
+// 发送按钮双语义：平时发送，流式期间变「停止」（优化单 12）
+sendBtn.addEventListener('click', () => {
+    if (streaming) { cancelAsk(); return; }
+    send();
+});
 inputEl.addEventListener('keydown', e => {
     // Enter 发送、Shift+Enter 换行
     if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        send();
+        if (!sendBtn.disabled) send();
     }
 });
-document.getElementById('support-new').addEventListener('click', async () => {
+
+document.getElementById('support-new').addEventListener('click', () => {
     // 新建会话切走正在流式的旧会话：保留 pending，切回时可接回直播
     if (streaming) cleanupStream(true);
-    await newSession();
+    openCustomerModal();
+});
+
+// 弹层关闭与遮罩点击
+document.getElementById('customer-close').addEventListener('click', () => { customerMask.style.display = 'none'; });
+customerMask.addEventListener('click', e => { if (e.target === customerMask) customerMask.style.display = 'none'; });
+document.getElementById('forward-close').addEventListener('click', () => { forwardMask.style.display = 'none'; });
+forwardMask.addEventListener('click', e => { if (e.target === forwardMask) forwardMask.style.display = 'none'; });
+document.getElementById('preview-close').addEventListener('click', () => { previewMask.style.display = 'none'; });
+previewMask.addEventListener('click', e => { if (e.target === previewMask) previewMask.style.display = 'none'; });
+
+forwardBtn.addEventListener('click', openForwardModal);
+
+/**
+ * 「转回提交者」（冒烟五轮 1）：owner ≠ created_by 时的快捷转回——
+ * POST forward {targetUser: created_by}（后端 forward 天然支持，仅挡自转派）。
+ * 成功后 toast「已转回给 <创建人姓名>」并刷新列表/头部；失败在头部内联红字提示
+ * （同第四轮口径，不用原生弹窗）。
+ */
+forwardBackBtn.addEventListener('click', async () => {
+    const s = currentSession();
+    if (!s || !s.created_by || s.created_by === currentUser) return;
+    forwardBackBtn.disabled = true;
+    headErrorEl.style.display = 'none';
+    try {
+        const data = await api('/api/support/sessions/' + currentId + '/forward', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ targetUser: s.created_by })
+        });
+        toast('已转回给 ' + (data.ownerName || displayName(s.created_by)));
+        await loadSessions();
+        renderHeader();
+    } catch (e) {
+        headErrorEl.textContent = '转回失败：' + e.message;
+        headErrorEl.style.display = 'block';
+    } finally {
+        forwardBackBtn.disabled = false;
+    }
 });
 
 (async function init() {
-    // 当前登录账号（待认领池里识别自己的会话用；失败不阻塞主流程）
+    // 当前登录账号（消息所属人/只读态/转派候选排除自己都要用；失败不阻塞主流程）
     try {
         const me = await api('/api/auth/me');
         currentUser = me ? me.user : null;
     } catch (e) { /* 未登录：api() 已统一跳登录页 */ }
+    // 姓名映射与模型选项：异步加载，不阻塞会话列表渲染；
+    // 映射可能晚于首屏消息/头部渲染到达，到达后补刷一次，避免消息发送人与
+    // 转派提示先显示账号兜底（冒烟反馈 4）
+    api('/api/support/users/names').then(map => {
+        userNames = map || {};
+        renderHeader();
+        if (currentId && !streaming && lastMsgCount > 0) refreshCurrentMessages(true);
+    }).catch(() => { /* 失败按账号回显 */ });
+    loadModelOptions();
     try {
         await loadSessions();
     } catch (e) {
@@ -1034,9 +1673,8 @@ document.getElementById('support-new').addEventListener('click', async () => {
         return;
     }
     renderHeader();
-    // 待认领池：立即加载 + 30s 轮询（红点与折叠区列表同源）
-    loadClaimPool();
-    setInterval(loadClaimPool, 30000);
+    // 30s 轮询会话列表（优化单 7）：状态 diff 自动刷新列表/头部/提示条 + 红点校正
+    setInterval(() => { loadSessions().catch(() => { /* 瞬时失败保留下次重试 */ }); }, 30000);
     // 断线接回：上次页面刷新/关闭时有未完成的提问，切到对应会话并重建直播画面
     const pending = loadPending();
     if (!pending) { inputEl.focus(); return; }

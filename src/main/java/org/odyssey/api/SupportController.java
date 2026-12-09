@@ -13,10 +13,14 @@ import org.odyssey.service.SupportAttachmentService;
 import org.odyssey.service.SupportKnowledgeService;
 import org.odyssey.service.SupportPrompts;
 import org.odyssey.model.Environment;
+import org.odyssey.model.GlobalConfig;
 import org.odyssey.store.ChatStore;
 import org.odyssey.store.EnvironmentStore;
+import org.odyssey.store.GlobalConfigStore;
+import org.odyssey.store.ProjectGroupStore;
 import org.odyssey.store.SupportAskStore;
 import org.odyssey.store.TicketStore;
+import org.odyssey.store.UserNameStore;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -32,6 +36,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import javax.servlet.http.HttpServletRequest;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -41,31 +46,46 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Collections;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * 智能支持接口（spec-smart-support-m1 Task 12）：会话按登录用户隔离（防泄露 404 照 QaController）。
- * - GET    /api/support/sessions                 会话列表（本人，kind=support）
- * - POST   /api/support/sessions                 新建会话
- * - DELETE /api/support/sessions/{id}            删除会话（级联删消息与附件目录）
+ * 智能支持接口（spec-smart-support-m1 Task 12）。
+ * 优化轮（委派转发取代认领模式）权限口径——单归属人模型，替代 M2 的 canParticipate 双角色：
+ * - 写操作（ask/attachments/forward/resolve/rename/draft/link-ticket/mark/answer/delete）
+ *   仅当前归属人 owner；非归属人的原创建人返回 400「当前由 xx 处理中」（创建人本就知道会话
+ *   存在，无泄露面）；其余一律 404 防泄露。
+ * - 读操作（messages/events/sessions 可见性）= owner + created_by（原提问人只读）+
+ *   status='resolved' 后任何登录用户；其余 404 防泄露。
+ * 状态机：open →(归属人转派)→ forwarded →(归属人标记解决)→ resolved（终态：不可再转派/
+ * 提问/标注/作答/传附件，优化单 10「结束后所有人都只能查看」）。
+ * 端点全景：
+ * - GET    /api/support/sessions                 会话列表（owner=me 或 created_by=me，kind=support）
+ * - POST   /api/support/sessions                 新建会话（创建即归属 owner=created_by；
+ *                                                优化轮 Task 6 起必绑客户 customerName，
+ *                                                AI 排查锁定该客户，存量会话为 null）
+ * - DELETE /api/support/sessions/{id}            删除会话（仅归属人；级联删消息与附件目录）
  * - GET    /api/support/sessions/{id}/messages   会话消息（attachments 解析自 attachments_json；
- *                                                assistant 消息附 askId，mark 按 askId 精确关联）
- * - POST   /api/support/sessions/{id}/ask        提问（AI 未配置提前拦截；user 消息先落库再交 agent 循环）
- * - GET    /api/support/asks/{askId}/events      提问事件 SSE 流（SseHub 断线回放）
- * - POST   /api/support/asks/{askId}/mark        标记问答结果（resolved/unresolved/not_issue 三档）
- * - POST   /api/support/asks/{askId}/answer      反问作答（M2 Task 5：投递给挂起中的 agent 循环）
- * 智能支持二期（M2）新增——会话状态机与双角色：
- * - POST   /api/support/sessions/{id}/escalate   转研发（仅创建人、仅 open 态）→ escalated
- * - GET    /api/support/claim-pool               待认领池（escalated 会话列表，任何登录用户可看）
- * - POST   /api/support/sessions/{id}/claim      认领（仅非创建人；原子 UPDATE，被抢 409）→ claimed
- * - POST   /api/support/sessions/{id}/resolve    标记解决（创建人或认领人）→ resolved；
- *                                                终态知识沉淀联动 T3（AI 失败不阻断，附 knowledgeError）
+ *                                                assistant 消息附 askId，mark 按 askId 精确关联；
+ *                                                优化轮 Task 4 起另附本次使用的 model）
+ * - POST   /api/support/sessions/{id}/ask        提问（仅归属人；AI 未配置提前拦截；user 消息先落库）
+ * - GET    /api/support/asks/{askId}/events      提问事件 SSE 流（SseHub 断线回放，读口径）
+ * - POST   /api/support/asks/{askId}/mark        标记问答结果（仅归属人，历史 ask 也由现归属人管理）
+ * - POST   /api/support/asks/{askId}/answer      反问作答（仅归属人，投递给挂起中的 agent 循环）
+ * - POST   /api/support/asks/{askId}/cancel      中断排查（优化轮 Task 3，仅归属人，幂等）；
+ *                                                循环下一检查点收口，中间证据缓存待续问注入
+ * - POST   /api/support/sessions/{id}/forward    转派：body {targetUser} 或 {groupId} 二选一；
+ *                                                个人 → owner=targetUser；组 → ProjectGroupStore
+ *                                                查优先接收人接管，会话记录 group_id（可连续转派）
+ * - POST   /api/support/sessions/{id}/rename     会话改名（title ≤ 30 字，仅归属人）
+ * - GET    /api/support/forwarded-count          红点计数（owner=me 且 status='forwarded'）
+ * - POST   /api/support/sessions/{id}/resolve    标记解决（仅归属人）→ resolved；
+ *                                                终态知识沉淀联动（AI 失败不阻断，附 knowledgeError）
  * - POST   /api/support/sessions/{id}/draft      组装工单草稿（纯拼装不调 AI，M2 Task 4）
  * - POST   /api/support/sessions/{id}/link-ticket 回填关联工单号（校验存在 + 审计，M2 Task 4）；
  *                                                messages 响应附 linkedTicket（本地 ticket 表快照）
- * 归属判定统一为 canParticipate（创建人或认领人）；open 态 claimed_by 为 null，天然退化为仅创建人。
  */
 @RestController
 @RequestMapping("/api/support")
@@ -114,6 +134,9 @@ public class SupportController {
     private final AuthService authService;
     private final OdysseyProperties properties;
     private final AuditService auditService;
+    private final ProjectGroupStore projectGroupStore;
+    private final GlobalConfigStore globalConfigStore;
+    private final UserNameStore userNameStore;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public SupportController(ChatStore chatStore, SupportAskStore askStore,
@@ -123,7 +146,10 @@ public class SupportController {
                              EnvironmentStore environmentStore, TicketStore ticketStore,
                              AuthService authService, OdysseyProperties properties,
                              AuditService auditService,
-                             SupportKnowledgeService knowledgeService) {
+                             SupportKnowledgeService knowledgeService,
+                             ProjectGroupStore projectGroupStore,
+                             GlobalConfigStore globalConfigStore,
+                             UserNameStore userNameStore) {
         this.chatStore = chatStore;
         this.askStore = askStore;
         this.attachmentService = attachmentService;
@@ -137,31 +163,94 @@ public class SupportController {
         this.authService = authService;
         this.properties = properties;
         this.auditService = auditService;
+        this.projectGroupStore = projectGroupStore;
+        this.globalConfigStore = globalConfigStore;
+        this.userNameStore = userNameStore;
     }
 
+    /**
+     * 会话列表（owner=me 或 created_by=me，kind=support）。
+     * 姓名映射旁注（优化轮 Task 5）：owner/created_by 旁附 ownerName/createdByName，
+     * 映射缺失回显账号兜底。
+     */
     @GetMapping("/sessions")
     public Map<String, Object> listSessions(HttpServletRequest request) {
+        List<Map<String, Object>> sessions =
+                chatStore.listSessions(authService.currentUser(request), "support");
+        for (Map<String, Object> session : sessions) {
+            session.put("ownerName", displayName(String.valueOf(session.get("owner"))));
+            session.put("createdByName", displayName(String.valueOf(session.get("created_by"))));
+        }
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("sessions", chatStore.listSessions(authService.currentUser(request), "support"));
+        result.put("sessions", sessions);
         return result;
     }
 
+    /**
+     * 一次性全量账号→中文姓名映射（优化轮 Task 5，前端兜底渲染用）：
+     * 映射缺失的账号不在表中，前端拿到后按账号回显兜底。
+     */
+    @GetMapping("/users/names")
+    public Map<String, String> userNames() {
+        return userNameStore.all();
+    }
+
+    /**
+     * 每次提问可选模型清单（优化轮 Task 4/Task 7，前端切换器数据源）：
+     * GlobalConfig.aiModelOptions 非空直接返回；为空回退 [全局 aiModel]；
+     * 两者皆空返回空数组（前端据此隐藏切换器）。
+     */
+    @GetMapping("/model-options")
+    public Map<String, Object> modelOptions() {
+        GlobalConfig cfg = globalConfigStore.get();
+        List<String> options = cfg.getAiModelOptions();
+        List<String> result = new ArrayList<>();
+        if (options != null && !options.isEmpty()) {
+            for (String option : options) {
+                if (option != null && !option.trim().isEmpty()) {
+                    result.add(option.trim());
+                }
+            }
+        }
+        if (result.isEmpty() && cfg.getAiModel() != null && !cfg.getAiModel().trim().isEmpty()) {
+            result.add(cfg.getAiModel().trim());
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("options", result);
+        return out;
+    }
+
+    /**
+     * 新建支持会话（优化轮 Task 6 客户绑定）：body {title?, customerName}，
+     * customerName 必填（缺/空 400「请先选择客户」），且必须是环境库中已有客户
+     * （environmentStore.exists 不存在 400「客户不存在：xxx」）；绑定后 AI 排查锁定该客户，
+     * 落 chat_session.customer_name 列。前端客户选择弹窗在 Task 7。
+     */
     @PostMapping("/sessions")
     public Map<String, Object> createSession(@RequestBody(required = false) Map<String, Object> body,
                                              HttpServletRequest request) {
         String user = authService.currentUser(request);
         String title = body == null || body.get("title") == null
                 ? null : String.valueOf(body.get("title"));
+        String customerName = body == null || body.get("customerName") == null
+                ? "" : String.valueOf(body.get("customerName")).trim();
+        if (customerName.isEmpty()) {
+            throw new IllegalArgumentException("请先选择客户");
+        }
+        if (!environmentStore.exists(customerName)) {
+            throw new IllegalArgumentException("客户不存在：" + customerName);
+        }
         long id = chatStore.createSession(user, title == null || title.trim().isEmpty()
-                ? null : title.trim(), "support");
+                ? null : title.trim(), "support", customerName);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
+        result.put("customerName", customerName);
         return result;
     }
 
     @DeleteMapping("/sessions/{id}")
     public Map<String, Object> deleteSession(@PathVariable long id, HttpServletRequest request) {
-        requireOwnSession(id, request);
+        requireWriteSession(id, request);
         chatStore.deleteSession(id);
         // 附件目录删除尽力而为：失败（文件占用等）不影响会话删除结果
         try {
@@ -176,15 +265,29 @@ public class SupportController {
 
     @GetMapping("/sessions/{id}/messages")
     public Map<String, Object> messages(@PathVariable long id, HttpServletRequest request) {
-        Map<String, Object> session = requireParticipateSession(id, request);
+        Map<String, Object> session = requireReadSession(id, request);
         // mark 按 chat_message.ask_id 精确关联（m2 根治 M1 按序映射错位问题）：
         // agent 收口落 assistant 消息时带 ask_id，这里建 askId→mark 映射后逐条精确取；
         // 失败/旧数据（无 ask_id 或 ask 无对应 assistant 消息）的关联为空，mark 置 null
         Map<Long, String> markByAskId = new LinkedHashMap<>();
+        Map<Long, String> modelByAskId = new LinkedHashMap<>();
+        // 优化轮 Task 7（优化单 8/1）：ask 行的耗时与提问人随 assistant 消息透出——
+        // elapsedMs 供前端展示 AI「思考+回答」总耗时；askUser 供前端回填其前一条
+        // user 消息的发送人姓名（chat_message 不落发送人，ask.user 是唯一可靠归属线索）
+        Map<Long, String> userByAskId = new LinkedHashMap<>();
+        Map<Long, Long> elapsedByAskId = new LinkedHashMap<>();
         for (Map<String, Object> ask : askStore.bySession(id)) {
+            long askRowId = ((Number) ask.get("id")).longValue();
             Object v = ask.get("mark");
-            markByAskId.put(((Number) ask.get("id")).longValue(),
-                    v == null ? null : String.valueOf(v));
+            markByAskId.put(askRowId, v == null ? null : String.valueOf(v));
+            // 本次提问实际使用的模型名（优化轮 Task 4）：assistant 消息附 model 供前端标注
+            Object mv = ask.get("model");
+            modelByAskId.put(askRowId, mv == null ? null : String.valueOf(mv));
+            Object uv = ask.get("user");
+            userByAskId.put(askRowId, uv == null ? null : String.valueOf(uv));
+            Object ev = ask.get("elapsed_ms");
+            elapsedByAskId.put(askRowId, ev instanceof Number
+                    ? Long.valueOf(((Number) ev).longValue()) : null);
         }
         List<Map<String, Object>> messages = new ArrayList<>();
         for (Map<String, Object> m : chatStore.messages(id)) {
@@ -199,6 +302,11 @@ public class SupportController {
                     // 按本次提问的 askId 精确关联（该 ask 无 mark 时取到 null）
                     out.put("askId", askId);
                     out.put("mark", markByAskId.containsKey(askId) ? markByAskId.get(askId) : null);
+                    // 本次提问使用的模型名（优化轮 Task 4；旧数据/未记录时为 null）
+                    out.put("model", modelByAskId.containsKey(askId) ? modelByAskId.get(askId) : null);
+                    // 提问人账号与耗时（优化轮 Task 7；旧数据/未记录时为 null）
+                    out.put("askUser", userByAskId.containsKey(askId) ? userByAskId.get(askId) : null);
+                    out.put("elapsedMs", elapsedByAskId.containsKey(askId) ? elapsedByAskId.get(askId) : null);
                 } else {
                     // 无 ask_id 的旧 assistant 消息：不参与任何 ask 的映射
                     out.put("mark", null);
@@ -208,6 +316,8 @@ public class SupportController {
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("messages", messages);
+        // 绑定客户透出（优化轮 Task 6）：新建会话必填，存量会话为 null（前端兜底显示）
+        result.put("customerName", session.get("customer_name"));
         // 会话级回填关联工单快照（M2 Task 4）：未关联或工单已删为 null
         result.put("linkedTicket", linkedTicket(session));
         return result;
@@ -216,13 +326,19 @@ public class SupportController {
     /**
      * 提问：AI 未配置提前拦截（不白落消息）；否则附件按 uuid 找回
      * （图片转 image 块、其余列进附件清单文本），user 消息先落库，再交 agent 循环异步执行。
+     * body.model 可选（优化轮 Task 4 per-ask 模型切换）：非空必须 ∈ GlobalConfig.aiModelOptions
+     *（缺省空 = 仅全局 aiModel 可用），否则 400；透传给 agent 循环每轮覆盖请求体模型。
      */
     @PostMapping("/sessions/{id}/ask")
     public Map<String, Object> ask(@PathVariable long id,
                                    @RequestBody Map<String, Object> body,
                                    HttpServletRequest request) throws IOException {
         String user = authService.currentUser(request);
-        requireParticipateSession(id, request);
+        Map<String, Object> session = requireWriteSession(id, request);
+        // resolved 为终态：不可再提问（读操作对全员放开，写仍独占于归属人）
+        if ("resolved".equals(String.valueOf(session.get("status")))) {
+            throw new IllegalArgumentException("会话已解决，不能再提问");
+        }
 
         Map<String, Object> result = new LinkedHashMap<>();
         String question = body.get("question") == null ? "" : String.valueOf(body.get("question"));
@@ -236,6 +352,20 @@ public class SupportController {
             result.put("need_ai_config", true);
             result.put("message", "系统还没有配置 AI：请联系管理员在「系统管理 → 全局配置」中填写 AI 配置（服务器专用 Key，全站共用）");
             return result;
+        }
+
+        // per-ask 模型切换（优化轮 Task 4）：body.model 可选；非空必须 ∈ GlobalConfig.aiModelOptions
+        //（options 为 null/空时仅全局主模型 aiModel 可用），否则 400「不支持的模型」
+        String model = body.get("model") == null
+                ? "" : String.valueOf(body.get("model")).trim();
+        if (!model.isEmpty()) {
+            GlobalConfig cfg = globalConfigStore.get();
+            List<String> options = cfg.getAiModelOptions();
+            List<String> allowed = (options != null && !options.isEmpty())
+                    ? options : Collections.singletonList(cfg.getAiModel());
+            if (!allowed.contains(model)) {
+                throw new IllegalArgumentException("不支持的模型：" + model);
+            }
         }
 
         // 附件找回：图片转 base64 image 块；office/文本/归档列进附件清单文本（AI 用 read_attachment 读）
@@ -260,10 +390,13 @@ public class SupportController {
         // /api/images 来源的截图（imageNames），追加在会话附件目录图片之后
         appendImageNames(body, imageBlocks, attachmentMetas, attachmentNames, manifest);
 
-        // 首问生成会话标题（照 QaService 模式，去空白截 30 字）：
-        // 修冒烟暴露问题——此前所有智能支持会话标题为 None，认领池不可分辨
+        // 首问生成会话标题（照 QaService 模式，去空白截 30 字）：仅当前标题为空才设——
+        // 「新建会话→手动改名→首问」时用户改好的标题不被覆盖（优化单 4）
         if (chatStore.messageCount(id) == 0) {
-            chatStore.setTitle(id, truncateTitle(question.replaceAll("\\s+", " ").trim(), TITLE_MAX));
+            Object currentTitle = session.get("title");
+            if (currentTitle == null || String.valueOf(currentTitle).trim().isEmpty()) {
+                chatStore.setTitle(id, truncateTitle(question.replaceAll("\\s+", " ").trim(), TITLE_MAX));
+            }
         }
 
         // user 消息先落库：content_md = 提问文本 + 附件名清单；attachments_json = 附件元数据数组
@@ -275,34 +408,46 @@ public class SupportController {
                 ? null : mapper.writeValueAsString(attachmentMetas);
         chatStore.insertMessage(id, "user", contentMd.toString(), null, attachmentsJson);
 
-        // 系统提示词：按提问文本命中的客户环境/产品线组装排查套路
-        String systemPrompt = supportPrompts.systemPrompt(
-                extractCustomer(question), extractProducts(question));
+        // 系统提示词客户参数（优化轮 Task 6 绑定优先）：会话已绑定客户时直接锁定
+        //（绑定即排查口径，不再从提问文本提取）；存量会话 customer_name 为 NULL 时
+        // 回退原文本提取逻辑。产品线仍按提问文本命中。
+        Object boundRaw = session.get("customer_name");
+        String boundCustomer = boundRaw == null ? "" : String.valueOf(boundRaw).trim();
+        String customer = boundCustomer.isEmpty()
+                ? extractCustomer(question) : boundCustomer;
+        String systemPrompt = supportPrompts.systemPrompt(customer, extractProducts(question));
+        // 绑定条款显式追加（审查修复）：playbook 无该客户套路行时客户名也对 AI 可见，
+        // 明示「绑定即锁定」，防止模型自行排查其他客户
+        if (!boundCustomer.isEmpty()) {
+            systemPrompt += "\n\n【会话绑定客户】本会话已绑定客户：" + boundCustomer
+                    + "。所有排查围绕该客户展开，不要尝试排查其他客户的问题。";
+        }
 
         long askId = agentService.ask(user, authService.currentUserName(request),
                 credential(request), id, question,
                 imageBlocks.isEmpty() ? null : imageBlocks,
                 manifest.length() == 0 ? null : manifest.toString(),
-                systemPrompt);
+                systemPrompt, model.isEmpty() ? null : model);
         result.put("asked", true);
         result.put("askId", askId);
         return result;
     }
 
-    /** 提问事件流：SseHub 回放 seq &gt; since 的缓冲事件并保持在线订阅 */
+    /** 提问事件流：SseHub 回放 seq &gt; since 的缓冲事件并保持在线订阅（读口径：会话可见者均可订阅） */
     @GetMapping(value = "/asks/{askId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter events(@PathVariable long askId,
                              @RequestParam(defaultValue = "0") long since,
                              HttpServletRequest request) {
-        requireOwnAsk(askId, request);
+        requireAskRead(askId, request);
         return sseHub.subscribe(String.valueOf(askId), since);
     }
 
     /**
      * 标记问答结果：mark 三档枚举校验（非法 400）。
-     * 归属校验（m2 放宽为会话参与人）：创建人或认领人均可标注本会话内的问答结果
-     * （认领人协作排查后同样可以标注，含创建人留下的历史回答）；
-     * 非参与人/不存在的提问 404 防泄露（照 canParticipate 口径，与 messages 一致）。
+     * 归属校验（优化轮 10「归属人独占操作 AI 消息」）：仅会话当前归属人可标注，
+     * ask.user 不再参与判定（历史 ask 也由现归属人管理）；非归属人的原创建人 400
+     * 「当前由 xx 处理中」，其余 404 防泄露。
+     * 终态拦截（优化单 10）：resolved 后所有人都只能查看，操作 AI 消息（含标注）一律 400。
      */
     @PostMapping("/asks/{askId}/mark")
     public Map<String, Object> mark(@PathVariable long askId,
@@ -312,7 +457,10 @@ public class SupportController {
         if (row == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "提问记录不存在");
         }
-        requireParticipateSession(((Number) row.get("session_id")).longValue(), request);
+        Map<String, Object> session = requireWriteSession(((Number) row.get("session_id")).longValue(), request);
+        if ("resolved".equals(String.valueOf(session.get("status")))) {
+            throw new IllegalArgumentException("会话已解决，不可再操作");
+        }
         String mark = body.get("mark") == null ? "" : String.valueOf(body.get("mark"));
         if (!MARK_VALUES.contains(mark)) {
             throw new IllegalArgumentException("mark 取值非法（仅支持 resolved / unresolved / not_issue）");
@@ -325,14 +473,22 @@ public class SupportController {
 
     /**
      * 反问作答（M2 Task 5）：把回答投递给挂起中的 agent 循环（SupportAgentService.answerAsk）。
-     * 仅提问本人可作答（requireOwnAsk，他人 404 防泄露）；无挂起/挂起已超时 → 400。
+     * 归属校验（优化轮）：仅会话当前归属人可作答（非归属人的原创建人 400，第三人 404 防泄露）；
+     * 终态拦截（优化单 10）：resolved 后不可再作答 → 400；无挂起/挂起已超时 → 400。
      * 投递成功后向该 askId 总线发 question_answered 事件，前端据此收起反问卡片。
      */
     @PostMapping("/asks/{askId}/answer")
     public Map<String, Object> answer(@PathVariable long askId,
                                       @RequestBody Map<String, Object> body,
                                       HttpServletRequest request) {
-        requireOwnAsk(askId, request);
+        Map<String, Object> row = askStore.get(askId);
+        if (row == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "提问记录不存在");
+        }
+        Map<String, Object> session = requireWriteSession(((Number) row.get("session_id")).longValue(), request);
+        if ("resolved".equals(String.valueOf(session.get("status")))) {
+            throw new IllegalArgumentException("会话已解决，不可再操作");
+        }
         String answer = body.get("answer") == null
                 ? "" : String.valueOf(body.get("answer")).trim();
         if (answer.isEmpty()) {
@@ -345,74 +501,245 @@ public class SupportController {
         return result;
     }
 
-    // ------------------------------------------------------------------
-    // 会话状态机（智能支持 M2）：open → escalated → claimed → resolved
-    // ------------------------------------------------------------------
-
     /**
-     * 转研发：仅会话创建人、且仅 open 态可转（否则 400）；成功进入 escalated 待认领态。
+     * 中断排查（优化轮 Task 3）：仅会话当前归属人（owner 写口径，原提问人 400、第三人 404
+     * 防泄露）。resolved 终态拦截（照 mark/answer 同款，T3 审查遗留补齐）——已解决会话
+     * 不可再中断 → 400「会话已解决，不可再操作」。幂等——askId 不存在为 404；已收口/
+     * 重复取消均按成功返回 cancelled=true（SupportAgentService.cancelAsk 对已结束的 ask
+     * 置位无副作用）。实际中断由 agent 循环在下一个检查点（每轮开始/每个工具分派前）生效
+     * 并落固定中断文案与中间证据缓存。
      */
-    @PostMapping("/sessions/{id}/escalate")
-    public Map<String, Object> escalate(@PathVariable long id, HttpServletRequest request) {
-        String user = authService.currentUser(request);
-        Map<String, Object> session = requireSession(id);
-        if (!String.valueOf(session.get("created_by")).equals(user)) {
-            throw new IllegalArgumentException("仅会话创建人可转研发");
+    @PostMapping("/asks/{askId}/cancel")
+    public Map<String, Object> cancel(@PathVariable long askId, HttpServletRequest request) {
+        Map<String, Object> row = askStore.get(askId);
+        if (row == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "提问记录不存在");
         }
-        if (!"open".equals(String.valueOf(session.get("status")))) {
-            throw new IllegalArgumentException("当前状态不可转研发");
+        long sessionId = ((Number) row.get("session_id")).longValue();
+        Map<String, Object> session = requireWriteSession(sessionId, request);
+        if ("resolved".equals(String.valueOf(session.get("status")))) {
+            throw new IllegalArgumentException("会话已解决，不可再操作");
         }
-        chatStore.setStatus(id, "escalated");
-        auditService.record(user, authService.currentUserName(request),
-                "智能支持", AuditService.EVENT_UPDATE, "#" + id, "支持会话", "会话转研发，进入待认领池");
+        agentService.cancelAsk(askId);
+        auditService.record(authService.currentUser(request), authService.currentUserName(request),
+                "智能支持", AuditService.EVENT_UPDATE, "#" + sessionId, "支持会话",
+                "中断排查 ask#" + askId + "，中间证据已暂存");
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("status", "escalated");
+        result.put("cancelled", true);
         return result;
     }
 
-    /** 待认领池：全部 escalated 态的支持会话（任何登录用户可看，字段照会话列表形态） */
-    @GetMapping("/claim-pool")
-    public Map<String, Object> claimPool(HttpServletRequest request) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("sessions", chatStore.listByStatus("escalated"));
-        return result;
-    }
+    // ------------------------------------------------------------------
+    // 附件文本预览（优化轮 Task 7，优化单 15：引用文件可在当前页弹窗预览）
+    // ------------------------------------------------------------------
+
+    /** 预览支持的纯文本扩展名白名单（与 SupportAttachmentService.TEXT_EXTS 的常用子集对齐） */
+    private static final List<String> PREVIEW_TEXT_EXTS = Arrays.asList(
+            "txt", "log", "md", "csv", "json", "xml", "yaml", "yml", "properties", "conf", "ini");
+
+    /** 预览文件大小上限：200KB */
+    private static final long PREVIEW_MAX_BYTES = 200L * 1024;
 
     /**
-     * 认领：仅非创建人的登录用户可认领；setClaimedBy 为原子 UPDATE（仅 escalated 态命中），
-     * 0 行说明状态已不是 escalated（已被他人认领/非待认领态）→ 409。
+     * 附件文本预览：GET /sessions/{id}/attachments/preview?path=...
+     * 读口径（归属人/原提问人，或 resolved 后全员）；仅纯文本类扩展名（不在白名单 400
+     * 提示「请下载后查看」）；单文件 ≤200KB（超限 400）。path 为附件清单口径的
+     * 会话附件根相对路径（'/' 分隔，如 {uuid}/app.log），resolveWithin 防路径越界。
      */
-    @PostMapping("/sessions/{id}/claim")
-    public Map<String, Object> claim(@PathVariable long id, HttpServletRequest request) {
+    @GetMapping("/sessions/{id}/attachments/preview")
+    public Map<String, Object> previewAttachment(@PathVariable long id,
+                                                 @RequestParam("path") String path,
+                                                 HttpServletRequest request) throws IOException {
+        requireReadSession(id, request);
+        String rel = path == null ? "" : path.trim().replace('\\', '/');
+        String ext = rel.lastIndexOf('.') >= 0
+                ? rel.substring(rel.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT) : "";
+        if (!PREVIEW_TEXT_EXTS.contains(ext)) {
+            throw new IllegalArgumentException("该文件类型不支持预览，请下载后查看");
+        }
+        // 大小校验走附件清单（流式遍历元数据，不整读大文件）；清单里找不到视为文件不存在
+        boolean found = false;
+        for (Map<String, Object> item : attachmentService.manifest(id)) {
+            if (rel.equals(String.valueOf(item.get("path")))) {
+                Object size = item.get("sizeBytes");
+                if (size instanceof Number && ((Number) size).longValue() > PREVIEW_MAX_BYTES) {
+                    throw new IllegalArgumentException("文件超过 200KB，不支持预览，请下载后查看");
+                }
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            throw new IllegalArgumentException("文件不存在：" + rel);
+        }
+        String content = new String(attachmentService.readFile(id, rel), StandardCharsets.UTF_8);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("path", rel);
+        out.put("content", content);
+        return out;
+    }
+
+    // ------------------------------------------------------------------
+    // 会话状态机（智能支持优化轮）：open →(归属人转派)→ forwarded →(归属人标记解决)→ resolved
+    // ------------------------------------------------------------------
+
+    /**
+     * 转派（委派转发，替代 M2 认领模式）：仅当前归属人可发起，且仅 open/forwarded 态
+     * （可连续转派；resolved 终态不可转派）。body {targetUser} 或 {groupId} 二选一
+     * （都传/都不传 400）：
+     * - 个人转派：owner = targetUser；
+     * - 组转派：按 ProjectGroupStore 查组与成员，优先接收人（is_priority=1）直接成为 owner，
+     *   会话记录 group_id；无组/无成员/无优先人 → 400。
+     * 转派后状态统一归 forwarded（红点按 owner=me 且 forwarded 计数）。
+     * 目标账号校验：非空且 ≠ 当前归属人（防自转派）；个人转派目标与组优先接收人均补
+     * 存在性校验（T1 审查移交，优化轮 Task 5）：UserNameStore 无该账号映射（即从未登录过
+     * Odyssey）→ 400「转派对象不存在」。
+     */
+    @PostMapping("/sessions/{id}/forward")
+    public Map<String, Object> forward(@PathVariable long id,
+                                       @RequestBody(required = false) Map<String, Object> body,
+                                       HttpServletRequest request) {
+        Map<String, Object> session = requireWriteSession(id, request);
+        String status = String.valueOf(session.get("status"));
+        if (!"open".equals(status) && !"forwarded".equals(status)) {
+            throw new IllegalArgumentException("当前状态不可转派");
+        }
+        String targetUser = body != null && body.get("targetUser") != null
+                ? String.valueOf(body.get("targetUser")).trim() : "";
+        boolean hasUser = !targetUser.isEmpty();
+        boolean hasGroup = body != null && body.get("groupId") != null;
+        if (hasUser == hasGroup) {
+            throw new IllegalArgumentException("targetUser 与 groupId 只能传其一");
+        }
+
         String user = authService.currentUser(request);
-        Map<String, Object> session = requireSession(id);
-        if (String.valueOf(session.get("created_by")).equals(user)) {
-            throw new IllegalArgumentException("会话创建人不能认领自己的会话");
+        String owner;
+        Long groupId = null;
+        if (hasUser) {
+            // 个人转派：不能转给自己（否则红点自转派、会话语义僵死）
+            if (targetUser.equals(user)) {
+                throw new IllegalArgumentException("不能转派给自己");
+            }
+            // 个人转派：目标账号必须已有姓名映射（即登录过 Odyssey，映射在登录成功处
+            // upsert），否则视为不存在 → 400（T1 审查移交的存在性校验）
+            if (userNameStore.nameOf(targetUser) == null) {
+                throw new IllegalArgumentException("转派对象不存在：" + targetUser);
+            }
+            // 个人转派：目标账号直接成为归属人（组关联清除）
+            owner = targetUser;
+            chatStore.setGroupId(id, null);
+        } else {
+            // 组转派：组存在 → 有成员 → 有优先接收人，三道校验缺一 400
+            long gid;
+            Object raw = body.get("groupId");
+            if (raw instanceof Number) {
+                gid = ((Number) raw).longValue();
+            } else {
+                try {
+                    gid = Long.parseLong(String.valueOf(raw).trim());
+                } catch (NumberFormatException e) {
+                    throw new IllegalArgumentException("groupId 无效");
+                }
+            }
+            Map<String, Object> group = projectGroupStore.getGroup(gid);
+            if (group == null) {
+                throw new IllegalArgumentException("项目组不存在：" + gid);
+            }
+            String groupName = String.valueOf(group.get("name"));
+            List<Map<String, Object>> members = projectGroupStore.getMembers(gid);
+            if (members.isEmpty()) {
+                throw new IllegalArgumentException("项目组「" + groupName + "」没有成员，无法转派");
+            }
+            owner = null;
+            for (Map<String, Object> m : members) {
+                if (((Number) m.get("isPriority")).intValue() == 1) {
+                    owner = String.valueOf(m.get("user"));
+                }
+            }
+            if (owner == null) {
+                throw new IllegalArgumentException("项目组「" + groupName + "」没有设置优先接收人，无法转派");
+            }
+            // 组转派同样防自转派：优先接收人就是当前归属人时，转派等于转给自己
+            if (owner.equals(user)) {
+                throw new IllegalArgumentException("不能转派给自己（当前归属人即该组优先接收人）");
+            }
+            // 组转派优先接收人存在性校验（与个人转派同口径）：映射缺失=从未登录过
+            // Odyssey 的拼错账号 → 400，避免 owner 落到不存在账号、会话无人可写死锁
+            if (userNameStore.nameOf(owner) == null) {
+                throw new IllegalArgumentException("转派对象不存在：" + owner);
+            }
+            groupId = gid;
+            chatStore.setGroupId(id, groupId);
         }
-        if (chatStore.setClaimedBy(id, user) == 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "已被他人认领");
-        }
+        chatStore.setOwner(id, owner);
+        chatStore.setStatus(id, "forwarded");
         auditService.record(user, authService.currentUserName(request),
-                "智能支持", AuditService.EVENT_UPDATE, "#" + id, "支持会话", "认领会话，进入协作者角色");
+                "智能支持", AuditService.EVENT_UPDATE, "#" + id, "支持会话",
+                groupId == null
+                        ? "会话转派给 " + owner
+                        : "会话转派给项目组（组 id " + groupId + "），优先接收人 " + owner + " 接管");
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("status", "claimed");
+        result.put("status", "forwarded");
+        result.put("owner", owner);
+        // 姓名映射旁注（优化轮 Task 5）：新归属人账号旁附中文姓名，映射缺失回显账号
+        result.put("ownerName", displayName(owner));
+        result.put("groupId", groupId);
         return result;
     }
 
     /**
-     * 标记解决：创建人或认领人均可（canParticipate）；任意状态置为 resolved 终态。
-     * 终态知识沉淀联动（T3）：resolved 后触发 AI 提炼（防重复，已有条目直接返回既有）；
-     * AI 失败不阻断 resolve（Review Focus 4）——响应仍为 resolved，附 knowledgeError 供前端提示。
+     * 会话改名（优化单 4）：仅当前归属人；标题去首尾空白后非空且 ≤ 30 字（照 QaService 口径）。
+     */
+    @PostMapping("/sessions/{id}/rename")
+    public Map<String, Object> rename(@PathVariable long id,
+                                      @RequestBody Map<String, Object> body,
+                                      HttpServletRequest request) {
+        requireWriteSession(id, request);
+        String title = body.get("title") == null ? "" : String.valueOf(body.get("title")).trim();
+        if (title.isEmpty()) {
+            throw new IllegalArgumentException("标题不能为空");
+        }
+        if (title.length() > TITLE_MAX) {
+            throw new IllegalArgumentException("标题不能超过 " + TITLE_MAX + " 字（当前 " + title.length() + " 字）");
+        }
+        chatStore.setTitle(id, title);
+        String user = authService.currentUser(request);
+        auditService.record(user, authService.currentUserName(request),
+                "智能支持", AuditService.EVENT_UPDATE, "#" + id, "支持会话",
+                "重命名会话为「" + title + "」");
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("renamed", true);
+        result.put("title", title);
+        return result;
+    }
+
+    /** 红点计数（优化轮）：转派给我（owner=me）且处于 forwarded 态的会话数量 */
+    @GetMapping("/forwarded-count")
+    public Map<String, Object> forwardedCount(HttpServletRequest request) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("count", chatStore.listByStatusFor(authService.currentUser(request)).size());
+        return result;
+    }
+
+    /**
+     * 标记解决：仅当前归属人（优化轮）；resolved 为终态（重复 resolve 400）。
+     * 终态知识沉淀联动：resolved 后触发 AI 提炼（防重复，已有条目直接返回既有）；
+     * AI 失败不阻断 resolve——响应仍为 resolved，附 knowledgeError 供前端提示。
      */
     @PostMapping("/sessions/{id}/resolve")
     public Map<String, Object> resolve(@PathVariable long id, HttpServletRequest request) {
-        requireParticipateSession(id, request);
+        Map<String, Object> session = requireWriteSession(id, request);
+        if ("resolved".equals(String.valueOf(session.get("status")))) {
+            throw new IllegalArgumentException("会话已解决");
+        }
         String user = authService.currentUser(request);
         chatStore.setStatus(id, "resolved");
         auditService.record(user, authService.currentUserName(request),
                 "智能支持", AuditService.EVENT_UPDATE, "#" + id, "支持会话", "标记会话已解决");
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("status", "resolved");
+        // 姓名映射旁注（优化轮 Task 5）：归属人账号旁附中文姓名，映射缺失回显账号
+        result.put("ownerName", displayName(String.valueOf(session.get("owner"))));
         try {
             Map<String, Object> knowledge = knowledgeService.distill(user, id);
             result.put("knowledgeId", knowledge.get("id"));
@@ -436,7 +763,7 @@ public class SupportController {
      */
     @PostMapping("/sessions/{id}/draft")
     public Map<String, Object> draft(@PathVariable long id, HttpServletRequest request) {
-        requireParticipateSession(id, request);
+        requireWriteSession(id, request);
         String firstUser = null;
         String lastAssistant = null;
         List<String> attachmentNames = new ArrayList<>();
@@ -492,7 +819,7 @@ public class SupportController {
     public Map<String, Object> linkTicket(@PathVariable long id,
                                           @RequestBody Map<String, Object> body,
                                           HttpServletRequest request) {
-        requireParticipateSession(id, request);
+        requireWriteSession(id, request);
         String raw = body.get("ticketNumber") == null
                 ? "" : String.valueOf(body.get("ticketNumber")).trim();
         int number;
@@ -518,6 +845,15 @@ public class SupportController {
     // ------------------------------------------------------------------
     // 内部实现
     // ------------------------------------------------------------------
+
+    /**
+     * 账号 → 展示名（优化轮 Task 5 姓名映射口径）：查 UserNameStore 映射取中文姓名，
+     * 映射缺失（从未登录过）回显账号兜底。
+     */
+    private String displayName(String user) {
+        String name = userNameStore.nameOf(user);
+        return name == null || name.trim().isEmpty() ? user : name;
+    }
 
     /**
      * 草稿标题：取首条 user 消息首行（提问原文，[附件] 清单行不算标题），
@@ -577,39 +913,55 @@ public class SupportController {
     }
 
     /**
-     * 会话归属判定（M2 双角色）：创建人或认领人均视为可参与；
-     * open 态 claimed_by 为 null，user.equals(null) 恒为 false，表达式天然退化为仅创建人。
+     * 读可见判定（优化轮）：归属人（owner）或原提问人（created_by）可见；
+     * resolved 后任何登录用户可见（终态会话全员可查，沉淀知识供大家参考）。
      */
-    private static boolean canParticipate(Map<String, Object> session, String user) {
-        return String.valueOf(session.get("created_by")).equals(user)
-                || user.equals(session.get("claimed_by"));
+    private static boolean canRead(Map<String, Object> session, String user) {
+        return String.valueOf(session.get("owner")).equals(user)
+                || String.valueOf(session.get("created_by")).equals(user)
+                || "resolved".equals(String.valueOf(session.get("status")));
     }
 
-    /** 会话存在且当前用户可参与（创建人或认领人），否则 404（防泄露） */
-    private Map<String, Object> requireParticipateSession(long id, HttpServletRequest request) {
+    /**
+     * 会话存在且当前用户可读（归属人/原提问人，或已 resolved 对全员放开），
+     * 否则 404 防泄露。读操作：messages/events。
+     */
+    private Map<String, Object> requireReadSession(long id, HttpServletRequest request) {
         Map<String, Object> session = requireSession(id);
-        if (!canParticipate(session, authService.currentUser(request))) {
+        if (!canRead(session, authService.currentUser(request))) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "会话不存在");
         }
         return session;
     }
 
-    /** 会话存在且属于当前用户（仅创建人，删除会话专用），否则 404（不泄露他人会话的存在性） */
-    private void requireOwnSession(long id, HttpServletRequest request) {
+    /**
+     * 会话存在且当前用户是归属人（全部写操作的统一口径），否则：
+     * - 非归属人的原创建人 → 400「当前由 xx 处理中」（Q2：原提问人只读；创建人本就知道
+     *   会话存在，无泄露面，故明示处理人便于联系）；
+     * - 其余第三人 → 404（防泄露，不暴露会话与归属关系）。
+     * 返回会话行供端点继续做状态机校验。
+     */
+    private Map<String, Object> requireWriteSession(long id, HttpServletRequest request) {
         Map<String, Object> session = requireSession(id);
         String user = authService.currentUser(request);
-        if (!String.valueOf(session.get("created_by")).equals(user)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "会话不存在");
+        if (String.valueOf(session.get("owner")).equals(user)) {
+            return session;
         }
+        if (String.valueOf(session.get("created_by")).equals(user)) {
+            throw new IllegalArgumentException("当前由 " + session.get("owner") + " 处理中，原提问人只读");
+        }
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "会话不存在");
     }
 
-    /** 提问记录存在且属于当前用户，否则 404（不泄露他人提问的存在性） */
-    private void requireOwnAsk(long askId, HttpServletRequest request) {
+    /**
+     * 提问记录存在且其会话对当前用户可读（events 读口径），否则 404 防泄露。
+     */
+    private void requireAskRead(long askId, HttpServletRequest request) {
         Map<String, Object> row = askStore.get(askId);
-        String user = authService.currentUser(request);
-        if (row == null || !String.valueOf(row.get("user")).equals(user)) {
+        if (row == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "提问记录不存在");
         }
+        requireReadSession(((Number) row.get("session_id")).longValue(), request);
     }
 
     /** 当前请求登录用户的 Jenkins 凭据（jenkins 类工具专用） */

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -34,6 +35,13 @@ public class GlobalConfig {
 
     /** 摘要模型（可选；定时摘要/报告/预修复单/问答生成等密集语料场景的覆盖模型，防思考失控） */
     private String aiSummaryModel;
+
+    /**
+     * 智能支持 per-ask 模型选项（可选；YAML ai_model_options）：提问时可指定其中的模型
+     * 覆盖全局主模型（经 chatRound extraBody 透传网关）；null/空 = 仅全局 aiModel 可用，
+     * 前端隐藏切换器（优化轮 Task 4）
+     */
+    private List<String> aiModelOptions;
 
     /** 聚类模型（可选；AI 报告相似工单簇批次用） */
     private String aiClusterModel;
@@ -150,6 +158,14 @@ public class GlobalConfig {
 
     public String getAiSummaryModel() {
         return aiSummaryModel;
+    }
+
+    public List<String> getAiModelOptions() {
+        return aiModelOptions;
+    }
+
+    public void setAiModelOptions(List<String> aiModelOptions) {
+        this.aiModelOptions = aiModelOptions;
     }
 
     public void setAiSummaryModel(String aiSummaryModel) {
