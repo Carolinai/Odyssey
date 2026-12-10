@@ -290,6 +290,29 @@ body {
 .btn-danger { background: #c0392b; color: #fff; border-color: #c0392b; }
 .btn:hover { opacity: 0.9; }
 
+/* 分页器（列表页通用）：紧凑页码窗格 + 跳页，替代大按钮 + 纯文本 */
+.pager { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.pager-btn { padding: 4px 11px; font-size: 13px; border: 1px solid #ccd3da; border-radius: 5px; background: #fff; color: #4a5568; cursor: pointer; }
+.pager-btn:hover:not(:disabled):not(.current) { background: #eef4fb; border-color: #9cc3e8; color: #2b3a55; }
+.pager-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.pager-btn.current { background: #2980b9; border-color: #2980b9; color: #fff; cursor: default; }
+.pager-pages { display: flex; gap: 4px; }
+.pager-info { font-size: 13px; color: #7a8494; }
+.pager-jump { display: flex; align-items: center; gap: 5px; font-size: 13px; color: #7a8494; margin-left: 4px; }
+.pager-jump input { width: 54px; padding: 3px 6px; border: 1px solid #ccd3da; border-radius: 5px; font-size: 13px; }
+.pager-jump input:focus { outline: none; border-color: #2980b9; }
+
+/* 经验库列表：固定列宽，长标题省略不挤压右列（悬停 title 可看全名） */
+.insights-table { table-layout: fixed; width: 100%; }
+.insights-table th:nth-child(1) { width: 34%; }
+.insights-table th:nth-child(2) { width: 14%; }
+.insights-table th:nth-child(3) { width: 12%; }
+.insights-table th:nth-child(4) { width: 10%; }
+.insights-table th:nth-child(5) { width: 16%; }
+.insights-table th:nth-child(6) { width: 14%; }
+.insights-table td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.insights-table td:first-child a { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+
 .env-list { list-style: none; margin: 0; padding: 0; }
 
 .env-list li {

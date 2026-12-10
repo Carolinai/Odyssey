@@ -87,7 +87,8 @@ async function loadList() {
         return;
     }
     const trs = rows.map(r => '<tr>'
-        + '<td><a href="javascript:void(0)" data-view="' + r.id + '">#' + r.ticket_number + ' '
+        + '<td><a href="javascript:void(0)" data-view="' + r.id + '" title="'
+        + escHtml(r.ticket_name || '') + '"> #' + r.ticket_number + ' '
         + escHtml(r.ticket_name || '') + '</a></td>'
         + '<td>' + (r.customer_name || '—') + '</td>'
         + '<td>' + (r.product_name || '—') + '</td>'
@@ -95,7 +96,7 @@ async function loadList() {
         + '<td>' + fmtDate(r.created_at) + '</td>'
         + '<td><button class="icon-btn" data-view="' + r.id + '">查看</button></td>'
         + '</tr>').join('');
-    box.innerHTML = '<table class="sync-table"><thead><tr>'
+    box.innerHTML = '<table class="sync-table insights-table"><thead><tr>'
         + '<th>源工单</th><th>客户</th><th>产品线</th><th>状态</th><th>提炼时间</th><th>操作</th>'
         + '</tr></thead><tbody>' + trs + '</tbody></table>';
     box.querySelectorAll('[data-view]').forEach(b => {
@@ -113,9 +114,25 @@ function renderPager() {
     if (total <= PAGE_SIZE) { pager.style.display = 'none'; return; }
     pager.style.display = 'flex';
     const pages = Math.ceil(total / PAGE_SIZE);
-    el('insight-page-info').textContent = '第 ' + page + ' / ' + pages + ' 页（共 ' + total + ' 条）';
+    el('insight-page-info').textContent = '共 ' + total + ' 条';
     el('insight-prev').disabled = page <= 1;
     el('insight-next').disabled = page >= pages;
+    // 页码窗格：首末页恒显，当前页前后各 1 页，其余以 … 收缩（页多时不撑爆容器）
+    const nums = [];
+    for (let p = 1; p <= pages; p++) {
+        if (p === 1 || p === pages || Math.abs(p - page) <= 1) nums.push(p);
+        else if (nums[nums.length - 1] !== '…') nums.push('…');
+    }
+    el('insight-pages').innerHTML = nums.map(p => p === '…'
+        ? '<span class="pager-info">…</span>'
+        : '<button type="button" class="pager-btn' + (p === page ? ' current' : '')
+        + '" data-page="' + p + '">' + p + '</button>').join('');
+    el('insight-pages').querySelectorAll('[data-page]').forEach(b => {
+        b.addEventListener('click', () => { page = Number(b.dataset.page); loadList(); });
+    });
+    const jump = el('insight-jump');
+    jump.max = pages;
+    jump.value = page;
 }
 
 function escHtml(s) {
@@ -224,6 +241,16 @@ el('f-q').addEventListener('keydown', e => {
 });
 el('insight-prev').addEventListener('click', () => { if (page > 1) { page--; loadList(); } });
 el('insight-next').addEventListener('click', () => { page++; loadList(); });
+// 跳页：回车或失焦时跳转，越界收敛到有效页码
+function jumpToPage() {
+    const v = parseInt(el('insight-jump').value, 10);
+    if (!v || v === page) return;
+    const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    page = Math.min(Math.max(1, v), pages);
+    loadList();
+}
+el('insight-jump').addEventListener('keydown', e => { if (e.key === 'Enter') jumpToPage(); });
+el('insight-jump').addEventListener('change', jumpToPage);
 el('insight-extract').addEventListener('click', extract);
 el('insight-stop').addEventListener('click', stopExtract);
 el('view-close').addEventListener('click', () => { el('view-mask').style.display = 'none'; });

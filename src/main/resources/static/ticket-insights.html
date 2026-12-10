@@ -52,10 +52,12 @@
     <div class="form-section">
         <h2>经验列表</h2>
         <div id="insight-list">尚未加载</div>
-        <div class="section-actions" id="insight-pager" style="display:none;">
-            <button type="button" class="btn" id="insight-prev">上一页</button>
-            <span class="dash-page-text" id="insight-page-info">—</span>
-            <button type="button" class="btn" id="insight-next">下一页</button>
+        <div class="pager" id="insight-pager" style="display:none;">
+            <button type="button" class="pager-btn" id="insight-prev">‹ 上一页</button>
+            <span class="pager-pages" id="insight-pages"></span>
+            <button type="button" class="pager-btn" id="insight-next">下一页 ›</button>
+            <span class="pager-info" id="insight-page-info">—</span>
+            <span class="pager-jump">跳至 <input type="number" id="insight-jump" min="1"> 页</span>
         </div>
     </div>
 </main>
