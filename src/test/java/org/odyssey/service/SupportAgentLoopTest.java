@@ -630,6 +630,115 @@ class SupportAgentLoopTest {
         assertTrue(content.contains("过期后继续排查XYZQ"), "本次提问原文应完整保留");
     }
 
+    // ---------- ⑫ M3 统计采集：token/轮次落库（智能支持 m3 task 2） ----------
+
+    /**
+     * 循环用量统计落库：ai_rounds=收到网关正常响应的请求次数（工具轮+收口轮），
+     * input/output_tokens 为各轮 usage 节点累加；model 照旧由 insert 落库。
+     */
+    @Test
+    void 循环回填token轮次与模型() throws Exception {
+        GlobalConfig cfg = new GlobalConfig();
+        cfg.setAiModel("glm-5.3-flash");
+        globalConfigStore.save(cfg);
+        // fake 响应：第一轮 tool_use（usage 100/50），第二轮收口 text（usage 200/80）
+        when(ai.chatRound(anyString(), anyString(), anyList(), anyList(), anyInt()))
+                .thenReturn(toolUseResp("tool_a", "tu_1", "{}", 100, 50))
+                .thenReturn(textResp("统计收口", 200, 80));
+        long askId = agent.ask("tester", "测试用户", null, 0, "统计采集问题", null, null,
+                null, null, null, null);
+        Map<String, Object> row = awaitUsage(askId);
+
+        assertEquals(1, ((Number) row.get("ok")).intValue());
+        assertEquals(2, ((Number) row.get("ai_rounds")).intValue(), "工具轮+收口轮=2 次正常响应");
+        assertEquals(0, ((Number) row.get("ai_failed")).intValue());
+        assertEquals(300L, ((Number) row.get("input_tokens")).longValue(), "两轮 input_tokens 累加");
+        assertEquals(130L, ((Number) row.get("output_tokens")).longValue(), "两轮 output_tokens 累加");
+        assertEquals("glm-5.3-flash", row.get("model"), "model 照旧由 insert 落库");
+    }
+
+    /**
+     * 续写轮/收口轮多轮累加（M3 终审补测）：工具轮（usage 100/50）→ 正文被 max_tokens
+     * 截断触发续写轮（usage 200/80）→ 续写轮收口（usage 50/20）。ai_rounds 应计 3 次
+     * 正常响应（工具轮+截断轮+续写收口轮），token 为三轮累加 350/150——续写轮不是
+     * 「免费」轮，漏计会系统性低估看板消耗。
+     */
+    @Test
+    void 续写轮多轮累加token与轮次() throws Exception {
+        GlobalConfig cfg = new GlobalConfig();
+        cfg.setAiModel("glm-5.3-flash");
+        globalConfigStore.save(cfg);
+        // fake 响应：首轮 tool_use（usage 100/50）→ 第二轮 max_tokens 截断长正文（usage 200/80）
+        // → 第三轮续写后收口 text（usage 50/20）
+        when(ai.chatRound(anyString(), anyString(), anyList(), anyList(), anyInt()))
+                .thenReturn(toolUseResp("tool_a", "tu_1", "{}", 100, 50))
+                .thenReturn(maxTokensTextResp("第一部分：结论是", 200, 80))
+                .thenReturn(textResp("第二部分：补充说明", 50, 20));
+        long askId = agent.ask("tester", "测试用户", null, 0, "多轮累加问题", null, null,
+                null, null, null, null);
+        Map<String, Object> row = awaitUsage(askId);
+
+        assertEquals(1, ((Number) row.get("ok")).intValue());
+        assertEquals("第一部分：结论是第二部分：补充说明", row.get("answer"), "答案应为续写后两段拼接");
+        assertEquals(3, ((Number) row.get("ai_rounds")).intValue(), "工具轮+截断轮+续写收口轮=3 次正常响应");
+        assertEquals(0, ((Number) row.get("ai_failed")).intValue());
+        assertEquals(350L, ((Number) row.get("input_tokens")).longValue(), "三轮 input_tokens 累加 100+200+50");
+        assertEquals(150L, ((Number) row.get("output_tokens")).longValue(), "三轮 output_tokens 累加 50+80+20");
+    }
+
+    /** 网关异常：chatRound 抛异常 → ai_failed 计 1、ai_rounds=0，兜底落库 ok=0 */
+    @Test
+    void 网关异常计failed轮() throws Exception {
+        when(ai.chatRound(anyString(), anyString(), anyList(), anyList(), anyInt()))
+                .thenThrow(new RuntimeException("网关超时"));
+        long askId = agent.ask("tester", "测试用户", null, 0, "异常统计问题", null, null,
+                null, null, null, null);
+        Map<String, Object> row = awaitUsage(askId);
+
+        assertEquals(0, ((Number) row.get("ok")).intValue());
+        assertEquals(0, ((Number) row.get("ai_rounds")).intValue());
+        assertEquals(1, ((Number) row.get("ai_failed")).intValue(), "异常轮应计入 ai_failed");
+    }
+
+    /**
+     * 中断收口路径也回填用量统计（M3 fix）：中断前的提问往往已跑掉多轮真实 AI 消耗，
+     * 不落账会让看板「平均轮次/消耗」对此类行系统性低估（NULL 列被 AVG/SUM 跳过）——
+     * 中断前 1 轮正常响应（usage 100/50）→ ai_rounds=1、tokens 累计落库。
+     */
+    @Test
+    void 中断收口也回填用量统计() throws Exception {
+        long sid = chatStore.createSession("tester", "中断用量会话", "support");
+        when(ai.chatRound(anyString(), anyString(), anyList(), anyList(), anyInt()))
+                .thenReturn(toolUseResp("ask_user_question", "tu_q",
+                        "{\"question\":\"中断前问一句?\"}", 100, 50));
+
+        long askId = agent.ask("tester", "测试用户", null, sid, "中断用量问题", null, null,
+                null, null, null, null);
+        // 等待反问卡片发出（挂起队列已注册），再请求中断
+        String topic = String.valueOf(askId);
+        boolean questioned = false;
+        for (int i = 0; i < 50 && !questioned; i++) {
+            for (Map<String, Object> ev : sseHub.replay(topic, 0)) {
+                if ("question".equals(ev.get("type"))) {
+                    questioned = true;
+                    break;
+                }
+            }
+            if (!questioned) {
+                Thread.sleep(100);
+            }
+        }
+        assertTrue(questioned, "应先进入反问挂起再中断");
+        agent.cancelAsk(askId);
+
+        Map<String, Object> row = awaitUsage(askId);
+        assertEquals(0, ((Number) row.get("ok")).intValue(), "中断收口应 ok=0");
+        assertEquals(1, ((Number) row.get("ai_rounds")).intValue(), "中断前的正常响应轮应计入 ai_rounds");
+        assertEquals(0, ((Number) row.get("ai_failed")).intValue());
+        assertEquals(100L, ((Number) row.get("input_tokens")).longValue(), "中断前轮次的 token 应累计落库");
+        assertEquals(50L, ((Number) row.get("output_tokens")).longValue(), "中断前轮次的 token 应累计落库");
+    }
+
     // ---------- ④ 工具结果超长截断 ----------
 
     @Test
@@ -929,6 +1038,29 @@ class SupportAgentLoopTest {
                 + "\"}],\"stop_reason\":\"max_tokens\"}");
     }
 
+    /** 构造纯 text 块、stop_reason=max_tokens 且带 usage 的响应（多轮累加测试用） */
+    private JsonNode maxTokensTextResp(String text, long inTok, long outTok) throws Exception {
+        return mapper.readTree("{\"content\":[{\"type\":\"text\",\"text\":\"" + text
+                + "\"}],\"stop_reason\":\"max_tokens\",\"usage\":{\"input_tokens\":" + inTok
+                + ",\"output_tokens\":" + outTok + "}}");
+    }
+
+    /** 构造含单个 tool_use 块且带 usage 的 chatRound 响应（M3 token 采集测试用） */
+    private JsonNode toolUseResp(String toolName, String id, String inputJson,
+                                 long inTok, long outTok) throws Exception {
+        return mapper.readTree("{\"content\":[{\"type\":\"tool_use\",\"id\":\"" + id
+                + "\",\"name\":\"" + toolName + "\",\"input\":" + inputJson
+                + "}],\"stop_reason\":\"tool_use\",\"usage\":{\"input_tokens\":" + inTok
+                + ",\"output_tokens\":" + outTok + "}}");
+    }
+
+    /** 构造纯 text 块且带 usage 的 chatRound 响应（M3 token 采集测试用） */
+    private JsonNode textResp(String text, long inTok, long outTok) throws Exception {
+        return mapper.readTree("{\"content\":[{\"type\":\"text\",\"text\":\"" + text
+                + "\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":" + inTok
+                + ",\"output_tokens\":" + outTok + "}}");
+    }
+
     /** 轮询等待循环结束落库（pending 行 answer 为 null，update 后非 null） */
     private Map<String, Object> awaitDone(long askId) throws InterruptedException {
         for (int i = 0; i < 100; i++) {
@@ -939,5 +1071,20 @@ class SupportAgentLoopTest {
             Thread.sleep(100);
         }
         throw new AssertionError("ask=" + askId + " 未在 10s 内落库");
+    }
+
+    /**
+     * 轮询等待循环结束且用量统计已回填（update 与 updateUsage 是两次独立落库，
+     * answer 非 null 后 usage 列可能尚未写入，须等 ai_rounds 非 null 才可断言）
+     */
+    private Map<String, Object> awaitUsage(long askId) throws InterruptedException {
+        for (int i = 0; i < 100; i++) {
+            Map<String, Object> row = askStore.get(askId);
+            if (row != null && row.get("answer") != null && row.get("ai_rounds") != null) {
+                return row;
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("ask=" + askId + " 未在 10s 内落库（含用量统计）");
     }
 }

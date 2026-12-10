@@ -13,6 +13,8 @@
 // 原提问人与 resolved 后所有人只读。
 // XSS 防线：用户内容一律 textContent，助手回答/草稿/知识正文经 renderMd（内部先转义 HTML）。
 
+const sideEl = document.getElementById('support-side');
+const resizerEl = document.getElementById('support-side-resizer');
 const listEl = document.getElementById('support-session-list');
 const msgsEl = document.getElementById('support-messages');
 const inputEl = document.getElementById('support-input');
@@ -1401,6 +1403,55 @@ forwardConfirmBtn.addEventListener('click', async () => {
         forwardConfirmBtn.disabled = false;
     }
 });
+
+// ---------- 左栏宽度（冒烟六轮）：默认恒定 230px + 拖拽调宽，持久化 localStorage ----------
+// 只影响本页左栏：flex-basis 锁定宽度（配合 overflow:hidden），任何长内容都不撑变栏宽；
+// 右缘手柄 mousedown/mousemove/mouseup 标准拖拽，下限=默认宽度，上限留足对话区。
+
+const SIDE_W_KEY = 'odyssey.support.sideWidth';
+const SIDE_W_DEFAULT = 230;   // 默认宽度（与原视觉一致的 px 值），同时是拖拽下限
+const SIDE_W_MIN = 230;
+function sideWidthMax() {
+    // 上限：不超过内容区合理范围（至少给对话区留 360px）
+    return Math.max(SIDE_W_MIN, window.innerWidth - 360);
+}
+function applySideWidth(px) {
+    sideEl.style.flexBasis = Math.round(px) + 'px';
+}
+function initSideWidth() {
+    let w = Number(localStorage.getItem(SIDE_W_KEY));
+    if (!w || !isFinite(w)) w = SIDE_W_DEFAULT;
+    applySideWidth(Math.min(Math.max(w, SIDE_W_MIN), sideWidthMax()));
+}
+let sideDragging = false;
+let sideDragStartX = 0;
+let sideDragStartW = 0;
+resizerEl.addEventListener('mousedown', e => {
+    e.preventDefault();
+    sideDragging = true;
+    sideDragStartX = e.clientX;
+    sideDragStartW = sideEl.getBoundingClientRect().width;
+    resizerEl.classList.add('active');
+    document.body.style.userSelect = 'none'; // 拖动中禁用文本选中
+});
+document.addEventListener('mousemove', e => {
+    if (!sideDragging) return;
+    applySideWidth(Math.min(Math.max(sideDragStartW + (e.clientX - sideDragStartX), SIDE_W_MIN), sideWidthMax()));
+});
+document.addEventListener('mouseup', () => {
+    if (!sideDragging) return;
+    sideDragging = false;
+    resizerEl.classList.remove('active');
+    document.body.style.userSelect = '';
+    try {
+        localStorage.setItem(SIDE_W_KEY, String(Math.round(sideEl.getBoundingClientRect().width)));
+    } catch (err) { /* 存储失败不影响本次会话内生效 */ }
+});
+resizerEl.addEventListener('dblclick', () => { // 双击手柄恢复默认宽度（手柄 title 有说明）
+    applySideWidth(SIDE_W_DEFAULT);
+    try { localStorage.setItem(SIDE_W_KEY, String(SIDE_W_DEFAULT)); } catch (err) { /* 忽略 */ }
+});
+initSideWidth();
 
 // ---------- 会话状态操作：改名 / 标记解决 / 草稿 / 回填 ----------
 

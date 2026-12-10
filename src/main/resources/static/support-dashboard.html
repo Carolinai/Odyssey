@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Odyssey - 支持看板</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body data-page="support-dashboard">
+<div class="layout">
+<aside class="sidebar" id="sidebar"></aside>
+
+<main class="container">
+    <h1>支持看板</h1>
+    <p class="page-hint">
+        智能支持问答数据的统计分析（纯 SQL 聚合，实时查询）。热门问题主题由 AI 聚类生成，可手动重新聚类并轮询进度。<br>
+        比率分母为 0（区间内无数据）时显示「—」。
+    </p>
+
+    <!-- 筛选条：快捷时间 + 自定义起止 + 提问人/客户/产品线 + 查询按钮；四个筛选维度传给全部统计端点 -->
+    <div class="dash-filter form-section">
+        <div class="dash-filter-presets">
+            <div class="dash-seg" role="group" aria-label="快捷时间范围">
+                <button type="button" class="dash-preset" data-mode="7d">近7天</button>
+                <button type="button" class="dash-preset" data-mode="30d">近30天</button>
+                <button type="button" class="dash-preset" data-mode="90d">近90天</button>
+            </div>
+            <div class="dash-field sd-field-range">
+                <span class="dash-field-label">时间范围</span>
+                <input type="date" id="f-from">
+                <span class="dash-sep">~</span>
+                <input type="date" id="f-to">
+            </div>
+            <div class="dash-field">
+                <span class="dash-field-label">提问人</span>
+                <select id="f-user"><option value="">全部</option></select>
+            </div>
+            <div class="dash-field">
+                <span class="dash-field-label">客户</span>
+                <select id="f-customer"><option value="">全部</option></select>
+            </div>
+            <div class="dash-field">
+                <span class="dash-field-label">产品线</span>
+                <select id="f-product"><option value="">全部</option></select>
+            </div>
+            <button type="button" class="btn btn-primary sd-query-btn" id="f-query">查询</button>
+        </div>
+    </div>
+
+    <!-- ① 流量：会话数取 transform、提问数/提问人数/活跃用户取 overview，趋势折线支持日/周切换 -->
+    <h2 class="sd-section-title">流量</h2>
+    <div class="stat-cards sd-cards-4">
+        <div class="stat-tile"><div class="stat-label">会话数</div><div class="stat-value" id="st-sessions">—</div></div>
+        <div class="stat-tile"><div class="stat-label">提问数</div><div class="stat-value" id="st-asks">—</div></div>
+        <div class="stat-tile"><div class="stat-label">提问人数</div><div class="stat-value" id="st-ask-users">—</div></div>
+        <div class="stat-tile"><div class="stat-label">活跃用户<span class="stat-help" data-tip="活跃用户 = 区间内提问 ≥ 3 次的用户数。">?</span></div><div class="stat-value" id="st-active-users">—</div></div>
+    </div>
+    <div class="dash-charts">
+        <div class="chart-card span-2">
+            <div class="chart-title">提问趋势
+                <span class="dash-seg sd-gran-seg" role="group" aria-label="趋势粒度">
+                    <button type="button" class="dash-preset active" data-gran="day">日</button>
+                    <button type="button" class="dash-preset" data-gran="week">周</button>
+                </span>
+            </div>
+            <div class="chart" id="chart-trend"></div>
+        </div>
+    </div>
+
+    <!-- ② 效果：比率分母 0 显示「—」；平均耗时转秒/分可读格式 -->
+    <h2 class="sd-section-title">效果</h2>
+    <div class="stat-cards sd-cards-5">
+        <div class="stat-tile"><div class="stat-label">有结论率</div><div class="stat-value" id="st-conclusion">—</div></div>
+        <div class="stat-tile"><div class="stat-label">解决率</div><div class="stat-value" id="st-resolve">—</div></div>
+        <div class="stat-tile"><div class="stat-label">平均轮次</div><div class="stat-value" id="st-rounds">—</div></div>
+        <div class="stat-tile"><div class="stat-label">平均耗时</div><div class="stat-value" id="st-elapsed">—</div></div>
+        <div class="stat-tile"><div class="stat-label">AI调用成功率</div><div class="stat-value" id="st-ai-rate">—</div></div>
+    </div>
+
+    <!-- ③ 转化：会话级口径（M2.1 状态机 open → forwarded → resolved） -->
+    <h2 class="sd-section-title">转化</h2>
+    <div class="stat-cards sd-cards-2">
+        <div class="stat-tile"><div class="stat-label">转研发率</div><div class="stat-value" id="st-escalate">—</div></div>
+        <div class="stat-tile"><div class="stat-label">转工单率</div><div class="stat-value" id="st-ticket">—</div></div>
+    </div>
+    <div class="dash-charts">
+        <div class="chart-card span-2">
+            <div class="chart-title">会话状态分布</div>
+            <div class="chart sd-chart-short" id="chart-status"></div>
+        </div>
+    </div>
+
+    <!-- ④ 分布：提问人/客户/产品线三张条形图 + 热门主题（AI 聚类，独立于筛选） -->
+    <h2 class="sd-section-title">分布</h2>
+    <div class="dash-charts">
+        <div class="chart-card span-2">
+            <div class="chart-title">提问人分布</div>
+            <div class="chart" id="chart-by-user"></div>
+        </div>
+        <div class="chart-card">
+            <div class="chart-title">客户分布</div>
+            <div class="chart" id="chart-by-customer"></div>
+        </div>
+        <div class="chart-card">
+            <div class="chart-title">产品线分布</div>
+            <div class="chart" id="chart-by-product"></div>
+        </div>
+        <div class="chart-card span-2">
+            <div class="chart-title">热门问题主题
+                <button type="button" class="btn btn-primary sd-recluster" id="btn-recluster">重新聚类</button>
+                <span class="chart-tip" id="topic-updated"></span>
+            </div>
+            <div class="sd-topic-list" id="topic-list">加载中…</div>
+        </div>
+    </div>
+
+    <!-- ⑤ 消耗：输入/输出 token 堆叠条形图（按人 / 按模型） -->
+    <h2 class="sd-section-title">消耗</h2>
+    <div class="dash-charts">
+        <div class="chart-card span-2">
+            <div class="chart-title">按提问人 · Token 消耗（输入 / 输出堆叠）</div>
+            <div class="chart" id="chart-token-user"></div>
+        </div>
+        <div class="chart-card span-2">
+            <div class="chart-title">按模型 · Token 消耗（输入 / 输出堆叠）</div>
+            <div class="chart" id="chart-token-model"></div>
+        </div>
+    </div>
+</main>
+</div>
+
+<script src="/js/lib/echarts.min.js"></script>
+<script src="/js/common.js"></script>
+<script src="/js/support-dashboard.js"></script>
+</body>
+</html>

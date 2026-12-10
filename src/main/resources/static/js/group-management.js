@@ -10,6 +10,32 @@ const el = id => document.getElementById(id);
 let groups = [];       // 组列表缓存（含 members）
 let editingId = null;  // 建组/改名弹层当前编辑的组 id；null = 新建
 let managingId = null; // 成员管理弹层当前组 id
+let userNames = {};    // 账号→姓名映射（users/names 全量兜底，照 knowledge.js creatorName 模式）
+
+/** 账号 → 展示名：优先姓名映射，缺失回显账号 */
+function displayName(account) {
+    if (!account) return '';
+    const name = userNames[String(account)];
+    return (name && String(name).trim()) ? String(name) : String(account);
+}
+
+/**
+ * 成员展示名（冒烟反馈）：姓名优先、缺失回显账号。
+ * full=true 显示「姓名（账号）」（成员管理弹层表格）；否则只显姓名（组列表摘要行，紧凑）。
+ */
+function memberLabel(m, full) {
+    const user = String(m.user || '');
+    const mapped = displayName(user);
+    const name = (m.name && String(m.name).trim() && String(m.name) !== user)
+        ? String(m.name) : mapped;
+    if (!name || name === user) return user || '—';
+    return full ? name + '（' + user + '）' : name;
+}
+
+/** 组创建人展示名：后端 createdByName 优先（T5 同款旁注），缺失走前端映射兜底，再缺失回显账号 */
+function creatorName(group) {
+    return group.createdByName || displayName(group.created_by) || '—';
+}
 
 function pad(n) { return String(n).padStart(2, '0'); }
 function fmtDate(ms) {
@@ -76,17 +102,17 @@ function renderList() {
                 if (m.isPriority === 1) {
                     const tag = document.createElement('span');
                     tag.className = 'pg-priority-tag';
-                    tag.textContent = '★ ' + (m.user || '');
+                    tag.textContent = '★ ' + memberLabel(m, false);
                     tdMembers.appendChild(tag);
                 } else {
-                    tdMembers.appendChild(document.createTextNode(m.user || ''));
+                    tdMembers.appendChild(document.createTextNode(memberLabel(m, false)));
                 }
             });
         }
         tr.appendChild(tdMembers);
-        // 创建人
+        // 创建人（冒烟反馈：显示中文姓名；后端 createdByName 优先，缺失走前端映射兜底）
         const tdBy = document.createElement('td');
-        tdBy.textContent = group.created_by || '—';
+        tdBy.textContent = creatorName(group);
         tr.appendChild(tdBy);
         // 创建时间
         const tdTime = document.createElement('td');
@@ -156,7 +182,7 @@ async function saveEdit() {
         closeEdit();
         await loadList();
     } catch (e) {
-        alert('保存失败：' + e.message);
+        toast('保存失败：' + e.message);
     } finally {
         saving = false;
         saveBtn.disabled = false;
@@ -172,7 +198,7 @@ async function removeGroup(group) {
         toast('已删除');
         await loadList();
     } catch (e) {
-        alert('删除失败：' + e.message);
+        toast('删除失败：' + e.message);
     }
 }
 
@@ -210,7 +236,7 @@ function renderMembers(groupId) {
     table.className = 'sync-table';
     const thead = document.createElement('thead');
     const headRow = document.createElement('tr');
-    ['账号', '角色', '添加时间', '操作'].forEach(t => {
+    ['成员', '角色', '添加时间', '操作'].forEach(t => {
         const th = document.createElement('th');
         th.textContent = t;
         headRow.appendChild(th);
@@ -220,9 +246,9 @@ function renderMembers(groupId) {
     const tbody = document.createElement('tbody');
     members.forEach(m => {
         const tr = document.createElement('tr');
-        // 账号
+        // 成员：姓名（账号）——姓名优先、映射缺失回显账号
         const tdUser = document.createElement('td');
-        tdUser.textContent = m.user || '';
+        tdUser.textContent = memberLabel(m, true);
         tr.appendChild(tdUser);
         // 角色：优先接收人★ / 普通成员
         const tdRole = document.createElement('td');
@@ -290,7 +316,7 @@ async function addMember() {
         await refreshAfterMemberChange();
         el('pg-m-user').focus();
     } catch (e) {
-        alert('添加失败：' + e.message);
+        toast('添加失败：' + e.message);
     } finally {
         adding = false;
         addBtn.disabled = false;
@@ -307,7 +333,7 @@ async function setPriority(member) {
         toast('已设为优先接收人');
         await refreshAfterMemberChange();
     } catch (e) {
-        alert('设置失败：' + e.message);
+        toast('设置失败：' + e.message);
     }
 }
 
@@ -321,7 +347,7 @@ async function removeMember(member) {
         toast('已移除');
         await refreshAfterMemberChange();
     } catch (e) {
-        alert('移除失败：' + e.message);
+        toast('移除失败：' + e.message);
     }
 }
 
@@ -351,3 +377,9 @@ el('pg-member-mask').addEventListener('click', e => {
 });
 
 loadList();
+// 姓名映射兜底（照 knowledge.js）：后端正常时列表已带 name/createdByName；
+// 此拉取覆盖映射缺失场景，到达后重刷列表让成员/创建人显示中文姓名
+api('/api/support/users/names').then(map => {
+    userNames = map || {};
+    loadList();
+}).catch(() => { /* 拉取失败按账号回显 */ });

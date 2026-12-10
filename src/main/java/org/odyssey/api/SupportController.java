@@ -415,7 +415,9 @@ public class SupportController {
         String boundCustomer = boundRaw == null ? "" : String.valueOf(boundRaw).trim();
         String customer = boundCustomer.isEmpty()
                 ? extractCustomer(question) : boundCustomer;
-        String systemPrompt = supportPrompts.systemPrompt(customer, extractProducts(question));
+        // 产品线命中只提取一次：既拼进系统提示词，也透传 agent 随 ask 行落库（M3 统计维度）
+        List<String> products = extractProducts(question);
+        String systemPrompt = supportPrompts.systemPrompt(customer, products);
         // 绑定条款显式追加（审查修复）：playbook 无该客户套路行时客户名也对 AI 可见，
         // 明示「绑定即锁定」，防止模型自行排查其他客户
         if (!boundCustomer.isEmpty()) {
@@ -427,7 +429,7 @@ public class SupportController {
                 credential(request), id, question,
                 imageBlocks.isEmpty() ? null : imageBlocks,
                 manifest.length() == 0 ? null : manifest.toString(),
-                systemPrompt, model.isEmpty() ? null : model);
+                systemPrompt, model.isEmpty() ? null : model, customer, products);
         result.put("asked", true);
         result.put("askId", askId);
         return result;

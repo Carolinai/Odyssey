@@ -61,6 +61,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * - per-ask 模型切换（优化轮 Task 4）：ask 可指定模型（控制器校验 ∈ GlobalConfig.aiModelOptions），
  *   循环每轮 chatRound 经 extraBody {"model": ...} 覆盖全局主模型（与 thinking 合并同一 map），
  *   support_ask 落本次实际使用的模型名（缺省=全局 aiModel），messages 端点据此标注。
+ * - M3 统计采集（m3 task 2）：ask 可带 customer/products（随 insert 落库，products 逐行落
+ *   support_ask_product 供看板聚合）；循环统计 ai_rounds（正常响应轮数）/ai_failed（网关异常轮数）/
+ *   input_tokens/output_tokens（各轮 usage 累加），在正常收口、中断收口与异常兜底三处经
+ *   updateUsage 回填（中断路径落账防看板均值对中断行系统性低估）。
  */
 @Service
 public class SupportAgentService implements AnswerBridge {
@@ -215,11 +219,29 @@ public class SupportAgentService implements AnswerBridge {
     public long ask(String user, String userName, String credential, long sessionId,
                     String question, List<Map<String, Object>> imageBlocks,
                     String attachmentsManifest, String systemPrompt, String model) {
+        // M3 统计维度缺省：不带客户/产品线（兼容既有调用方/测试）
+        return ask(user, userName, credential, sessionId, question, imageBlocks,
+                attachmentsManifest, systemPrompt, model, null, null);
+    }
+
+    /**
+     * 发起一次智能支持提问（带系统提示词、per-ask 模型与 M3 统计维度，智能支持 m3 task 2）：
+     * customer/products 随 ask 行落库（store 6 参 insert 内部同时逐行落 support_ask_product），
+     * 用量统计（轮数/token）由 agent 循环结束后 updateUsage 回填。
+     *
+     * @param model    本次提问指定的模型（可 null/空 = 用全局主模型；合法性由控制器校验）
+     * @param customer 本次提问锁定的客户名（控制器 boundCustomer 优先、extractCustomer 回退，可 null）
+     * @param products 命中的产品线列表（可 null/空 = 不落子表）
+     */
+    public long ask(String user, String userName, String credential, long sessionId,
+                    String question, List<Map<String, Object>> imageBlocks,
+                    String attachmentsManifest, String systemPrompt, String model,
+                    String customer, List<String> products) {
         // 解析本次实际使用的模型名：未指定 → 全局主模型（落库供 messages 标注）
         String chosen = model == null ? null : model.trim();
         String actualModel = (chosen == null || chosen.isEmpty())
                 ? globalConfigStore.get().getAiModel() : chosen;
-        long askId = askStore.insert(sessionId, user, question, actualModel);
+        long askId = askStore.insert(sessionId, user, question, actualModel, customer, products);
         String prompt = systemPrompt == null || systemPrompt.trim().isEmpty()
                 ? SYSTEM_PROMPT : systemPrompt;
         String askAlert = extractionWatch.recordAsk(user);
@@ -242,6 +264,13 @@ public class SupportAgentService implements AnswerBridge {
         }
         int toolCalls = 0;
         List<Map<String, Object>> trace = new ArrayList<>();
+        // M3 用量统计（智能支持 m3 task 2）：ai_rounds=收到网关正常响应的请求次数
+        //（含收口轮/续写轮/去 thinking 重发轮），ai_failed=chatRoundWithFallback 抛异常次数，
+        // input/output_tokens 为各轮 usage 节点累加（声明在 try 外，catch 兜底路径也要回填）
+        int okRounds = 0;
+        int failRounds = 0;
+        long inTok = 0;
+        long outTok = 0;
         // 续问注入（优化轮 Task 3）：该会话存在未过期（24h 内）的中断证据时，拼进首条
         // user 消息尾段供模型无感知续用（Q4）；读取失败按无缓存处理，不阻断提问
         String evidenceMd = latestEvidenceMd(sessionId);
@@ -291,6 +320,10 @@ public class SupportAgentService implements AnswerBridge {
                 // 带 thinking 的轮若网关报错，自动去掉 thinking 原样重试一次（功能不回退）
                 JsonNode resp = chatRoundWithFallback(user, systemPrompt,
                         new ArrayList<>(messages), toolsDef, extraBody, modelOverride);
+                // M3 用量统计：本轮收到正常响应即计一轮，并累加 usage 节点的 token 数
+                okRounds++;
+                inTok += resp.path("usage").path("input_tokens").asLong(0);
+                outTok += resp.path("usage").path("output_tokens").asLong(0);
                 String stopReason = resp.path("stop_reason").asText("");
 
                 // assistant 消息回填：只保留 text/tool_use 块（剔除 thinking）
@@ -440,7 +473,7 @@ public class SupportAgentService implements AnswerBridge {
             // 用户中断收口路径（优化轮 Task 3）：固定文案落库、中间证据缓存、ok=0 note=用户中断
             if (interrupted) {
                 finishInterrupted(askId, user, userName, sessionId, toolCalls, trace, answer,
-                        start, alerts);
+                        start, alerts, okRounds, failRounds, inTok, outTok);
                 return;
             }
 
@@ -453,6 +486,12 @@ public class SupportAgentService implements AnswerBridge {
             long elapsed = System.currentTimeMillis() - start;
             askStore.update(askId, answer, toolCalls, traceJson(trace), elapsed,
                     ok, note(reason, alerts));
+            // M3 用量统计回填（照兜底风格：失败不影响收口结果）
+            try {
+                askStore.updateUsage(askId, okRounds, failRounds, inTok, outTok);
+            } catch (Exception ex) {
+                log.error("智能支持 ask={} 用量统计落库失败", askId, ex);
+            }
             if (ok && sessionId > 0) {
                 // 收口成功（非中断）后删除该会话的中断证据缓存（Q4：无感知续用后即清理）；
                 // 清理失败不影响收口结果
@@ -476,6 +515,8 @@ public class SupportAgentService implements AnswerBridge {
             sseHub.publish(topic, "done", doneData(ok, reason));
         } catch (Exception e) {
             // 异常兜底落库（ok=0，note=异常消息），绝不把异常抛回 ask() 调用方
+            // M3 用量统计：进入异常兜底即计一次失败轮（ai_failed）
+            failRounds++;
             log.warn("智能支持 ask={} 循环异常：{}", askId, e.getMessage(), e);
             String msg = e.getMessage() == null || e.getMessage().trim().isEmpty()
                     ? e.getClass().getSimpleName() : e.getMessage();
@@ -500,6 +541,12 @@ public class SupportAgentService implements AnswerBridge {
                         System.currentTimeMillis() - start, false, msg);
             } catch (Exception ex) {
                 log.error("智能支持 ask={} 异常兜底落库失败", askId, ex);
+            }
+            // M3 用量统计回填（异常路径与正常收口同口径，失败仅记日志）
+            try {
+                askStore.updateUsage(askId, okRounds, failRounds, inTok, outTok);
+            } catch (Exception ex) {
+                log.error("智能支持 ask={} 异常路径用量统计落库失败", askId, ex);
             }
             sseHub.publish(topic, "error", msg);
         } finally {
@@ -763,12 +810,15 @@ public class SupportAgentService implements AnswerBridge {
      *   结构化拼装写入 ask_evidence（无任何积累时不落空缓存）；
      * - assistant 消息落库为固定文案 {@link #INTERRUPTED_MESSAGE}（带 askId，供 mark 关联）；
      * - SupportAskStore.update ok=0 note=用户中断（answer 也回填固定文案，作为循环完成信号）；
+     * - M3 用量统计：中断前已跑掉的正常响应轮与 token 消耗同样经 updateUsage 回填
+     *   （M3 fix：不落账会让看板「平均轮次/消耗」对中断行系统性低估）；
      * - 与正常收口对齐：touch 会话、审计留痕、content 切片 + done(ok=false) 事件；
      *   update 放最后，测试以 answer 非 null 判定循环结束。
      */
     private void finishInterrupted(long askId, String user, String userName, long sessionId,
                                    int toolCalls, List<Map<String, Object>> trace, String acc,
-                                   long start, List<String> alerts) {
+                                   long start, List<String> alerts,
+                                   int okRounds, int failRounds, long inTok, long outTok) {
         log.info("智能支持 ask={} 用户中断：工具已执行 {} 次，停止派发并立即收口", askId, toolCalls);
         long elapsed = System.currentTimeMillis() - start;
         if (sessionId > 0) {
@@ -795,6 +845,12 @@ public class SupportAgentService implements AnswerBridge {
         sseHub.publish(String.valueOf(askId), "done", doneData(false, INTERRUPTED_NOTE));
         askStore.update(askId, INTERRUPTED_MESSAGE, toolCalls, traceJson(trace), elapsed,
                 false, note(INTERRUPTED_NOTE, alerts));
+        // M3 用量统计回填（中断收口与正常收口/异常兜底同口径，失败仅记日志）
+        try {
+            askStore.updateUsage(askId, okRounds, failRounds, inTok, outTok);
+        } catch (Exception ex) {
+            log.error("智能支持 ask={} 中断路径用量统计落库失败", askId, ex);
+        }
     }
 
     /**

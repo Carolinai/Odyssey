@@ -60,9 +60,13 @@ function toast(message) {
 // 支持两级：组节点带 children（key 以 group- 开头，供图标与展开状态识别），
 // 子项结构与旧版平铺项一致（内置项带 key，自定义项只有 label/url）
 const DEFAULT_MENUS = [
-    { key: 'support', label: '智能支持', url: '/support.html' },
-    { key: 'knowledge', label: '排查知识', url: '/knowledge.html' },
-    { key: 'project-groups', label: '项目组设置', url: '/group-management.html' },
+    // 「AI能力」一级组（菜单重排 v10）：置顶，汇聚 AI 相关页面；经验库从工单组移入
+    { key: 'group-ai', label: 'AI能力', children: [
+        { key: 'support', label: '智能支持', url: '/support.html' },
+        { key: 'support-dashboard', label: '支持看板', url: '/support-dashboard.html' },
+        { key: 'knowledge', label: '排查知识', url: '/knowledge.html' },
+        { key: 'ticket-insights', label: '经验库', url: '/ticket-insights.html' }
+    ] },
     { key: 'envs', label: '客户列表', url: '/' },
     { key: 'build-info', label: '构建信息', url: '/build-info.html' },
     { key: 'jenkins', label: 'Jenkins 视图', url: '/jenkins.html' },
@@ -71,26 +75,33 @@ const DEFAULT_MENUS = [
         { key: 'ticket-reports', label: 'AI 报告', url: '/ticket-reports.html' },
         { key: 'ticket-prepair', label: '预修复单', url: '/ticket-prepair.html' },
         { key: 'ticket-qa', label: '工单问答', url: '/ticket-qa.html' },
-        { key: 'ticket-insights', label: '经验库', url: '/ticket-insights.html' },
         { key: 'ticket-sync', label: '工单同步', url: '/ticket-sync.html' }
     ] },
     { key: 'decrypt', label: 'RSA 工具', url: '/decrypt.html' },
     { key: 'feedback', label: '建议反馈', url: '/feedback.html' },
     { key: 'group-system', label: '系统', children: [
         { key: 'config', label: '全局配置', url: '/config.html' },
+        // 项目组设置（菜单重排 v10）：管理类页面归入系统组，置于全局配置之后
+        { key: 'project-groups', label: '项目组设置', url: '/group-management.html' },
         { key: 'menus', label: '菜单管理', url: '/menus.html' },
         { key: 'audit', label: '审计日志', url: '/audit.html' }
     ] }
 ];
 
 const MENU_STORE_KEY = 'odyssey.menus.custom';
-/** 内置菜单版本：结构调整或新增内置菜单项时 +1，落后的个人存档会自动迁移/补入 */
-const MENU_VERSION = 9;
+/** 内置菜单版本：结构调整或新增内置菜单项时 +1，落后的个人存档会自动迁移/补入。
+ * v10 已被 M3 的「支持看板」平铺项占用（存量存档可能是 v10），故本次菜单重排取 v11 */
+const MENU_VERSION = 11;
 
 // 把 DEFAULT_MENUS 中个人存档缺失的内置项补入：平铺项追加到末尾，组子项补到对应组 children 末尾。
-// 按 key/url 判重，尊重用户已有的排序与改名；组节点在存档中不存在时不凭空生成（尊重用户已删除整组）
+// 按 key/url 判重（v10 起内置项都在组内，平铺与组子项都要查，防组内已有项被重复补成平铺），
+// 尊重用户已有的排序与改名；组节点在存档中不存在时不凭空生成（尊重用户已删除整组）
 function addMissingBuiltins(items) {
-    const has = (key, url) => items.some(m => m && (m.key === key || (url && m.url === url)));
+    const has = (key, url) => items.some(m => {
+        if (!m) return false;
+        if (m.key === key || (url && m.url === url)) return true;
+        return (m.children || []).some(c => c && (c.key === key || (url && c.url === url)));
+    });
     DEFAULT_MENUS.forEach(d => {
         if (!d.children) {
             if (!has(d.key, d.url)) {
@@ -234,6 +245,47 @@ function loadMenuOverride() {
                     items.splice(knowledgeIdx + 1, 0, pgItem);
                 }
             }
+            // v10→v11（菜单重排）：新增一级组「AI能力」置顶（智能支持/支持看板/排查知识/经验库），
+            // 经验库移出工单组，项目组设置移入系统组（全局配置之后）。
+            // 子项原对象搬入，保留用户改名/显隐；幂等——已在目标组内的项不重复搬。
+            // 兼容两类存量：v9 平铺档案与 M3 v10 档案（支持看板为平铺项），统一归入新结构
+            const collectItem = key => {
+                // 收集该 key 的全部出现（工单组子项 + 平铺层），保留文档序首个，多余副本丢弃
+                // ——历史迁移/补新可能产生双份（如系统组被补入 project-groups 的同时平铺层还有一份）
+                const found = [];
+                const ticketGroup = items.find(m => m && m.key === 'group-ticket' && Array.isArray(m.children));
+                if (ticketGroup) {
+                    for (let i = ticketGroup.children.length - 1; i >= 0; i--) {
+                        const c = ticketGroup.children[i];
+                        if (c && c.key === key) found.push(ticketGroup.children.splice(i, 1)[0]);
+                    }
+                }
+                for (let i = items.length - 1; i >= 0; i--) {
+                    if (items[i] && items[i].key === key) found.push(items.splice(i, 1)[0]);
+                }
+                return found.length ? found[found.length - 1] : null;
+            };
+            // 1) AI能力组：按内置顺序归位四个子项（存档已有的搬入，缺失的用内置定义补）
+            const aiGroup = items.find(m => m && m.key === 'group-ai' && Array.isArray(m.children))
+                || { key: 'group-ai', label: 'AI能力', children: [], visible: true };
+            const aiDefault = DEFAULT_MENUS.find(m => m.key === 'group-ai');
+            aiDefault.children.forEach(def => {
+                if (aiGroup.children.some(c => c && (c.key === def.key || c.url === def.url))) return;
+                aiGroup.children.push(collectItem(def.key) || JSON.parse(JSON.stringify(def)));
+            });
+            const aiIdx = items.indexOf(aiGroup);
+            if (aiIdx > 0) items.splice(aiIdx, 1); // 摘出旧位置
+            if (aiIdx !== 0) items.unshift(aiGroup); // 置顶（已在其位则不动）
+            // 2) 项目组设置归入系统组：先清平铺层/工单组冗余（前一步 addMissingBuiltins
+            // 可能已按默认把一份补进系统组，同时平铺层还有一份——以系统组内为准）
+            const sysGroup = items.find(m => m && m.key === 'group-system' && Array.isArray(m.children));
+            const pgFlat = collectItem('project-groups');
+            if (sysGroup && !sysGroup.children.some(c => c && c.key === 'project-groups')) {
+                const pg = pgFlat || JSON.parse(JSON.stringify(
+                    DEFAULT_MENUS.find(m => m.key === 'group-system').children.find(c => c.key === 'project-groups')));
+                const cfgIdx = sysGroup.children.findIndex(c => c && c.key === 'config');
+                sysGroup.children.splice(cfgIdx >= 0 ? cfgIdx + 1 : 0, 0, pg);
+            }
             saveMenuOverride(items); // 以当前版本重新存档
         } else if (dedupChanged) {
             saveMenuOverride(items); // 版本已最新但清除了历史重复项：就地重存
@@ -259,11 +311,13 @@ function currentMenus() {
 
 // 内置菜单图标（细线 SVG，颜色随菜单文字）；自定义菜单项统一用链环图标
 const MENU_ICONS = {
+    'group-ai': '<rect x="4" y="4" width="16" height="16" rx="2" ry="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>',
     support: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
+    'support-dashboard': '<path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/>',
     knowledge: '<path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.9 10.6c.6.6.9 1.3.9 2.1v.3h6v-.3c0-.8.3-1.5.9-2.1A6 6 0 0 0 12 3z"/>',
-    'project-groups': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    'project-groups': '<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/>',
     envs: '<path d="M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
-    jenkins: '<circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="8"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
+    jenkins: '<rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
     decrypt: '<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>',
     config: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
     menus: '<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>',
@@ -697,11 +751,32 @@ function renderMd(md) {
     // 分隔行：每个单元格均为 :?---?:? 形态（容错空单元格）
     const isSepRow = line => isTableRow(line)
         && splitRow(line).every(c => /^\s*:?-+:?\s*$/.test(c) || c.trim() === '');
-    let html = '', listOpen = false;
+    let html = '', listOpen = false, inFence = false, fenceLang = '', fenceBuf = [];
     const closeList = () => { if (listOpen) { html += '</ul>'; listOpen = false; } };
+    // 围栏代码块整体输出：标题栏（语言 + 一键复制）+ pre/code；内容仅转义，不走其余 Markdown 规则
+    const codeBlockHtml = (lang, code) =>
+        '<div class="md-code">'
+        + '<div class="md-code-bar"><span class="md-code-lang">' + esc(lang) + '</span>'
+        + '<button type="button" class="code-copy-btn">复制</button></div>'
+        + '<pre><code>' + esc(code) + '</code></pre></div>';
     const lines = md.split('\n');
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i].trimEnd();
+        // ``` 围栏：开/闭切换，块内逐行原样收集（SQL/脚本/代码不再按普通文本渲染）
+        if (inFence) {
+            if (/^\s*```/.test(line)) {
+                html += codeBlockHtml(fenceLang, fenceBuf.join('\n'));
+                inFence = false; fenceBuf = [];
+            } else { fenceBuf.push(line); }
+            continue;
+        }
+        if (/^\s*```/.test(line)) {
+            closeList();
+            inFence = true;
+            fenceLang = line.replace(/^\s*```/, '').trim();
+            fenceBuf = [];
+            continue;
+        }
         // Markdown 表格：当前行是表格行且下一行是分隔行时整块渲染为 <table>，
         // 连续表格行并入表体；列数不齐时按表头列数补空单元格
         if (isTableRow(line) && i + 1 < lines.length && isSepRow(lines[i + 1])) {
@@ -749,5 +824,33 @@ function renderMd(md) {
         }
     }
     closeList();
+    if (inFence) { html += codeBlockHtml(fenceLang, fenceBuf.join('\n')); } // 未闭合围栏兜底
     return html;
 }
+
+// 代码块一键复制（事件委托，全站 renderMd 输出处通用；http 环境降级 execCommand）
+(function () {
+    const copyText = t => {
+        if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t);
+        const ta = document.createElement('textarea');
+        ta.value = t;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (e) { /* 忽略 */ }
+        document.body.removeChild(ta);
+        return Promise.resolve();
+    };
+    document.addEventListener('click', ev => {
+        const btn = ev.target.closest('.code-copy-btn');
+        if (!btn) return;
+        const box = btn.closest('.md-code');
+        const code = box && box.querySelector('pre code');
+        if (!code) return;
+        copyText(code.textContent).then(() => {
+            btn.textContent = '已复制';
+            setTimeout(() => { btn.textContent = '复制'; }, 1500);
+        }).catch(() => { btn.textContent = '复制失败'; });
+    });
+})();

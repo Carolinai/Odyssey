@@ -64,6 +64,10 @@ public class ProjectGroupController {
             for (Map<String, Object> member : members) {
                 member.put("name", displayName(String.valueOf(member.get("user"))));
             }
+            // 组创建人姓名旁注（冒烟反馈）：UserNameStore 映射，缺失回显账号兜底
+            Object createdBy = group.get("created_by");
+            group.put("createdByName", createdBy == null
+                    ? null : displayName(String.valueOf(createdBy)));
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("groups", groups);

@@ -507,6 +507,9 @@ body {
 
 .form-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .form-row label { width: 90px; flex-shrink: 0; font-size: 14px; color: #555; }
+/* 勾选框行：label 随文案自适应宽度，checkbox 不吃输入框的伸缩样式 */
+.form-row.checkbox-row label { width: auto; cursor: pointer; }
+.form-row.checkbox-row input[type="checkbox"] { width: auto; flex: 0 0 auto; }
 .form-row input, .form-row textarea, .form-row select {
     flex: 1;
     padding: 6px 10px;
@@ -1161,9 +1164,65 @@ body.sidebar-collapsed .user-card { padding: 6px 4px; }
 .report-body blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid #b9c6d3; color: #555; background: #f7f9fa; }
 .report-body hr { border: none; border-top: 1px solid #e3e6ea; margin: 14px 0; }
 .report-body code { background: #f2f4f6; padding: 1px 5px; border-radius: 3px; font-size: 12px; }
+
+/* Markdown 围栏代码块（renderMd 输出）：标题栏 + 一键复制 + 横向滚动 */
+.md-code { margin: 8px 0; border: 1px solid #d8dce3; border-radius: 6px; overflow: hidden; background: #f7f8fa; }
+.md-code-bar { display: flex; justify-content: space-between; align-items: center; padding: 4px 10px; background: #eef1f4; font-size: 12px; color: #667; }
+.md-code-lang { font-family: Consolas, 'Courier New', monospace; }
+.code-copy-btn { border: 1px solid #c8cdd6; background: #fff; color: #4a5568; font-size: 12px; padding: 2px 10px; border-radius: 4px; cursor: pointer; }
+.code-copy-btn:hover { background: #e6ebf2; color: #2b3a55; }
+.md-code pre { margin: 0; padding: 10px 12px; overflow-x: auto; }
+.md-code pre code { background: none; padding: 0; display: block; font-family: Consolas, 'Courier New', monospace; font-size: 13px; color: #24292f; white-space: pre; }
 .dash-field-hint { font-size: 12px; color: #999; margin-left: 8px; }
 
 /* 窄窗口兜底：宽表格/统计块在窄容器内横向滚动，不撑破页面（audit/env/insights/看板均有此问题） */
 @media (max-width: 1024px) {
     .form-section { overflow-x: auto; }
+}
+
+/* ---------- 支持看板（support-dashboard） ---------- */
+
+/* 统计卡片列数变体：照工单看板 stat-tile 卡片样式，仅按每组 tile 数改列数 */
+.stat-cards.sd-cards-2 { grid-template-columns: repeat(2, 1fr); }
+.stat-cards.sd-cards-4 { grid-template-columns: repeat(4, 1fr); }
+.stat-cards.sd-cards-5 { grid-template-columns: repeat(5, 1fr); }
+
+/* 区块标题：五组区块自上而下，间距照工单看板「解决时长」标题 */
+.sd-section-title { margin: 24px 0 12px; font-size: 18px; color: #1f2d3d; }
+
+/* 筛选条：自定义时间范围字段在 flex 行内给足最小宽度，查询按钮右随 */
+.sd-field-range { min-width: 250px; }
+.sd-query-btn { height: 32px; flex-shrink: 0; }
+/* 筛选行是 flex 布局（工单看板为 grid）：下拉字段按比例伸展并保证最小可读宽度，
+   避免内部 select 的 flex-basis:0 把字段压缩到只剩标签宽度 */
+.dash-filter-presets .dash-field { flex: 1 1 160px; }
+
+/* 趋势粒度切换（日/周）：复用 dash-seg 分段控件，内嵌在图表标题行 */
+.sd-gran-seg { margin-left: 10px; vertical-align: 2px; }
+.sd-gran-seg .dash-preset { height: 24px; padding: 0 10px; font-size: 12px; }
+
+/* 会话状态分布图只有 2-3 行，压缩默认 300px 高度 */
+.sd-chart-short { height: 180px; }
+
+/* 重新聚类按钮：内嵌在热门主题标题行，小尺寸 */
+.sd-recluster { height: 26px; padding: 0 12px; font-size: 12px; margin-left: 10px; vertical-align: 1px; }
+.sd-recluster:disabled { background: #95b8d6; border-color: #95b8d6; cursor: default; }
+
+/* 热门主题列表：簇名 + 次数比例条（蓝色系）+ 次数，行式排布 */
+.sd-topic-list { padding: 6px 0 4px; }
+.sd-topic-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 7px 4px; border-bottom: 1px solid #eef1f4;
+    font-size: 13px;
+}
+.sd-topic-item:last-child { border-bottom: none; }
+.sd-topic-name { flex: 0 1 auto; min-width: 0; color: #333; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; max-width: 46%; }
+.sd-topic-bar { flex: 1 1 0; height: 10px; border-radius: 5px; background: #e8eef4; overflow: hidden; position: relative; }
+.sd-topic-fill { position: absolute; left: 0; top: 0; bottom: 0; background: #2a78d6; border-radius: 5px; }
+.sd-topic-count { flex-shrink: 0; min-width: 36px; text-align: right; color: #2a78d6; font-weight: 600; }
+
+/* 窄屏：消耗/分布两列图降为单列，tile 列数随之放宽 */
+@media (max-width: 640px) {
+    .stat-cards.sd-cards-4, .stat-cards.sd-cards-5 { grid-template-columns: repeat(2, 1fr); }
 }

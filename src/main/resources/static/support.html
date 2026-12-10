@@ -9,8 +9,12 @@
     <style>
         /* 智能支持页布局：左侧会话列表 + 右侧对话区（骨架与工单问答页一致） */
         .support-wrap { flex: 1; display: flex; height: 100vh; overflow: hidden; }
+        /* 左栏（冒烟六轮宽度控制）：宽度恒定（flex-basis 锁定，默认 230px），内容再长也不撑变；
+        可拖拽调宽——右缘手柄 col-resize，宽度存 localStorage，下限=默认宽，上限留足对话区 */
         .support-side {
-            flex: 0 0 230px;
+            flex: 0 0 var(--support-side-w, 230px);
+            min-width: 0;
+            overflow: hidden;
             border-right: 1px solid #e3e8ef;
             background: #f7f9fb;
             display: flex;
@@ -18,6 +22,12 @@
             padding: 12px 10px;
             gap: 10px;
         }
+        /* 拖拽手柄：左栏与对话区之间 6px 竖条，hover/拖拽中高亮 */
+        .support-side-resizer {
+            flex: 0 0 6px; cursor: col-resize; background: transparent;
+            transition: background .15s;
+        }
+        .support-side-resizer:hover, .support-side-resizer.active { background: #bcd8ec; }
         .support-side-title { font-size: 13px; color: #888; padding: 0 4px; }
         .support-session-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
         /* 状态分组头（优化单 11）：进行中 / 已解决 两组折叠显示 */
@@ -351,11 +361,14 @@
 
 <div class="support-wrap">
     <!-- 左侧会话列表：按状态分组（进行中 / 已解决），红点=转派给我的待处理会话 -->
-    <div class="support-side">
+    <div class="support-side" id="support-side">
         <button id="support-new" class="btn btn-primary" type="button" style="width:100%;">+ 新建会话</button>
         <div class="support-side-title">会话列表</div>
         <div id="support-session-list" class="support-session-list"></div>
     </div>
+
+    <!-- 左栏拖拽手柄：按住左右拖动调宽（下限=默认 230px），宽度存 localStorage -->
+    <div class="support-side-resizer" id="support-side-resizer" title="拖拽调整会话列表宽度（双击恢复默认）"></div>
 
     <!-- 右侧对话区 -->
     <div class="support-main">

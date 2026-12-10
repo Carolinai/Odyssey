@@ -261,7 +261,7 @@ class SupportControllerTest {
     void ask正常路径_落库并交接agent() throws Exception {
         when(ai.isConfigured()).thenReturn(true);
         when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
-                any(), any(), anyString(), any())).thenReturn(555L);
+                any(), any(), anyString(), any(), any(), any())).thenReturn(555L);
 
         long id = createSession();
         String uuid = uploadAttachment(id);
@@ -294,7 +294,7 @@ class SupportControllerTest {
         // agent 收到的附件清单应含附件可读路径；askId 为 insert 的 support_ask 行
         org.mockito.ArgumentCaptor<String> manifestCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(agentService).ask(eq("tester"), eq("测试用户"), eq("test-token"), eq(id),
-                eq(question), any(), manifestCaptor.capture(), anyString(), any());
+                eq(question), any(), manifestCaptor.capture(), anyString(), any(), any(), any());
         String manifest = manifestCaptor.getValue();
         assertNotNull(manifest);
         assertTrue(manifest.contains("note.txt"), "附件清单应含附件文件名");
@@ -314,7 +314,7 @@ class SupportControllerTest {
         globalConfigStore.save(cfg);
         when(ai.isConfigured()).thenReturn(true);
         when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
-                any(), any(), anyString(), any())).thenReturn(880L);
+                any(), any(), anyString(), any(), any(), any())).thenReturn(880L);
 
         long id = createSession();
 
@@ -333,7 +333,7 @@ class SupportControllerTest {
                 .andExpect(jsonPath("$.asked").value(true))
                 .andExpect(jsonPath("$.askId").value(880));
         verify(agentService).ask(eq("tester"), eq("测试用户"), eq("test-token"), eq(id),
-                eq("切换模型提问"), any(), any(), anyString(), eq("deepseek-v4.1-flash"));
+                eq("切换模型提问"), any(), any(), anyString(), eq("deepseek-v4.1-flash"), any(), any());
 
         // 不传 model → agent 收到 null（由服务侧落库/走全局主模型）
         mvc.perform(post("/api/support/sessions/" + id + "/ask")
@@ -342,7 +342,7 @@ class SupportControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.asked").value(true));
         verify(agentService).ask(eq("tester"), eq("测试用户"), eq("test-token"), eq(id),
-                eq("默认模型提问"), any(), any(), anyString(), isNull());
+                eq("默认模型提问"), any(), any(), anyString(), isNull(), any(), any());
 
         // options 缺省（null/空）时仅全局主模型可用：传全局名可用，传其他名 400
         GlobalConfig emptyOptions = new GlobalConfig();
@@ -491,7 +491,7 @@ class SupportControllerTest {
 
         when(ai.isConfigured()).thenReturn(true);
         when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
-                any(), any(), anyString(), any())).thenReturn(556L);
+                any(), any(), anyString(), any(), any(), any())).thenReturn(556L);
 
         // 照存量数据造会话：不写 customer_name 列（NULL），owner=tester 满足写口径
         jdbc.update("INSERT INTO chat_session(title, created_by, created_at, updated_at,"
@@ -507,7 +507,7 @@ class SupportControllerTest {
 
         org.mockito.ArgumentCaptor<String> promptCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(agentService).ask(eq("tester"), eq("测试用户"), eq("test-token"), eq(legacyId),
-                eq(question), any(), any(), promptCaptor.capture(), any());
+                eq(question), any(), any(), promptCaptor.capture(), any(), any(), any());
         String prompt = promptCaptor.getValue();
         assertTrue(prompt.contains("银河证券"), "别名命中应向系统提示词注入客户主键名，实际：" + prompt);
     }
@@ -574,7 +574,7 @@ class SupportControllerTest {
 
         when(ai.isConfigured()).thenReturn(true);
         when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
-                any(), any(), anyString(), any())).thenReturn(656L);
+                any(), any(), anyString(), any(), any(), any())).thenReturn(656L);
 
         // 新建会话时绑定银河证券；提问文本刻意不出现任何客户名/别名
         MvcResult created = mvc.perform(post("/api/support/sessions")
@@ -593,7 +593,7 @@ class SupportControllerTest {
 
         org.mockito.ArgumentCaptor<String> promptCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(agentService).ask(eq("tester"), eq("测试用户"), eq("test-token"), eq(id),
-                eq(question), any(), any(), promptCaptor.capture(), any());
+                eq(question), any(), any(), promptCaptor.capture(), any(), any(), any());
         String prompt = promptCaptor.getValue();
         assertTrue(prompt.contains("【会话绑定客户】"), "绑定后 systemPrompt 应含绑定条款，实际：" + prompt);
         assertTrue(prompt.contains("本会话已绑定客户：银河证券"),
@@ -619,7 +619,7 @@ class SupportControllerTest {
     void imageNames图片转image块传给agent() throws Exception {
         when(ai.isConfigured()).thenReturn(true);
         when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
-                any(), any(), anyString(), any())).thenReturn(557L);
+                any(), any(), anyString(), any(), any(), any())).thenReturn(557L);
 
         // 手工往 {dataDir}/data/images/ 写一个小 png（UUID 命名，等同 /api/images 落盘产物）
         String pngName = "11111111-2222-3333-4444-555555555555.png";
@@ -642,7 +642,8 @@ class SupportControllerTest {
         org.mockito.ArgumentCaptor<List> blocksCaptor = org.mockito.ArgumentCaptor.forClass(List.class);
         org.mockito.ArgumentCaptor<String> manifestCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(agentService).ask(eq("tester"), eq("测试用户"), eq("test-token"), eq(id),
-                eq(question), blocksCaptor.capture(), manifestCaptor.capture(), anyString(), any());
+                eq(question), blocksCaptor.capture(), manifestCaptor.capture(), anyString(),
+                any(), any(), any());
         List<Map<String, Object>> blocks = (List<Map<String, Object>>) blocksCaptor.getValue();
         assertEquals(1, blocks.size(), "只有合法且存在的 png 应转成 image 块");
         Map<String, Object> source = (Map<String, Object>) blocks.get(0).get("source");
@@ -910,7 +911,7 @@ class SupportControllerTest {
         // 归属人 other 可写：续聊成功，随后连续转派给 third
         when(ai.isConfigured()).thenReturn(true);
         when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
-                any(), any(), anyString(), any())).thenReturn(778L);
+                any(), any(), anyString(), any(), any(), any())).thenReturn(778L);
         mvc.perform(post("/api/support/sessions/" + id + "/ask")
                         .cookie(otherUserCookie())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -940,7 +941,7 @@ class SupportControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("当前状态不可转派"));
         when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
-                any(), any(), anyString(), any())).thenReturn(779L);
+                any(), any(), anyString(), any(), any(), any())).thenReturn(779L);
         mvc.perform(post("/api/support/sessions/" + id + "/ask")
                         .cookie(thirdUserCookie())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -1138,7 +1139,7 @@ class SupportControllerTest {
     void 首问不覆盖已有标题_无标题时自动生成() throws Exception {
         when(ai.isConfigured()).thenReturn(true);
         when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
-                any(), any(), anyString())).thenReturn(880L);
+                any(), any(), anyString(), any(), any(), any())).thenReturn(880L);
 
         // 新建时已带标题 → 首问不覆盖
         long id = createSession();
@@ -1399,5 +1400,59 @@ class SupportControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"ticketNumber\":\"384198\"}"))
                 .andExpect(status().isNotFound());
+    }
+
+    // ------------------------------------------------------------------
+    // M3 统计采集（task 2）：ask 端点透传客户/产品线并随 ask 行落库
+    // ------------------------------------------------------------------
+
+    /**
+     * 存量会话（customer_name 为 NULL）提问命中环境名与产品线名 → ask 端点把
+     * extractCustomer 回退提取的客户与 extractProducts 命中的产品线透传
+     * agentService.ask（与提示词组装同一口径），随 ask 行落库：
+     * support_ask.customer 非空、support_ask_product 有对应行。
+     */
+    @Test
+    void ask透传客户与产品线并落库() throws Exception {
+        ensureYinheEnv();
+        // 产品线命中数据：ticket_product 注入一条产品线名（extractProducts 按 listProductNames 匹配）
+        jdbc.update("INSERT INTO ticket_product(ticket_uuid, product_name)"
+                + " VALUES ('tk-m3-stat', '打印服务')");
+
+        when(ai.isConfigured()).thenReturn(true);
+        // mock agentService.ask：按收到的参数走真实 insert，验证 customer/products 落库链路
+        when(agentService.ask(anyString(), anyString(), any(), anyLong(), anyString(),
+                any(), any(), anyString(), any(), any(), any()))
+                .thenAnswer(inv -> askStore.insert(inv.getArgument(3, Long.class),
+                        inv.getArgument(0, String.class), inv.getArgument(4, String.class),
+                        "glm-5.3-flash", inv.getArgument(9, String.class),
+                        inv.getArgument(10, List.class)));
+
+        // 照存量数据造会话：不写 customer_name 列（NULL）→ 回退提问文本提取
+        jdbc.update("INSERT INTO chat_session(title, created_by, created_at, updated_at,"
+                + " kind, owner) VALUES ('存量统计会话', 'tester', 1, 1, 'support', 'tester')");
+        Long legacyId = jdbc.queryForObject("SELECT MAX(id) FROM chat_session", Long.class);
+
+        String question = "银河证券的打印服务出问题了";
+        MvcResult result = mvc.perform(post("/api/support/sessions/" + legacyId + "/ask")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"" + question + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.asked").value(true))
+                .andReturn();
+        long askId = mapper.readTree(result.getResponse()
+                .getContentAsString(StandardCharsets.UTF_8)).path("askId").asLong();
+
+        // customer 落库：提问文本命中环境名「银河证券」（boundCustomer 为空回退 extractCustomer）
+        Map<String, Object> askRow = askStore.get(askId);
+        assertNotNull(askRow, "ask 行应已落库");
+        assertEquals("银河证券", askRow.get("customer"), "提取到的客户应落 support_ask.customer");
+
+        // products 落库：support_ask_product 有对应行
+        Integer cnt = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM support_ask_product WHERE ask_id = ? AND product = ?",
+                Integer.class, askId, "打印服务");
+        assertNotNull(cnt);
+        assertTrue(cnt >= 1, "命中产品线应逐行落 support_ask_product");
     }
 }

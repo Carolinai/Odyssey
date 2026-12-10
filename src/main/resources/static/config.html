@@ -91,8 +91,8 @@ Write-Output '注册完成'</pre>
             Token 使用 Personal Access Token（需 read_api 权限）。<br>
             留空时预修复单自动降级为「手动粘贴 commit」模式；生产服务器若解析不了 GitLab 域名，可直接填 IP。
         </p>
-        <div class="form-row" style="align-items:center;">
-            <label style="display:flex;align-items:center;gap:8px;">
+        <div class="form-row checkbox-row">
+            <label>
                 <input type="checkbox" id="prepair-auto">
                 同步完成后对新工单自动生成预修复单（默认关）
             </label>

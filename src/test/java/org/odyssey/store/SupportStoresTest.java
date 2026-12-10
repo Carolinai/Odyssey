@@ -149,6 +149,36 @@ class SupportStoresTest {
         assertNull(askStore.get(id).get("model"), "三参重载插入的行 model 应为 NULL");
     }
 
+    /** m3 统计看板地基：6 参 insert 落客户/产品线，updateUsage 回填用量统计，产品线子表逐行可查 */
+    @Test
+    void insert带客户产品线并回填用量统计() {
+        long sid = chatStore.createSession("m3tester", "统计会话", "support");
+        long askId = askStore.insert(sid, "m3tester", "金斯瑞环境登录失败", "glm-5.3-flash", "金斯瑞",
+                Arrays.asList("workorder", "env"));
+        askStore.updateUsage(askId, 7, 1, 5230L, 812L);
+
+        Map<String, Object> row = askStore.get(askId);
+        assertEquals("金斯瑞", row.get("customer"));
+        assertEquals("glm-5.3-flash", row.get("model"));   // model 列 M2.1 已有，insert 落值即可
+        assertEquals(7, ((Number) row.get("ai_rounds")).intValue());
+        assertEquals(1, ((Number) row.get("ai_failed")).intValue());
+        assertEquals(5230L, ((Number) row.get("input_tokens")).longValue());
+
+        // 产品线子表逐行可查
+        List<Map<String, Object>> ps = jdbc.queryForList(
+                "SELECT product FROM support_ask_product WHERE ask_id = ? ORDER BY product", askId);
+        assertEquals(Arrays.asList("env", "workorder"), 产品线列表(ps));
+    }
+
+    /** 从查询结果行取 product 列值组成列表 */
+    private List<String> 产品线列表(List<Map<String, Object>> rows) {
+        List<String> products = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            products.add((String) r.get("product"));
+        }
+        return products;
+    }
+
     @Test
     void 并发insert返回id互不串号() throws Exception {
         long sessionId = chatStore.createSession("tester", "并发 ask 会话", "support");

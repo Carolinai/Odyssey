@@ -142,6 +142,38 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
             jdbc.execute("ALTER TABLE chat_session ADD COLUMN customer_name TEXT");
             log.info("chat_session 表已迁移：新增 customer_name 列");
         }
+        // support_ask 增加 M3 统计看板 5 列（智能支持 m3 task 1）：客户、用量统计
+        //（轮数/失败轮数/输入输出 token），存量行均为 NULL（历史问答不参与统计口径）
+        try {
+            jdbc.queryForList("SELECT customer FROM support_ask LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE support_ask ADD COLUMN customer TEXT");
+            log.info("support_ask 表已迁移：新增 customer 列");
+        }
+        try {
+            jdbc.queryForList("SELECT ai_rounds FROM support_ask LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE support_ask ADD COLUMN ai_rounds INTEGER");
+            log.info("support_ask 表已迁移：新增 ai_rounds 列");
+        }
+        try {
+            jdbc.queryForList("SELECT ai_failed FROM support_ask LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE support_ask ADD COLUMN ai_failed INTEGER");
+            log.info("support_ask 表已迁移：新增 ai_failed 列");
+        }
+        try {
+            jdbc.queryForList("SELECT input_tokens FROM support_ask LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE support_ask ADD COLUMN input_tokens INTEGER");
+            log.info("support_ask 表已迁移：新增 input_tokens 列");
+        }
+        try {
+            jdbc.queryForList("SELECT output_tokens FROM support_ask LIMIT 1");
+        } catch (Exception e) {
+            jdbc.execute("ALTER TABLE support_ask ADD COLUMN output_tokens INTEGER");
+            log.info("support_ask 表已迁移：新增 output_tokens 列");
+        }
         // 存量归属映射：owner 空的行补 owner；escalated/claimed 状态统一归 forwarded（新状态机）
         remapOwnership();
         if (addedOwner) {
@@ -377,9 +409,35 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
                     "ok INTEGER," +               // 是否成功：1 / 0
                     "note TEXT," +
                     "mark TEXT," +
-                    "created_at INTEGER)",
+                    "created_at INTEGER," +
+                    // 以下为 M3 统计看板新增列（存量库由 migrate() probe-ALTER 补齐）
+                    "customer TEXT," +            // 提问时锁定的客户名
+                    "ai_rounds INTEGER," +        // agent 工具调用轮数
+                    "ai_failed INTEGER," +        // 失败轮数
+                    "input_tokens INTEGER," +     // 输入 token 消耗
+                    "output_tokens INTEGER)",     // 输出 token 消耗
             "CREATE INDEX IF NOT EXISTS idx_support_ask_session ON support_ask(session_id)",
             "CREATE INDEX IF NOT EXISTS idx_support_ask_created ON support_ask(created_at)",
+
+            // M3 统计看板：提问命中产品线逐行落表，供 SQL GROUP BY 分布聚合
+            "CREATE TABLE IF NOT EXISTS support_ask_product (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                    "ask_id INTEGER NOT NULL," +  // 关联 support_ask.id
+                    "product TEXT)",              // 产品线名称
+            "CREATE INDEX IF NOT EXISTS idx_support_ask_product ON support_ask_product(ask_id)",
+            "CREATE INDEX IF NOT EXISTS idx_support_ask_product_name ON support_ask_product(product)",
+
+            // M3 统计看板：热门问题主题（AI 聚类）结果（spec-smart-support-m3 task 5）。
+            // 每次重跑插新行（历史留痕），读取取最新一行；clusters_json 为
+            // [{"topic":"主题","count":N,"askIds":[...]}]（askId 均已校验真实存在）
+            "CREATE TABLE IF NOT EXISTS support_topic_cluster (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                    "days INTEGER," +               // 语料时间窗口（天）
+                    "corpus_count INTEGER," +       // 参与聚类的语料行数（上限 1500）
+                    "clusters_json TEXT," +         // 聚类结果 JSON
+                    "updated_by TEXT," +            // 触发人账号
+                    "updated_at INTEGER)",          // 落库时间（Unix 毫秒）
+            "CREATE INDEX IF NOT EXISTS idx_support_topic_cluster_updated ON support_topic_cluster(updated_at)",
 
             // 智能支持知识手册（按 scope 维度存储的运维手册/排查指引内容）
             "CREATE TABLE IF NOT EXISTS playbook (" +

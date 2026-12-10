@@ -43,11 +43,12 @@ spec 隐含但任务测试之外最易咬人的五类输入（各已在归属任
 - Test: `src/test/java/org/odyssey/store/SupportStoresTest.java`（追加用例）
 
 **Interfaces:**
+- Consumes: M2.1 已落地的 4 参 `SupportAskStore.insert(sessionId, user, question, model)` 与 `support_ask.model` 列（优化轮 Task 4 per-ask 模型切换，勿重复添加）
 - Produces:
-  - `SupportAskStore.insert(long sessionId, String user, String question, String customer, List<String> products)` → long（旧 3 参签名**保留为 overload**，转发新签名传 null——避免 Task 2 改调用方前全模块编译失败）
+  - `SupportAskStore.insert(long sessionId, String user, String question, String model, String customer, List<String> products)` → long（既有 4 参/3 参签名**保留为 overload**，转发新签名传 null——避免调用方改动前全模块编译失败）
   - `SupportAskStore.recordProducts(long askId, List<String> products)`（逐行落 support_ask_product；products 空则不落）
-  - `SupportAskStore.updateUsage(long id, String model, int aiRounds, int aiFailed, long inputTokens, long outputTokens)`
-  - 表结构：support_ask 新列 `customer TEXT, model TEXT, ai_rounds INTEGER, ai_failed INTEGER, input_tokens INTEGER, output_tokens INTEGER`；新表 `support_ask_product(id PK AUTOINCREMENT, ask_id INTEGER, product TEXT)` + `idx_support_ask_product(ask_id)` + `idx_support_ask_product_name(product)`
+  - `SupportAskStore.updateUsage(long id, int aiRounds, int aiFailed, long inputTokens, long outputTokens)`（model 已由 insert 落库，不再入参）
+  - 表结构：support_ask **新增 5 列** `customer TEXT, ai_rounds INTEGER, ai_failed INTEGER, input_tokens INTEGER, output_tokens INTEGER`（model 列 M2.1 已加，跳过）；新表 `support_ask_product(id PK AUTOINCREMENT, ask_id INTEGER, product TEXT)` + `idx_support_ask_product(ask_id)` + `idx_support_ask_product_name(product)`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -57,12 +58,12 @@ spec 隐含但任务测试之外最易咬人的五类输入（各已在归属任
 @Test
 void insert带客户产品线并回填用量统计() {
     long sid = chatStore.createSession("tester", null, "support");
-    long askId = askStore.insert(sid, "tester", "金斯瑞环境登录失败", "金斯瑞",
+    long askId = askStore.insert(sid, "tester", "金斯瑞环境登录失败", "glm-5.3-flash", "金斯瑞",
             java.util.Arrays.asList("workorder", "env"));
-    askStore.updateUsage(askId, "glm-5.3-flash", 7, 1, 5230, 812);
+    askStore.updateUsage(askId, 7, 1, 5230, 812);
     Map<String, Object> row = askStore.get(askId);
     assertEquals("金斯瑞", row.get("customer"));
-    assertEquals("glm-5.3-flash", row.get("model"));
+    assertEquals("glm-5.3-flash", row.get("model"));   // model 列 M2.1 已有，insert 落值即可
     assertEquals(7, ((Number) row.get("ai_rounds")).intValue());
     assertEquals(1, ((Number) row.get("ai_failed")).intValue());
     assertEquals(5230L, ((Number) row.get("input_tokens")).longValue());
@@ -81,8 +82,8 @@ void insert带客户产品线并回填用量统计() {
 
 - [ ] **Step 3: 实现**
 
-- `TicketSchemaInitializer`：CREATE TABLE support_ask 语句补 6 列（新库直接带全列）；migrate() 按既有 probe-ALTER 先例逐列补：customer、model、ai_rounds、ai_failed、input_tokens、output_tokens；CREATE TABLE support_ask_product + 两个索引放新表段落，照 knowledge 表注释风格写中文说明（「M3 统计看板：提问命中产品线逐行落表，供 SQL GROUP BY 分布聚合」）
-- `SupportAskStore`：insert 改 5 参（customer 落列；products 判空后调 recordProducts——insert 内部直接落，askId 已由 KeyHolder 拿到）；新增 recordProducts / updateUsage 两个方法，JdbcTemplate 写法照本类既有 update()
+- `TicketSchemaInitializer`：CREATE TABLE support_ask 语句补 5 列（新库直接带全列，model 列已在 M2.1 DDL 中）；migrate() 按既有 probe-ALTER 先例逐列补：customer、ai_rounds、ai_failed、input_tokens、output_tokens；CREATE TABLE support_ask_product + 两个索引放新表段落，照 knowledge 表注释风格写中文说明（「M3 统计看板：提问命中产品线逐行落表，供 SQL GROUP BY 分布聚合」）
+- `SupportAskStore`：insert 扩为 6 参（model + customer 落列；products 判空后调 recordProducts——insert 内部直接落，askId 已由 KeyHolder 拿到；既有 4 参/3 参 overload 转发）；新增 recordProducts / updateUsage 两个方法，JdbcTemplate 写法照本类既有 update()
 
 - [ ] **Step 4: 跑测试确认通过**
 
@@ -102,9 +103,10 @@ void insert带客户产品线并回填用量统计() {
 - Test: `src/test/java/org/odyssey/service/SupportAgentLoopTest.java`（追加）、`src/test/java/org/odyssey/api/SupportControllerTest.java`（追加）
 
 **Interfaces:**
-- Consumes: Task 1 的 insert(5 参)/updateUsage/recordProducts
-- Produces: `SupportAgentService.ask(String user, String userName, String credential, long sessionId, String question, List<Map<String,Object>> imageBlocks, String attachmentsManifest, String systemPrompt, String customer, List<String> products)`（旧 9 参签名保留为 overload，转发新签名传 null，既有测试不破）
-  - 统计落库口径：`ai_rounds` = 收到网关正常响应的请求次数（含收口轮/续写轮/去 thinking 重发轮）；`ai_failed` = chatRoundWithFallback 抛异常次数；`input_tokens`/`output_tokens` = 各轮 `resp.path("usage").path("input_tokens"/"output_tokens")` 累加；`model` = 首轮成功响应前现读 `globalConfigStore.get().getAiModel()`（提问时刻口径，中途换配置不影响本行）
+- Consumes: Task 1 的 insert(6 参)/updateUsage/recordProducts；M2.1 现状：`SupportAgentService.ask` 已落 per-ask 模型（`SupportAgentService.java:222` `askStore.insert(sessionId, user, question, actualModel)`，模型来自 aiModelOptions 切换逻辑，勿再自取）、SupportController.ask 已有 `boundCustomer`（会话绑定客户，`:417` 优先于 extractCustomer）
+- Produces: `SupportAgentService.ask(...)` 增 customer/products 两参（在既有最新签名上扩展；既有签名保留 overload 转发传 null，既有测试不破）
+  - 统计落库口径：`ai_rounds` = 收到网关正常响应的请求次数（含收口轮/续写轮/去 thinking 重发轮）；`ai_failed` = chatRoundWithFallback 抛异常次数；`input_tokens`/`output_tokens` = 各轮 `resp.path("usage").path("input_tokens"/"output_tokens")` 累加；model 已由 insert 落库，本任务不重复处理
+  - customer 落库口径：`boundCustomer`（会话绑定客户）优先，回退 `extractCustomer(question)`——与提示词组装同一口径
 
 - [ ] **Step 1: 写失败测试**
 
@@ -146,13 +148,13 @@ void 网关异常计failed轮() throws Exception {
 
 - [ ] **Step 3: 实现**
 
-- `SupportController.ask`（~278）：已有 `extractCustomer(question)` / `extractProducts(question)` 结果，将其透传 `agentService.ask(..., systemPrompt, customer, products)`
+- `SupportController.ask`（`:400` 附近，M2.1 后行号有移动，以 `boundCustomer` 所在 ask 方法为准）：已有 `customer`（boundCustomer 优先、extractCustomer 回退）与 `extractProducts(question)` 结果，将其透传 `agentService.ask(..., customer, products)`
 - `SupportAgentService`：
-  - ask 加 2 参（customer/products），insert 改调 Task 1 新签名；旧 9 参 overload 转发
-  - runLoop：开头 `int okRounds = 0; int failRounds = 0; long inTok = 0; long outTok = 0; String model = globalConfigStore.get().getAiModel();`
+  - ask 在既有最新签名上加 2 参（customer/products），insert 改调 Task 1 的 6 参签名（actualModel 照旧传入）；既有签名 overload 转发
+  - runLoop：开头 `int okRounds = 0; int failRounds = 0; long inTok = 0; long outTok = 0;`
   - while 内 `chatRoundWithFallback(...)` 成功返回后：`okRounds++; inTok += resp.path("usage").path("input_tokens").asLong(0); outTok += resp.path("usage").path("output_tokens").asLong(0);`
   - 外层 catch (Exception e) 进入处：`failRounds++`（异常路径与正常路径都要 updateUsage）
-  - 正常收口 update 之后、异常路径 update（~395）之后：`askStore.updateUsage(askId, model, okRounds, failRounds, inTok, outTok)`（两处都加，照既有 try/catch 兜底风格）
+  - 正常收口 update 之后、异常路径 update 之后：`askStore.updateUsage(askId, okRounds, failRounds, inTok, outTok)`（两处都加，照既有 try/catch 兜底风格）
 
 - [ ] **Step 4: 跑测试确认通过**
 
@@ -174,6 +176,7 @@ void 网关异常计failed轮() throws Exception {
 - Consumes: Task 1 表结构
 - Produces:
   - `static class Filter { Long from; Long to; String user; String customer; String product; }` + `static Filter of(...)`（照 TicketStatsStore.Filter.trimToNull 模式）；product 筛选 SQL 为 `EXISTS (SELECT 1 FROM support_ask_product p WHERE p.ask_id = a.id AND p.product = ?)`
+  - 按模型聚合直接用 M2.1 已有的 `support_ask.model` 列（`COALESCE(model,'未知')`）
   - `Map<String, Object> overview(Filter f, String granularity)`：granularity ∈ "day"/"week"（非法按 day）
   - 返回键（后续 Task 6 前端契约）：`totalAsks, okAsks, conclusionRate, resolvedCnt, unresolvedCnt, resolveRate, avgRounds, avgElapsedMs, aiRounds, aiFailed, aiCallSuccessRate, askUsers, activeUsers, trend: [{bucket, asks, okAsks}]`
   - 提问人数 `askUsers` = `COUNT(DISTINCT a.user)`；活跃用户 `activeUsers` = 区间内提问 ≥3 次的用户数（SQL：distinct user 中 HAVING COUNT(*) >= 3，口径注释写明，会话数由 transform.totalSessions 提供）
@@ -253,7 +256,8 @@ void 日周趋势分组与筛选() {
   - `GET /api/support/stats/distribution?...` → `byUser: [{name, n}], byCustomer: [{name, n}], byProduct: [{name, n}]`
   - `GET /api/support/stats/consumption?...` → `byUserToken: [{name, inputTokens, outputTokens, aiRounds}], byModel: [{model, inputTokens, outputTokens, aiRounds}]`
   - `GET /api/support/stats/options` → `users, customers, products`（三个 distinct 列表，供前端下拉）
-  - 转化口径：会话 = `chat_session cs WHERE cs.kind='support' AND EXISTS(SELECT 1 FROM chat_message m WHERE m.session_id = cs.id)`；时间筛选用 `cs.created_at`；转研发 = `cs.claimed_by IS NOT NULL OR cs.status IN ('escalated','claimed')`；转工单 = `cs.ticket_number IS NOT NULL`；两个比率 Java 算（分母 0 → null）
+  - 转化口径（**M2.1 新状态机 open→forwarded→resolved，owner 归属人模型**）：会话 = `chat_session cs WHERE cs.kind='support' AND EXISTS(SELECT 1 FROM chat_message m WHERE m.session_id = cs.id)`；时间筛选用 `cs.created_at`；转研发 = `cs.status='forwarded' OR (cs.status='resolved' AND cs.owner IS NOT NULL AND cs.owner != cs.created_by)`（在途转发 + 转发后解决的历史会话）；转工单 = `cs.ticket_number IS NOT NULL`；状态分布按新状态值 open/forwarded/resolved；两个比率 Java 算（分母 0 → null）
+  - 提问人展示名：分布/消耗返回可附带 UserNameStore 映射的显示名（M2.1 新增），非硬性——实现者读该 store 现有用法后决定
 
 - [ ] **Step 1: 写失败测试**
 
@@ -262,11 +266,11 @@ void 日周趋势分组与筛选() {
 ```java
 @Test
 void 转化口径只计非空支持会话() {
-    // 预置：3 个 support 会话（A 有消息+claimed_by；B 有消息+ticket_number；C 无消息）
+    // 预置：3 个 support 会话（A 有消息+status='forwarded'；B 有消息+ticket_number；C 无消息）
     // 另 1 个 qa 会话有消息（不得计入）
     Map<String, Object> r = store.transform(Filter.of(null, null, null, null, null));
     assertEquals(2L, r.get("totalSessions"));      // 空会话与 qa 会话都不进分母
-    assertEquals(1L, r.get("escalatedSessions"));
+    assertEquals(1L, r.get("escalatedSessions"));  // A：status='forwarded' 即转研发
     assertEquals(1L, r.get("ticketSessions"));
     assertEquals(0.5, (Double) r.get("escalateRate"), 1e-9);
 }
@@ -377,7 +381,7 @@ void AI未配置抛出可读异常() {
 - Create: `src/main/resources/static/support-dashboard.html`
 - Create: `src/main/resources/static/js/support-dashboard.js`
 - Modify: `src/main/resources/static/css/style.css`（追加段落 `/* ---------- 支持看板（support-dashboard） ---------- */`，照 ：919 工单看板段落风格）
-- Modify: `src/main/resources/static/js/common.js`（DEFAULT_MENUS :62-83 加 `{ key: 'support-dashboard', label: '支持看板', url: '/support-dashboard.html' }` 置于「智能支持」之后；:87 `MENU_VERSION` 8→9；:246 ICONS 加 `'support-dashboard'` 图标行）
+- Modify: `src/main/resources/static/js/common.js`（DEFAULT_MENUS 加 `{ key: 'support-dashboard', label: '支持看板', url: '/support-dashboard.html' }` 置于「智能支持」之后；`MENU_VERSION` 9→10（M2.1 已把 9 用于项目组设置）；ICONS 加 `'support-dashboard'` 图标行；v9→v10 迁移归位逻辑照 M2.1 的 v8→v9「项目组设置」归位写法）
 - Test: 无自动化（静态页无测试设施；以 Step 3 浏览器人工冒烟替代，入口清单在 Step 写明）
 
 **Interfaces:**
