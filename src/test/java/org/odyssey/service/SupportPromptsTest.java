@@ -80,6 +80,19 @@ class SupportPromptsTest {
 
     @Test
     @Order(2)
+    void 注入前端代码定位速查附录() {
+        // FRONTEND-REPOWIKI.md 随 jar 打包（pom.xml resources），systemPrompt 固定注入其附录章节
+        String p = supportPrompts.systemPrompt(null, null);
+
+        assertTrue(p.contains("【前端代码定位速查】"), "应含前端速查段标题");
+        assertTrue(p.contains("AI 代码定位速查"), "应含附录章节标题");
+        assertTrue(p.contains("md-render-form"), "速查表应覆盖 qms 动态表单热区");
+        assertTrue(p.contains("结构速记"), "应含结构速记小节");
+        assertFalse(p.contains("速查表过长已截断"), "附录约 45 行，未超 120 行上限不应截断");
+    }
+
+    @Test
+    @Order(3)
     void env套路按客户名注入含客户段标题() {
         playbookStore.upsert("env", "宜昌人福", "宜昌人福环境排查：先查中间件日志，再核对数据库连接串。", "tester");
 
@@ -94,7 +107,7 @@ class SupportPromptsTest {
     }
 
     @Test
-    @Order(3)
+    @Order(4)
     void product与global套路注入对应段() {
         playbookStore.upsert("product", "vp_controller", "vp_controller 排查套路：先看构建日志关键字段。", "tester");
         playbookStore.upsert("global", null, "通用套路：任何问题先复现再定位。", "tester");
@@ -112,7 +125,7 @@ class SupportPromptsTest {
     }
 
     @Test
-    @Order(4)
+    @Order(5)
     void 单条套路超过512字被截断() {
         // 造 600 字内容，末尾放专属标记，截断生效时标记不应出现在提示词里
         StringBuilder sb = new StringBuilder();
@@ -128,7 +141,7 @@ class SupportPromptsTest {
     }
 
     @Test
-    @Order(5)
+    @Order(6)
     void POST校验失败抛IllegalArgumentException转400() {
         MockHttpServletRequest request = new MockHttpServletRequest();
 

@@ -94,11 +94,13 @@
             <resource>
                 <directory>src/main/resources</directory>
             </resource>
-            <!-- 项目根目录的 REPOWIKI.md（MDZY 平台架构文档）打进 jar，预修复单两遍式定位从 classpath 读取 -->
+            <!-- 项目根目录的 REPOWIKI.md（MDZY 平台架构文档）打进 jar，预修复单两遍式定位从 classpath 读取；
+                 FRONTEND-REPOWIKI.md（QDT 前端 monorepo 架构文档）同口径打包，智能支持注入附录速查表 -->
             <resource>
                 <directory>${project.basedir}</directory>
                 <includes>
                     <include>REPOWIKI.md</include>
+                    <include>FRONTEND-REPOWIKI.md</include>
                 </includes>
             </resource>
         </resources>

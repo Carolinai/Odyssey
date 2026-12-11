@@ -19,6 +19,13 @@ public class SupportPrompts {
     /** 单条套路注入的最大长度（超出截断，防止提示词被单条手册撑爆） */
     private static final int MAX_CLAUSE_LENGTH = 512;
 
+    /** 前端架构文档 classpath 资源（随 jar 打包，见 pom.xml resources）；缺失则跳过速查注入 */
+    private static final String FRONTEND_WIKI_RESOURCE = "/FRONTEND-REPOWIKI.md";
+    /** 文档内「AI 代码定位速查」附录标题——注入只截取该章节，不整篇进提示词 */
+    private static final String FRONTEND_NAV_HEADING = "## 附录：AI 代码定位速查";
+    /** 附录速查注入的最大行数（现约 45 行，留余量防文档增长撑爆提示词） */
+    private static final int FRONTEND_NAV_MAX_LINES = 120;
+
     /** 基座条款（全文写死，一字不差）：所有排查对话共用的行为约束 */
     private static final String BASE_CLAUSES =
             "【角色】质量部门智能支持助手，面向运维/实施/研发排查问题。\n"
@@ -52,6 +59,13 @@ public class SupportPrompts {
     public String systemPrompt(String customer, List<String> products) {
         StringBuilder sb = new StringBuilder();
         sb.append(BASE_CLAUSES);
+
+        // 前端代码定位速查：每次提问注入 FRONTEND-REPOWIKI.md 的附录章节，
+        // 让 AI 前端排查先按「现象→首查位置」地图导航再搜代码（与预修复单 REPOWIKI 同口径，文档随 jar 打包）
+        String frontendNav = frontendNavClauses();
+        if (!frontendNav.isEmpty()) {
+            sb.append("\n\n【前端代码定位速查】\n").append(frontendNav);
+        }
 
         // 套路注入：env（scopeKey=客户名命中）→ product（products 列表命中）→ global，各截 512 字
         // customer/products 为空或全空白时直接不查对应段（防止误取全部行）
@@ -107,6 +121,49 @@ public class SupportPrompts {
         }
         // 多条命中按分节拼排，保持可读
         return String.join("\n\n", parts);
+    }
+
+    /**
+     * 读取内置前端架构文档（FRONTEND-REPOWIKI.md，classpath 随 jar 打包），截取
+     * 「附录：AI 代码定位速查」章节供注入系统提示词，AI 前端排查先按地图导航再搜代码。
+     * 资源缺失/无该章节/读取失败均返回空串（不注入，不阻断提问）。
+     */
+    private String frontendNavClauses() {
+        try (java.io.InputStream in = SupportPrompts.class.getResourceAsStream(FRONTEND_WIKI_RESOURCE)) {
+            if (in == null) {
+                return "";
+            }
+            // 兼容 Java 8 编译级别：不用 InputStream.readAllBytes（Java 9+），手工循环读完
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                bos.write(buf, 0, n);
+            }
+            String wiki = new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+            int idx = wiki.indexOf(FRONTEND_NAV_HEADING);
+            if (idx < 0) {
+                return "";
+            }
+            return truncateLines(wiki.substring(idx), FRONTEND_NAV_MAX_LINES);
+        } catch (java.io.IOException e) {
+            // 文档读取失败不阻断排查，返回空串即无该段
+            return "";
+        }
+    }
+
+    /** 按行数截断：超出 maxLines 的行丢弃，结尾标注截断提示 */
+    private static String truncateLines(String text, int maxLines) {
+        String[] lines = text.split("\n", -1);
+        if (lines.length <= maxLines) {
+            return text;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < maxLines; i++) {
+            sb.append(lines[i]).append('\n');
+        }
+        sb.append("（前端速查表过长已截断，完整文档见 FRONTEND-REPOWIKI.md）");
+        return sb.toString();
     }
 
     /** 单条套路截断到 512 字 */
