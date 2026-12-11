@@ -29,14 +29,18 @@ public class AuthService {
 
     /**
      * 登录成功后创建会话，返回令牌；调用方负责把令牌写进 Cookie。
-     * 同时 upsert 账号→姓名映射（fullName 来自 Jenkins authenticate 的 displayName，
-     * 空/全空白时跳过——保留旧映射，映射缺失处由展示点回显账号兜底）。
+     * credential 允许 null（用户体系 Task 2 起：本地通道登录无 Jenkins 凭据，
+     * 会话存 null，Jenkins 调用点的降级口径见计划 Global Constraints）；
+     * jenkinsBound 标记会话账号是否 Jenkins 绑定（jenkins 通道恒 true，
+     * 本地通道取 odyssey_user.jenkins_bound），随会话持久化，T3 权限下发用。
+     * 同时 upsert 账号→姓名映射（fullName 来自 Jenkins authenticate 的 displayName
+     * 或本地账号 name，空/全空白时跳过——保留旧映射，映射缺失处由展示点回显账号兜底）。
      */
-    public String create(String user, String userName, String credential) {
+    public String create(String user, String userName, String credential, boolean jenkinsBound) {
         if (userName != null && !userName.trim().isEmpty()) {
             userNameStore.upsert(user, userName.trim());
         }
-        return store.create(user, userName, credential);
+        return store.create(user, userName, credential, jenkinsBound);
     }
 
     /** 从请求 Cookie 解析当前登录会话；未登录返回 null */
@@ -51,7 +55,8 @@ public class AuthService {
                 if (info == null) {
                     return null;
                 }
-                return new AuthSession(info.getUser(), info.getUserName(), info.getCredential());
+                return new AuthSession(info.getUser(), info.getUserName(),
+                        info.getCredential(), info.isJenkinsBound());
             }
         }
         return null;
@@ -86,16 +91,21 @@ public class AuthService {
         }
     }
 
-    /** 登录态快照 */
+    /**
+     * 登录态快照。credential 可为 null（本地通道会话，无 Jenkins 凭据）；
+     * jenkinsBound 标记账号是否 Jenkins 绑定（T3 权限下发/hasJenkins 判断用）。
+     */
     public static class AuthSession {
         private final String user;
         private final String userName;
         private final String credential;
+        private final boolean jenkinsBound;
 
-        public AuthSession(String user, String userName, String credential) {
+        public AuthSession(String user, String userName, String credential, boolean jenkinsBound) {
             this.user = user;
             this.userName = userName;
             this.credential = credential;
+            this.jenkinsBound = jenkinsBound;
         }
 
         public String getUser() {
@@ -108,6 +118,10 @@ public class AuthService {
 
         public String getCredential() {
             return credential;
+        }
+
+        public boolean isJenkinsBound() {
+            return jenkinsBound;
         }
     }
 }

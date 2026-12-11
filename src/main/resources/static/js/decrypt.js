@@ -35,3 +35,6 @@ document.getElementById('copy-btn').addEventListener('click', () => {
     }
     copyText(plainOutput.value);
 });
+
+// 页面权限门卫（用户体系 Task 6）：无权限时整页换为无权限底图（本页无初始数据加载）
+guardPage();

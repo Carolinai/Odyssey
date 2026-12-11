@@ -44,6 +44,22 @@ const linkTicketBtn = document.getElementById('support-link-ticket');
 const forwardBackBtn = document.getElementById('support-forward-back');
 const headErrorEl = document.getElementById('support-head-error');
 
+// 转派追踪抽屉 / 提问清单抽屉 / 转回确认浮层（三期 forward-trace Task 2，冒烟调整）
+const traceFab = document.getElementById('support-trace-fab');
+const tracePanel = document.getElementById('forward-trace-panel');
+const traceBody = document.getElementById('forward-trace-body');
+const traceCloseBtn = document.getElementById('trace-close');
+const questionsFab = document.getElementById('support-questions-fab');
+const questionsMask = document.getElementById('questions-mask');
+const questionsDrawer = document.getElementById('support-questions-drawer');
+const questionsListEl = document.getElementById('questions-list');
+const questionsCloseBtn = document.getElementById('questions-close');
+const forwardBackPop = document.getElementById('forward-back-pop');
+const forwardBackPopText = document.getElementById('forward-back-pop-text');
+const forwardBackCancelBtn = document.getElementById('forward-back-cancel');
+const forwardBackConfirmBtn = document.getElementById('forward-back-confirm');
+const forwardBackPopErrorEl = document.getElementById('forward-back-error');
+
 // 弹层：新建会话选客户 / 转派 / 附件预览 / 工单草稿
 const customerMask = document.getElementById('customer-mask');
 const customerQ = document.getElementById('customer-q');
@@ -118,6 +134,12 @@ let customerSelected = null;  // 客户弹层当前勾选的客户 {name, alias}
 let forwardData = { users: [], groups: [] }; // 转派弹层数据
 let forwardSelected = null;   // 转派弹层当前选中项 {type:'user'|'group', value, label}
 let forwardType = 'user';     // 转派弹层类型单选
+
+// 转派追踪与提问清单（三期 forward-trace Task 2）
+let curForwardLog = [];      // 当前会话转派链（messages 响应 forwardLog，时间正序）
+let scrollAnimId = null;     // 提问定位匀速滚动动画帧（再次点击/手动滚动时取消防叠加）
+let forwardBackBusy = false; // 转回请求进行中（浮层暂禁关闭，防丢失败提示）
+let traceCloseTimer = null;  // 转派面板收起过渡后的隐藏定时器（期间重开需取消）
 
 // ---------- 通用工具 ----------
 
@@ -358,6 +380,8 @@ async function switchSession(id) {
     if (streaming) cleanupStream(true);
     currentId = id;
     curLinkedTicket = null; // 关联工单快照随后由 loadMessages 按新会话刷新
+    curForwardLog = [];     // 转派链同步清空：防追踪条在 loadMessages 返回前用旧会话 log + 新会话 created_by 错渲染
+    closeQuestionsDrawer(); // 提问清单抽屉按会话现取，换会话先收起防清单串会话
     renderSessions();
     renderHeader();
     await loadMessages(id);
@@ -468,6 +492,11 @@ function renderHeader() {
     if (!s) {
         headEl.style.display = 'none';
         stateTipEl.style.display = 'none';
+        // 退出会话详情态：转派追踪按钮/面板一并隐藏、提问抽屉收起（防清单串会话）
+        traceFab.style.display = 'none';
+        closeTracePanel();
+        questionsFab.style.display = 'none';
+        closeQuestionsDrawer();
         updateComposer();
         return;
     }
@@ -530,8 +559,138 @@ function renderHeader() {
     linkTicketBtn.style.display = writable ? '' : 'none';
     // 头部内联错误（转回失败等）随重渲染清除：成功操作/轮询 diff 后自然消失
     headErrorEl.style.display = 'none';
+    // 转派追踪悬浮按钮（有转派链才显示）与提问清单悬浮按钮：仅会话详情态
+    renderForwardTrace();
+    questionsFab.style.display = 'flex';
     updateComposer();
 }
+
+/**
+ * 转派追踪（三期 forward-trace Task 2，样式升级改右侧抽屉 + 纵向时间线）：
+ * 每个节点一个色点，节点间用带箭头的竖向连线自上（最早）而下连接，文字在点右侧——
+ * 「创建人 <姓名> 发起 → 转给 <姓名> → 转给 项目组「xx」（优先接收人 <姓名>）→ 转回提交者」
+ * 逐节点展示并附时间。姓名/组名用后端旁注字段（fromName/toName/toGroupName），前端不自行映射；
+ * 转回段按「toUser=created_by 且无组」判定并橙色高亮。
+ * 姓名为用户可控数据，全程 textContent 拼装（XSS 防线）；
+ * 无记录不显示按钮；有记录时悬浮按钮可见，点击抽屉展开（由 openTracePanel 打开）。
+ */
+function renderForwardTrace() {
+    const s = currentSession();
+    traceBody.innerHTML = '';
+    if (!s || !curForwardLog.length) {
+        traceFab.style.display = 'none';
+        closeTracePanel();
+        return;
+    }
+    traceFab.style.display = 'flex';
+    const buildNode = (isBack, textStr, timeStr) => {
+        const node = document.createElement('div');
+        node.className = 'support-ft-node';
+        const rail = document.createElement('div');
+        rail.className = 'support-ft-rail';
+        const dot = document.createElement('span');
+        dot.className = 'support-ft-dot' + (isBack ? ' back' : '');
+        rail.appendChild(dot);
+        const body = document.createElement('div');
+        body.className = 'support-ft-node-body';
+        const text = document.createElement('span');
+        text.className = 'support-ft-text';
+        text.textContent = textStr;
+        body.appendChild(text);
+        if (timeStr) {
+            const time = document.createElement('span');
+            time.className = 'support-ft-time';
+            time.textContent = timeStr;
+            body.appendChild(time);
+        }
+        node.appendChild(rail);
+        node.appendChild(body);
+        return node;
+    };
+    // 首节点「创建人 发起」：姓名用前端姓名映射（与后端 displayName 同口径），
+    // 创建动作无独立时间戳，不显时间；链首 fromUser 仅作数据存在性兜底
+    const creatorName = displayName(s.created_by)
+        || (curForwardLog[0].fromName || curForwardLog[0].fromUser || '');
+    const nodes = [buildNode(false, '创建人 ' + creatorName + ' 发起', '')];
+    curForwardLog.forEach(row => {
+        const isBack = !row.toGroupName && row.toUser && s.created_by
+            && row.toUser === s.created_by;
+        let text;
+        if (isBack) {
+            text = '转回提交者' + (row.toName ? ' ' + row.toName : '');
+        } else if (row.toGroupName) {
+            text = '转给 项目组「' + row.toGroupName + '」'
+                + (row.toUser ? '（优先接收人 ' + (row.toName || '') + '）' : '');
+        } else if (row.toUser || row.toName) {
+            text = '转给 ' + (row.toName || row.toUser || '');
+        } else {
+            // 纯组转派记录（无 toUser）且组已删除（toGroupName 解析为 null）：兜底文案
+            text = '转给（原项目组已删除）';
+        }
+        nodes.push(buildNode(isBack, text, row.time ? fmtTime(row.time) : ''));
+    });
+    // 节点间竖向连线 + 底端箭头：挂在除末节点外的每个节点 rail 上（末节点不画）
+    nodes.forEach((node, i) => {
+        if (i < nodes.length - 1) {
+            const rail = node.querySelector('.support-ft-rail');
+            const link = document.createElement('div');
+            link.className = 'support-ft-link';
+            rail.appendChild(link);
+        }
+        traceBody.appendChild(node);
+    });
+}
+
+/**
+ * 共享遮罩同步（冒烟调整：两抽屉复用同一遮罩元素，转场不打断/不双重遮罩）：
+ * 任一抽屉开着即显示遮罩，全关即隐藏。
+ */
+function syncPopoverMask() {
+    questionsMask.style.display =
+        (questionsDrawer.classList.contains('open') || tracePanel.classList.contains('open'))
+            ? 'block' : 'none';
+}
+
+/** 统一收起全部悬浮层（抽屉 ×2 + 转回确认浮层）：Esc / 点外部遮罩共用入口 */
+function closePopovers() {
+    closeQuestionsDrawer();
+    closeTracePanel();
+    closeForwardBackPop();
+}
+
+/**
+ * 转派追踪抽屉显隐（样式升级：右侧滑入，与提问清单抽屉同形态）。
+ * 打开前先收另一抽屉（共享遮罩平滑切换不闪烁）；X / 点外部 / Esc / 再点按钮均可收起。
+ */
+function openTracePanel() {
+    if (traceCloseTimer) { clearTimeout(traceCloseTimer); traceCloseTimer = null; } // 取消未生效的收起隐藏
+    closeQuestionsDrawer(); // 连贯切换：已开的提问抽屉平滑滑出，遮罩保持不闪
+    traceBody.innerHTML = '';
+    renderForwardTrace(); // 打开瞬间现渲染（curForwardLog 即最新）
+    if (!curForwardLog.length) { syncPopoverMask(); return; } // 无转派链不展开
+    tracePanel.style.display = 'flex';
+    // 下一帧再加 open：让 transform 从初始态过渡（右侧滑入动效）
+    requestAnimationFrame(() => tracePanel.classList.add('open'));
+    tracePanel.setAttribute('aria-hidden', 'false');
+    syncPopoverMask();
+}
+function closeTracePanel() {
+    if (traceCloseTimer) { clearTimeout(traceCloseTimer); traceCloseTimer = null; }
+    const visible = tracePanel.classList.contains('open')
+        || (tracePanel.style.display && tracePanel.style.display !== 'none');
+    if (!visible) return;
+    tracePanel.classList.remove('open');
+    tracePanel.setAttribute('aria-hidden', 'true');
+    // 等收起过渡（0.25s）走完再隐藏，保留滑出动效；期间重新打开会被 open 取消
+    traceCloseTimer = setTimeout(() => { tracePanel.style.display = 'none'; traceCloseTimer = null; }, 250);
+    syncPopoverMask();
+}
+traceFab.addEventListener('click', () => {
+    if (tracePanel.classList.contains('open')) closeTracePanel();
+    else openTracePanel();
+});
+traceCloseBtn.addEventListener('click', closeTracePanel);
+// 点外部走共享遮罩统一入口（见 questionsMask 的 closePopovers 绑定）
 
 /**
  * 输入区只读态（优化单 10/11）：非归属人（原提问人只读）与 resolved 全员禁用输入区；
@@ -606,11 +765,13 @@ async function loadMessages(id, prefetched) {
             appendUserBubble(m);
         }
     });
-    // 会话级快照：绑定客户（优化轮 Task 6，存量会话 null）与关联工单（M2 Task 4）
+    // 会话级快照：绑定客户（优化轮 Task 6，存量会话 null）与关联工单（M2 Task 4）；
+    // 转派链（三期 forward-trace Task 2）随 messages 返回，刷新追踪条数据源
     if (id === currentId) {
         lastMsgCount = messages.length; // 轮询静默比对的基准
         curCustomerName = data.customerName || null;
         curLinkedTicket = data.linkedTicket || null;
+        curForwardLog = data.forwardLog || [];
         renderHeader();
     }
     scrollToBottom();
@@ -622,6 +783,8 @@ async function loadMessages(id, prefetched) {
 function appendUserBubble(m) {
     const bubble = document.createElement('div');
     bubble.className = 'support-bubble support-bubble-user';
+    // 消息 id 挂 dataset（三期 forward-trace Task 2）：提问清单滚动定位按 DOM 气泡取位
+    if (m.id != null) bubble.dataset.msgId = String(m.id);
     const roleEl = document.createElement('div');
     roleEl.className = 'support-role';
     // 消息所属人（优化单 1）：自己的标「我」，他人的显示姓名
@@ -799,6 +962,8 @@ function buildTraceBlock(lines) {
 }
 
 function scrollToBottom() {
+    // 匀速定位动画进行中不让位（终审加固）：流式跳底不与提问定位动画竞争滚动条
+    if (scrollAnimId) return;
     msgsEl.scrollTop = msgsEl.scrollHeight;
 }
 
@@ -1379,6 +1544,20 @@ document.querySelectorAll('input[name="forward-type"]').forEach(radio => {
 });
 forwardQ.addEventListener('input', renderForwardList);
 
+/**
+ * 转派/转回成功后的强制重渲染（三期 forward-trace Task 2，修 T1 缺陷：
+ * 成功后页面仍按旧归属渲染、可操作）。一次性做三件事：
+ * ① 重拉会话列表（status/owner 缓存刷新，触发 30s 轮询快照重建）；
+ * ② 立即重渲染头部/按钮可见性/输入区只读态——不等轮询，操作者转回后自己
+ *    当场变只读（提示条「当前由 xx 处理中」）；提交者侧下次进入自然为 owner 态；
+ * ③ 强制重拉消息：消息区与转派追踪条（forwardLog 随 messages 返回）同步新归属。
+ */
+async function refreshAfterForward() {
+    await loadSessions();
+    renderHeader();
+    await refreshCurrentMessages(true);
+}
+
 /** 确认转派：POST forward {targetUser} 或 {groupId}，成功后头部与列表自动刷新 */
 forwardConfirmBtn.addEventListener('click', async () => {
     if (!forwardSelected || !currentId) return;
@@ -1394,8 +1573,8 @@ forwardConfirmBtn.addEventListener('click', async () => {
         });
         forwardMask.style.display = 'none';
         toast('已转派给 ' + (data.ownerName || forwardSelected.name));
-        await loadSessions();
-        renderHeader();
+        // 强制重渲染（三期 forward-trace Task 2）：操作者立即变只读态，追踪条同步
+        await refreshAfterForward();
     } catch (e) {
         // 校验错误（如「不能转派给自己」/组无优先接收人）在弹层内红字内联显示
         forwardErrorEl.textContent = '转派失败：' + e.message;
@@ -1643,6 +1822,136 @@ document.addEventListener('keydown', e => {
     }
 });
 
+// ---------- 提问清单：右下角悬浮按钮 + 右侧抽屉 + 匀速滚动定位（三期 forward-trace Task 2） ----------
+
+/**
+ * 抽屉清单：从当前消息区 DOM 现取全部 user 气泡（含直播中新发出的），
+ * 渲染「序号 + 截断 40 字」条目，完整提问文字挂 title 悬停可见。
+ * 文字一律 textContent（提问为用户可控内容，XSS 防线）。
+ */
+function renderQuestionList() {
+    questionsListEl.innerHTML = '';
+    const bubbles = Array.from(msgsEl.querySelectorAll('.support-bubble-user'));
+    if (bubbles.length === 0) {
+        const tip = document.createElement('div');
+        tip.className = 'support-q-empty';
+        tip.textContent = '本会话暂无提问';
+        questionsListEl.appendChild(tip);
+        return bubbles;
+    }
+    bubbles.forEach((bubble, i) => {
+        const contentEl = bubble.querySelector('.support-content');
+        const plain = (contentEl ? contentEl.textContent : '').replace(/\s+/g, ' ').trim();
+        // 提问者姓名 + 提问时间（冒烟调整）：从气泡角色行提取——首文本节点=发送人
+        // （「我」或姓名），.support-msg-time=已格式化的北京时间
+        const roleEl = bubble.querySelector('.support-role');
+        const sender = roleEl && roleEl.firstChild ? roleEl.firstChild.textContent.trim() : '';
+        const timeEl = bubble.querySelector('.support-msg-time');
+        const timeText = timeEl ? timeEl.textContent : '';
+        const item = document.createElement('div');
+        item.className = 'support-q-item';
+        item.title = (sender ? sender + ' · ' : '') + (timeText ? timeText + ' · ' : '') + plain;
+        const meta = document.createElement('div');
+        meta.className = 'support-q-meta';
+        const idx = document.createElement('span');
+        idx.className = 'support-q-idx';
+        idx.textContent = (i + 1) + '.';
+        meta.appendChild(idx);
+        if (sender) {
+            const senderEl = document.createElement('span');
+            senderEl.className = 'support-q-sender';
+            senderEl.textContent = sender;
+            meta.appendChild(senderEl);
+        }
+        if (timeText) {
+            const time = document.createElement('span');
+            time.className = 'support-q-time';
+            time.textContent = timeText;
+            meta.appendChild(time);
+        }
+        item.appendChild(meta);
+        const text = document.createElement('span');
+        text.textContent = plain.length > 40 ? plain.substring(0, 40) + '…' : (plain || '（空）');
+        item.appendChild(text);
+        item.addEventListener('click', () => {
+            // 轮询等场景消息区已重建（气泡节点游离）：现重渲染清单再等用户点击
+            if (!bubble.isConnected) { renderQuestionList(); return; }
+            scrollToBubble(bubble);
+        });
+        questionsListEl.appendChild(item);
+    });
+    return bubbles;
+}
+
+/** 取消进行中的匀速滚动动画（再次点击条目/用户手动滚动/收起抽屉时调用） */
+function cancelScrollAnim() {
+    if (scrollAnimId) {
+        cancelAnimationFrame(scrollAnimId);
+        scrollAnimId = null;
+    }
+}
+
+/**
+ * 消息区滚动到指定气泡（冒烟调整）：requestAnimationFrame easeInQuad 缓动
+ * （t²线性加速，非 scrollTo 瞬跳），时长 = clamp(距离/速度, 400ms, 1000ms)，
+ * 速度 2px/ms（比初版整体更快）；滚动中再次点击其他条目先取消前一段动画防叠加，
+ * 用户手动滚动（滚轮/触摸）也让位。仅写 scrollTop，不改消息区 DOM，不破坏直播接回。
+ */
+function scrollToBubble(bubble) {
+    const msgsRect = msgsEl.getBoundingClientRect();
+    const r = bubble.getBoundingClientRect();
+    const target = msgsEl.scrollTop + (r.top - msgsRect.top);
+    cancelScrollAnim();
+    const start = msgsEl.scrollTop;
+    const dist = target - start;
+    if (Math.abs(dist) < 2) return; // 已在目标位
+    const duration = Math.min(1000, Math.max(400, Math.abs(dist) / 2));
+    const t0 = performance.now();
+    const step = now => {
+        const t = Math.min(1, (now - t0) / duration);
+        msgsEl.scrollTop = start + dist * t * t; // easeInQuad：起步慢、线性加速
+        scrollAnimId = t < 1 ? requestAnimationFrame(step) : null;
+    };
+    scrollAnimId = requestAnimationFrame(step);
+}
+
+/** 打开抽屉：现渲染清单（打开瞬间消息区 DOM 即最新），滑入 + 共享遮罩拦截点外部 */
+function openQuestionsDrawer() {
+    closeTracePanel(); // 连贯切换：已开的转派抽屉平滑滑出，共享遮罩保持不闪
+    renderQuestionList();
+    questionsDrawer.classList.add('open');
+    questionsDrawer.setAttribute('aria-hidden', 'false');
+    syncPopoverMask();
+}
+/** 收起抽屉：滑出 + 共享遮罩同步。不取消进行中的滚动动画（冒烟调整 bug 修复：
+ * 关抽屉不应打断定位——动画继续到目标位，只有再次点击条目/手动滚动才取消） */
+function closeQuestionsDrawer() {
+    if (!questionsDrawer.classList.contains('open')) return;
+    questionsDrawer.classList.remove('open');
+    questionsDrawer.setAttribute('aria-hidden', 'true');
+    syncPopoverMask();
+}
+
+questionsFab.addEventListener('click', () => {
+    if (questionsDrawer.classList.contains('open')) closeQuestionsDrawer();
+    else openQuestionsDrawer();
+});
+questionsCloseBtn.addEventListener('click', closeQuestionsDrawer);
+// 共享遮罩点外部：统一收起全部悬浮层（两抽屉 + 转回确认浮层）
+questionsMask.addEventListener('click', closePopovers);
+// Esc 统一收起（与点外部同行为；转回请求进行中浮层由 forwardBackBusy 守卫不关）
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && (questionsDrawer.classList.contains('open')
+            || tracePanel.classList.contains('open')
+            || forwardBackPop.style.display === 'block')) {
+        closePopovers();
+        e.stopPropagation();
+    }
+});
+// 用户手动滚动（滚轮/触摸）立即让位：取消动画，避免与用户抢滚动条
+msgsEl.addEventListener('wheel', cancelScrollAnim, { passive: true });
+msgsEl.addEventListener('touchstart', cancelScrollAnim, { passive: true });
+
 // ---------- 事件绑定与初始化 ----------
 
 // 发送按钮双语义：平时发送，流式期间变「停止」（优化单 12）
@@ -1675,34 +1984,80 @@ previewMask.addEventListener('click', e => { if (e.target === previewMask) previ
 forwardBtn.addEventListener('click', openForwardModal);
 
 /**
- * 「转回提交者」（冒烟五轮 1）：owner ≠ created_by 时的快捷转回——
- * POST forward {targetUser: created_by}（后端 forward 天然支持，仅挡自转派）。
- * 成功后 toast「已转回给 <创建人姓名>」并刷新列表/头部；失败在头部内联红字提示
- * （同第四轮口径，不用原生弹窗）。
+ * 「转回提交者」确认浮层（三期 forward-trace Task 2）：点击按钮 → 按钮位置弹小型
+ * 确认浮层（视觉对齐转派弹层，含取消/确认，不用原生 confirm），确认才
+ * POST forward {targetUser: created_by}（后端天然支持，仅挡自转派）。
+ * 点外部 / Esc / 取消均可收起；请求进行中暂禁关闭（失败红字还在浮层里，不能丢）。
  */
-forwardBackBtn.addEventListener('click', async () => {
+function openForwardBackPop() {
     const s = currentSession();
     if (!s || !s.created_by || s.created_by === currentUser) return;
-    forwardBackBtn.disabled = true;
-    headErrorEl.style.display = 'none';
+    forwardBackPopText.textContent = '确认把该会话转回给提交者 ' + displayName(s.created_by)
+        + '？转回后你将变为只读，由其继续处理。';
+    forwardBackPopErrorEl.style.display = 'none';
+    forwardBackConfirmBtn.disabled = false;
+    forwardBackPop.style.display = 'block';
+    // 定位：按钮正下方右对齐；放不下时翻到按钮上方，左右防溢出视口
+    const r = forwardBackBtn.getBoundingClientRect();
+    const pw = forwardBackPop.offsetWidth;
+    const ph = forwardBackPop.offsetHeight;
+    forwardBackPop.style.left = Math.max(8, Math.min(r.right - pw, window.innerWidth - pw - 8)) + 'px';
+    let top = r.bottom + 6;
+    if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - ph - 6);
+    forwardBackPop.style.top = top + 'px';
+    document.addEventListener('mousedown', forwardBackOutside);
+    document.addEventListener('keydown', forwardBackEsc);
+}
+function closeForwardBackPop() {
+    if (forwardBackBusy) return; // 转回请求进行中不关浮层：失败提示仍在里面
+    forwardBackPop.style.display = 'none';
+    document.removeEventListener('mousedown', forwardBackOutside);
+    document.removeEventListener('keydown', forwardBackEsc);
+}
+function forwardBackOutside(e) {
+    if (!forwardBackPop.contains(e.target) && !forwardBackBtn.contains(e.target)) {
+        closeForwardBackPop();
+    }
+}
+function forwardBackEsc(e) {
+    if (e.key === 'Escape') {
+        closeForwardBackPop();
+        e.stopPropagation();
+    }
+}
+
+forwardBackBtn.addEventListener('click', openForwardBackPop);
+forwardBackCancelBtn.addEventListener('click', closeForwardBackPop);
+
+forwardBackConfirmBtn.addEventListener('click', async () => {
+    const s = currentSession();
+    if (!s || !s.created_by || s.created_by === currentUser) { closeForwardBackPop(); return; }
+    forwardBackConfirmBtn.disabled = true;
+    forwardBackPopErrorEl.style.display = 'none';
+    forwardBackBusy = true;
     try {
         const data = await api('/api/support/sessions/' + currentId + '/forward', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ targetUser: s.created_by })
         });
+        forwardBackBusy = false;
+        closeForwardBackPop();
         toast('已转回给 ' + (data.ownerName || displayName(s.created_by)));
-        await loadSessions();
-        renderHeader();
+        // 强制重渲染（三期 forward-trace Task 2）：操作者当场变只读态，追踪条同步
+        await refreshAfterForward();
     } catch (e) {
-        headErrorEl.textContent = '转回失败：' + e.message;
-        headErrorEl.style.display = 'block';
-    } finally {
-        forwardBackBtn.disabled = false;
+        forwardBackBusy = false;
+        // 失败在浮层内红字内联显示（同转派弹层口径），浮层保持打开供重试/取消
+        forwardBackPopErrorEl.textContent = '转回失败：' + e.message;
+        forwardBackPopErrorEl.style.display = 'block';
+        forwardBackConfirmBtn.disabled = false;
     }
 });
 
 (async function init() {
+    // 页面权限门卫（用户体系 Task 6）：无权限不加载本页数据，整页换为无权限底图
+    if (!(await guardPage())) return;
     // 当前登录账号（消息所属人/只读态/转派候选排除自己都要用；失败不阻塞主流程）
     try {
         const me = await api('/api/auth/me');

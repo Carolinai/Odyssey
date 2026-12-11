@@ -6,6 +6,9 @@ import org.odyssey.service.TicketImageStore;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.sqlite.SQLiteConfig;
 import org.sqlite.SQLiteDataSource;
 
@@ -98,6 +101,25 @@ public class StoreConfig {
     @Bean
     public JdbcTemplate jdbcTemplate(DataSource dataSource) {
         return new JdbcTemplate(dataSource);
+    }
+
+    /**
+     * 事务管理器（用户体系 Task 5）：RoleStore 的「DELETE 全量替换 + 逐条 INSERT」
+     * 需要原子性（勾选保存中途失败不得清空角色权限），手工装配数据源故在此显式注册。
+     * JdbcTemplate 经 DataSourceUtils 取连接，事务进行中会自动复用绑定的同一连接。
+     */
+    @Bean
+    public PlatformTransactionManager transactionManager(DataSource dataSource) {
+        return new DataSourceTransactionManager(dataSource);
+    }
+
+    /**
+     * 编程式事务模板（用户体系 Task 5）：项目未启用 @EnableTransactionManagement，
+     * @Transactional 不生效；存储层统一用 TransactionTemplate 显式包事务（更稳）。
+     */
+    @Bean
+    public TransactionTemplate transactionTemplate(PlatformTransactionManager transactionManager) {
+        return new TransactionTemplate(transactionManager);
     }
 
     /** 启动时幂等建表（DDL 见 TicketSchemaInitializer） */

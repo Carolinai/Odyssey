@@ -475,6 +475,47 @@ public class TicketSchemaInitializer implements ApplicationRunner, org.springfra
             "CREATE TABLE IF NOT EXISTS user_name (" +
                     "user TEXT PRIMARY KEY," +
                     "name TEXT," +
-                    "updated_at INTEGER)"
+                    "updated_at INTEGER)",
+
+            // ========== 用户体系（三期 Task 1）==========
+            // 本地用户表：account 为主键；password_hash 为 BCrypt 哈希，NULL 表示
+            // 不可本地登录（Jenkins 同源账号，登录走 Jenkins 认证自动建号通道）；
+            // role_key 关联 role.role_key（逻辑外键）；jenkins_bound=1 表示 Jenkins
+            // 认证通道自动建号的账号；disabled=1 表示禁用（登录与权限一律拦截）
+            "CREATE TABLE IF NOT EXISTS odyssey_user (" +
+                    "account TEXT PRIMARY KEY," +
+                    "password_hash TEXT," +
+                    "name TEXT," +
+                    "role_key TEXT NOT NULL DEFAULT 'member'," +
+                    "jenkins_bound INTEGER DEFAULT 0," +
+                    "disabled INTEGER DEFAULT 0," +
+                    "created_at INTEGER)",
+
+            // 角色表：三内置角色（built_in=1）启动时初始化，业务自建角色 built_in=0 可删
+            "CREATE TABLE IF NOT EXISTS role (" +
+                    "role_key TEXT PRIMARY KEY," +
+                    "name TEXT," +
+                    "built_in INTEGER DEFAULT 0)",
+
+            // 角色 × 权限点（页面级 key，清单见 security/PermissionRegistry）：
+            // super_admin 的权限集恒为全部（代码写死），不落库不参与本表
+            "CREATE TABLE IF NOT EXISTS role_permission (" +
+                    "role_key TEXT," +
+                    "permission_key TEXT," +
+                    "PRIMARY KEY (role_key, permission_key))",
+
+            // ========== 转派追踪（三期 forward-trace Task 1）==========
+            // 转派链日志：每次成功转派一条（含转给个人、转给项目组、转回提交者）。
+            // from_user = 发起转派的当前归属人；to_user = 实际接管账号（组转派记优先接收人，
+            // 与 to_group_id 同时存）；to_group_id = 组转派的组 id（个人转派为 NULL）。
+            // 可见性口径：canRead = owner ∪ created_by ∪ 本表出现过的账号（转派链历史参与人）
+            "CREATE TABLE IF NOT EXISTS session_forward_log (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                    "session_id INTEGER NOT NULL," +
+                    "from_user TEXT NOT NULL," +
+                    "to_user TEXT," +
+                    "to_group_id INTEGER," +
+                    "created_at INTEGER)",
+            "CREATE INDEX IF NOT EXISTS idx_forward_log_session ON session_forward_log(session_id)"
     };
 }

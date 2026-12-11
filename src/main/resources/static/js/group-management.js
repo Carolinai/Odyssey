@@ -376,10 +376,14 @@ el('pg-member-mask').addEventListener('click', e => {
     if (e.target === el('pg-member-mask')) closeMembers();
 });
 
-loadList();
-// 姓名映射兜底（照 knowledge.js）：后端正常时列表已带 name/createdByName；
-// 此拉取覆盖映射缺失场景，到达后重刷列表让成员/创建人显示中文姓名
-api('/api/support/users/names').then(map => {
-    userNames = map || {};
+// 页面权限门卫（用户体系 Task 6）：无权限不加载本页数据，整页换为无权限底图
+(async () => {
+    if (!(await guardPage())) return;
     loadList();
-}).catch(() => { /* 拉取失败按账号回显 */ });
+    // 姓名映射兜底（照 knowledge.js）：后端正常时列表已带 name/createdByName；
+    // 此拉取覆盖映射缺失场景，到达后重刷列表让成员/创建人显示中文姓名
+    api('/api/support/users/names').then(map => {
+        userNames = map || {};
+        loadList();
+    }).catch(() => { /* 拉取失败按账号回显 */ });
+})();

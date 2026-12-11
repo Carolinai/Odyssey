@@ -25,6 +25,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -124,7 +125,7 @@ public class SupportAgentService implements AnswerBridge {
     private final GlobalConfigStore globalConfigStore;
     private final SupportEvidenceStore evidenceStore;
     private final ObjectMapper mapper = new ObjectMapper();
-    /** ask 循环线程池（2 daemon） */
+    /** ask 循环线程池（8 daemon；原 2 线程曾因池满排队不可见导致提问「分析中」假死 20 分钟，2026-12-10 扩容并补排队可见性） */
     private final ExecutorService pool;
     /** 同轮多工具并发执行线程池（4 daemon；工具均为只读查询，并发安全） */
     private final ExecutorService toolPool;
@@ -153,7 +154,7 @@ public class SupportAgentService implements AnswerBridge {
         this.auditService = auditService;
         this.globalConfigStore = globalConfigStore;
         this.evidenceStore = evidenceStore;
-        this.pool = Executors.newFixedThreadPool(2, r -> {
+        this.pool = Executors.newFixedThreadPool(8, r -> {
             Thread t = new Thread(r, "support-ask-" + threadSeq.incrementAndGet());
             t.setDaemon(true);
             return t;
@@ -245,6 +246,11 @@ public class SupportAgentService implements AnswerBridge {
         String prompt = systemPrompt == null || systemPrompt.trim().isEmpty()
                 ? SYSTEM_PROMPT : systemPrompt;
         String askAlert = extractionWatch.recordAsk(user);
+        // 排队可见性（2026-12-10 生产故障）：池满时新提问静默排队，用户侧永远「分析中」。
+        // 起跑前若队列已有积压，先发 status 事件告知排队中（前端 trace 行渲染，无需前端改动）
+        if (pool instanceof ThreadPoolExecutor && !((ThreadPoolExecutor) pool).getQueue().isEmpty()) {
+            sseHub.publish(String.valueOf(askId), "status", "其他分析正在排队，本提问等待空闲分析线程后自动开始");
+        }
         pool.execute(() -> runLoop(askId, user, userName, credential, sessionId,
                 question, imageBlocks, attachmentsManifest, askAlert, prompt, chosen));
         return askId;
@@ -271,6 +277,8 @@ public class SupportAgentService implements AnswerBridge {
         int failRounds = 0;
         long inTok = 0;
         long outTok = 0;
+        // 起跑可见性：与排队提示配对，用户能区分「排队中」与「已开始分析」
+        sseHub.publish(topic, "status", "分析线程已就绪，开始排查");
         // 续问注入（优化轮 Task 3）：该会话存在未过期（24h 内）的中断证据时，拼进首条
         // user 消息尾段供模型无感知续用（Q4）；读取失败按无缓存处理，不阻断提问
         String evidenceMd = latestEvidenceMd(sessionId);

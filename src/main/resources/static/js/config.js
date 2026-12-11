@@ -204,12 +204,16 @@ document.getElementById('ai-test').addEventListener('click', async () => {
     }
 });
 
-loadGlobalConfig().then(config => {
-    currentConfig = config || {};
-    renderRows(config.launchers);
-    renderMappingRows(config.gitlab_project_mapping);
-    document.getElementById('gitlab-base-url').value = config.gitlab_base_url || '';
-    document.getElementById('gitlab-api-token').value = config.gitlab_api_token || '';
-    document.getElementById('prepair-auto').checked = !!config.pre_repair_auto_enabled;
-    renderAiFields(config);
-});
+// 页面权限门卫（用户体系 Task 6）：无权限不加载本页数据，整页换为无权限底图
+(async () => {
+    if (!(await guardPage())) return;
+    loadGlobalConfig().then(config => {
+        currentConfig = config || {};
+        renderRows(config.launchers);
+        renderMappingRows(config.gitlab_project_mapping);
+        document.getElementById('gitlab-base-url').value = config.gitlab_base_url || '';
+        document.getElementById('gitlab-api-token').value = config.gitlab_api_token || '';
+        document.getElementById('prepair-auto').checked = !!config.pre_repair_auto_enabled;
+        renderAiFields(config);
+    });
+})();

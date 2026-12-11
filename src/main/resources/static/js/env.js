@@ -1043,7 +1043,11 @@ document.getElementById('delete-btn').addEventListener('click', async () => {
     }
 });
 
-init();
+// 页面权限门卫（用户体系 Task 6）：无权限不加载本页数据，整页换为无权限底图
+(async () => {
+    if (!(await guardPage())) return;
+    init();
+})();
 
 // 详情页左侧 tab：点击滚动定位 + 滚动时高亮当前区块
 (function initDetailNav() {

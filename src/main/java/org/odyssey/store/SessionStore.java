@@ -21,10 +21,12 @@ public class SessionStore {
 
     /** 一条登录会话 */
     public static class SessionInfo {
-        private String user;       // 账号
-        private String userName;   // 显示名（Jenkins fullName）
-        private String credential; // Jenkins 凭据（密码/API Token），供 JenkinsService 调用
-        private String loginTime;  // 登录时间
+        private String user;          // 账号
+        private String userName;      // 显示名（Jenkins fullName / 本地账号 name）
+        private String credential;    // Jenkins 凭据（密码/API Token），供 JenkinsService 调用；
+                                      // 本地通道登录的会话为 null（无 Jenkins 凭据，降级口径见计划 Global Constraints）
+        private boolean jenkinsBound; // 会话账号是否 Jenkins 绑定（jenkins 通道恒 true，本地通道取 odyssey_user.jenkins_bound）
+        private String loginTime;     // 登录时间
 
         public String getUser() {
             return user;
@@ -50,6 +52,14 @@ public class SessionStore {
             this.credential = credential;
         }
 
+        public boolean isJenkinsBound() {
+            return jenkinsBound;
+        }
+
+        public void setJenkinsBound(boolean jenkinsBound) {
+            this.jenkinsBound = jenkinsBound;
+        }
+
         public String getLoginTime() {
             return loginTime;
         }
@@ -68,8 +78,16 @@ public class SessionStore {
         this.file = dataRoot.resolve("sessions.json");
     }
 
-    /** 创建会话，返回随机令牌 */
+    /** 创建 Jenkins 通道会话（jenkinsBound=true）的便捷重载：既有调用点与测试沿用 */
     public synchronized String create(String user, String userName, String credential) {
+        return create(user, userName, credential, true);
+    }
+
+    /**
+     * 创建会话，返回随机令牌。credential 允许 null（本地通道登录无 Jenkins 凭据），
+     * JSON 序列化为 null 字段、读取按 null 还原，均不影响存储与登录态解析。
+     */
+    public synchronized String create(String user, String userName, String credential, boolean jenkinsBound) {
         if (sessions == null) {
             load();
         }
@@ -78,6 +96,7 @@ public class SessionStore {
         info.setUser(user);
         info.setUserName(userName);
         info.setCredential(credential);
+        info.setJenkinsBound(jenkinsBound);
         info.setLoginTime(java.time.LocalDateTime.now()
                 .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
         sessions.put(token, info);

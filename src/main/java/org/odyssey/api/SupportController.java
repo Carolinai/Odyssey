@@ -31,6 +31,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -58,7 +59,8 @@ import java.util.regex.Pattern;
  *   仅当前归属人 owner；非归属人的原创建人返回 400「当前由 xx 处理中」（创建人本就知道会话
  *   存在，无泄露面）；其余一律 404 防泄露。
  * - 读操作（messages/events/sessions 可见性）= owner + created_by（原提问人只读）+
- *   status='resolved' 后任何登录用户；其余 404 防泄露。
+ *   转派链历史参与人（session_forward_log 出现过的账号，三期 forward-trace Task 1：
+ *   转回后原归属人仍可读）+ status='resolved' 后任何登录用户；其余 404 防泄露。
  * 状态机：open →(归属人转派)→ forwarded →(归属人标记解决)→ resolved（终态：不可再转派/
  * 提问/标注/作答/传附件，优化单 10「结束后所有人都只能查看」）。
  * 端点全景：
@@ -137,6 +139,8 @@ public class SupportController {
     private final ProjectGroupStore projectGroupStore;
     private final GlobalConfigStore globalConfigStore;
     private final UserNameStore userNameStore;
+    /** 编程式事务模板（StoreConfig 装配）：forward 三写原子封装（照 RoleStore 模式） */
+    private final TransactionTemplate transactionTemplate;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public SupportController(ChatStore chatStore, SupportAskStore askStore,
@@ -149,7 +153,8 @@ public class SupportController {
                              SupportKnowledgeService knowledgeService,
                              ProjectGroupStore projectGroupStore,
                              GlobalConfigStore globalConfigStore,
-                             UserNameStore userNameStore) {
+                             UserNameStore userNameStore,
+                             TransactionTemplate transactionTemplate) {
         this.chatStore = chatStore;
         this.askStore = askStore;
         this.attachmentService = attachmentService;
@@ -166,10 +171,12 @@ public class SupportController {
         this.projectGroupStore = projectGroupStore;
         this.globalConfigStore = globalConfigStore;
         this.userNameStore = userNameStore;
+        this.transactionTemplate = transactionTemplate;
     }
 
     /**
-     * 会话列表（owner=me 或 created_by=me，kind=support）。
+     * 会话列表（owner=me 或 created_by=me，或本人出现在转派链 session_forward_log 中，
+     * kind=support）。
      * 姓名映射旁注（优化轮 Task 5）：owner/created_by 旁附 ownerName/createdByName，
      * 映射缺失回显账号兜底。
      */
@@ -320,6 +327,8 @@ public class SupportController {
         result.put("customerName", session.get("customer_name"));
         // 会话级回填关联工单快照（M2 Task 4）：未关联或工单已删为 null
         result.put("linkedTicket", linkedTicket(session));
+        // 转派链时间线（三期 forward-trace Task 1）：姓名/组名旁注，无转派历史为空数组
+        result.put("forwardLog", forwardLogView(id));
         return result;
     }
 
@@ -673,8 +682,20 @@ public class SupportController {
             groupId = gid;
             chatStore.setGroupId(id, groupId);
         }
-        chatStore.setOwner(id, owner);
-        chatStore.setStatus(id, "forwarded");
+        // lambda 捕获收敛（校验分支中 owner/groupId 被重赋值，非有效最终变量）：
+        // 校验全部通过后取 final 快照再进事务 lambda（照 lookup 的修法）
+        final String fwdOwner = owner;
+        final Long fwdGroupId = groupId;
+        // 归属/状态/转派链日志三写原子化（终审收尾加固，照 RoleStore 的 TransactionTemplate
+        // 模式，项目未启用 @EnableTransactionManagement 故用编程式事务）：中途失败整体回滚，
+        // 防止中断时原归属人已失去 owner 却未入转派链、静默失去可见性（恰为本轮修复的缺陷形态）
+        transactionTemplate.executeWithoutResult(tx -> {
+            chatStore.setOwner(id, fwdOwner);
+            chatStore.setStatus(id, "forwarded");
+            // 转派链日志（三期 forward-trace Task 1）：每次成功转派落一条——组转派 to_user 记
+            // 实际接管账号（优先接收人）且 to_group_id 同时存，二者都不缺；个人/转回只记 to_user
+            chatStore.addForwardLog(id, user, fwdOwner, fwdGroupId);
+        });
         auditService.record(user, authService.currentUserName(request),
                 "智能支持", AuditService.EVENT_UPDATE, "#" + id, "支持会话",
                 groupId == null
@@ -905,6 +926,39 @@ public class SupportController {
         return out;
     }
 
+    /**
+     * 转派链时间线视图（三期 forward-trace Task 1）：forwardLog 逐条组装为
+     * {fromUser, fromName, toUser, toName, toGroupName, time}——账号旁注中文姓名
+     * （UserNameStore 映射缺失回显账号兜底）；组名经 ProjectGroupStore 解析
+     * （组已删除时 toGroupName 为 null）；to_user 为空（纯组转派记录）时
+     * toUser=null、toName 兜底组名。时间正序，无转派历史返回空数组。
+     */
+    private List<Map<String, Object>> forwardLogView(long sessionId) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> row : chatStore.forwardLog(sessionId)) {
+            String fromUser = String.valueOf(row.get("from_user"));
+            Object toRaw = row.get("to_user");
+            String toUser = toRaw == null ? null : String.valueOf(toRaw);
+            Object gidRaw = row.get("to_group_id");
+            Long groupId = gidRaw instanceof Number ? ((Number) gidRaw).longValue() : null;
+            String groupName = null;
+            if (groupId != null) {
+                Map<String, Object> group = projectGroupStore.getGroup(groupId);
+                groupName = group == null ? null : String.valueOf(group.get("name"));
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("fromUser", fromUser);
+            item.put("fromName", displayName(fromUser));
+            item.put("toUser", toUser);
+            // to_user 为空（纯组转派记录）时 toName 兜底组名；组也解析不到则为 null
+            item.put("toName", toUser != null ? displayName(toUser) : groupName);
+            item.put("toGroupName", groupName);
+            item.put("time", row.get("created_at"));
+            out.add(item);
+        }
+        return out;
+    }
+
     /** 取会话行，不存在 404（不泄露他人会话的存在性） */
     private Map<String, Object> requireSession(long id) {
         Map<String, Object> session = chatStore.findSession(id);
@@ -915,13 +969,21 @@ public class SupportController {
     }
 
     /**
-     * 读可见判定（优化轮）：归属人（owner）或原提问人（created_by）可见；
-     * resolved 后任何登录用户可见（终态会话全员可查，沉淀知识供大家参考）。
+     * 读可见判定（优化轮 + 三期转派追踪扩展）：归属人（owner）或原提问人（created_by）
+     * 可见；resolved 后任何登录用户可见（终态会话全员可查，沉淀知识供大家参考）；
+     * 转派链历史参与人（session_forward_log 的 from_user/to_user 出现过，如转回提交者后
+     * 的原归属人）也可读——只读保留可见，会话不再从其列表消失。
+     * 性能：forwardParticipants 为带 idx_forward_log_session 索引的轻表单查，且命中
+     * owner/created_by/resolved 的多数请求不触发该查询，canRead 高频调用可接受。
      */
-    private static boolean canRead(Map<String, Object> session, String user) {
-        return String.valueOf(session.get("owner")).equals(user)
+    private boolean canRead(Map<String, Object> session, String user) {
+        if (String.valueOf(session.get("owner")).equals(user)
                 || String.valueOf(session.get("created_by")).equals(user)
-                || "resolved".equals(String.valueOf(session.get("status")));
+                || "resolved".equals(String.valueOf(session.get("status")))) {
+            return true;
+        }
+        return chatStore.forwardParticipants(((Number) session.get("id")).longValue())
+                .contains(user);
     }
 
     /**
@@ -940,6 +1002,8 @@ public class SupportController {
      * 会话存在且当前用户是归属人（全部写操作的统一口径），否则：
      * - 非归属人的原创建人 → 400「当前由 xx 处理中」（Q2：原提问人只读；创建人本就知道
      *   会话存在，无泄露面，故明示处理人便于联系）；
+     * - 转派链历史参与人（forward-trace Task 1，如转回提交者后的原归属人）→ 同样 400
+     *   「当前由 xx 处理中」（可读不可写；参与人本就知道会话存在，无泄露面）；
      * - 其余第三人 → 404（防泄露，不暴露会话与归属关系）。
      * 返回会话行供端点继续做状态机校验。
      */
@@ -951,6 +1015,10 @@ public class SupportController {
         }
         if (String.valueOf(session.get("created_by")).equals(user)) {
             throw new IllegalArgumentException("当前由 " + session.get("owner") + " 处理中，原提问人只读");
+        }
+        // 转派链历史参与人：可读不可写，400 明示当前处理人（非 owner/created_by 时才查轻表）
+        if (chatStore.forwardParticipants(id).contains(user)) {
+            throw new IllegalArgumentException("当前由 " + session.get("owner") + " 处理中");
         }
         throw new ResponseStatusException(HttpStatus.NOT_FOUND, "会话不存在");
     }

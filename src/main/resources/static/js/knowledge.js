@@ -222,10 +222,14 @@ el('kn-view-mask').addEventListener('click', e => {
     if (e.target === el('kn-view-mask')) el('kn-view-mask').style.display = 'none';
 });
 
-loadList();
-// 姓名映射兜底：后端正常时列表已带 createdByName；此拉取覆盖旧后端/映射缺失场景，
-// 到达后重刷一次列表让创建人显示中文姓名（冒烟反馈 2）
-api('/api/support/users/names').then(map => {
-    userNames = map || {};
+// 页面权限门卫（用户体系 Task 6）：无权限不加载本页数据，整页换为无权限底图
+(async () => {
+    if (!(await guardPage())) return;
     loadList();
-}).catch(() => { /* 拉取失败按账号回显 */ });
+    // 姓名映射兜底：后端正常时列表已带 createdByName；此拉取覆盖旧后端/映射缺失场景，
+    // 到达后重刷一次列表让创建人显示中文姓名（冒烟反馈 2）
+    api('/api/support/users/names').then(map => {
+        userNames = map || {};
+        loadList();
+    }).catch(() => { /* 拉取失败按账号回显 */ });
+})();

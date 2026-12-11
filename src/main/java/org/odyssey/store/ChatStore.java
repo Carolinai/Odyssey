@@ -58,14 +58,20 @@ public class ChatStore {
     /**
      * 某用户指定类型（kind）的会话列表（新更新的在前）。
      * 优化轮单归属人模型：本人是归属人（owner = 本人）或本人是原提问人（created_by = 本人）
-     * 的会话都出现在列表中；列表级透出 status/created_by/owner/group_id，
+     * 的会话都出现在列表中；三期转派追踪（forward-trace Task 1）扩展可见性：
+     * 本人出现在 session_forward_log 转派链中（from_user/to_user 任一命中，如前任归属人
+     * 转回提交者后）的会话也可见——用 EXISTS 子查询走 idx_forward_log_session 索引，
+     * 避免全量读出后内存合并；列表级透出 status/created_by/owner/group_id，
      * 供前端渲染状态徽标与「当前由 xx 处理中」提示。
      */
     public List<Map<String, Object>> listSessions(String user, String kind) {
-        return jdbc.queryForList("SELECT id, title, created_at, updated_at,"
-                        + " status, created_by, owner, group_id"
-                        + " FROM chat_session WHERE (created_by = ? OR owner = ?) AND kind = ?"
-                        + " ORDER BY updated_at DESC, id DESC", user, user, kind);
+        return jdbc.queryForList("SELECT s.id, s.title, s.created_at, s.updated_at,"
+                        + " s.status, s.created_by, s.owner, s.group_id"
+                        + " FROM chat_session s WHERE s.kind = ?"
+                        + " AND (s.created_by = ? OR s.owner = ?"
+                        + " OR EXISTS (SELECT 1 FROM session_forward_log f"
+                        + "   WHERE f.session_id = s.id AND (f.from_user = ? OR f.to_user = ?)))"
+                        + " ORDER BY s.updated_at DESC, s.id DESC", kind, user, user, user, user);
     }
 
     /**
@@ -120,10 +126,46 @@ public class ChatStore {
                 System.currentTimeMillis(), id);
     }
 
-    /** 删除会话并级联删除消息 */
+    /** 删除会话并级联删除消息与转派链日志 */
     public void deleteSession(long id) {
         jdbc.update("DELETE FROM chat_message WHERE session_id = ?", id);
+        jdbc.update("DELETE FROM session_forward_log WHERE session_id = ?", id);
         jdbc.update("DELETE FROM chat_session WHERE id = ?", id);
+    }
+
+    // ------------------------------------------------------------------
+    // 转派链日志（三期 forward-trace Task 1）：每次成功转派一条，
+    // 支撑转派追踪时间线展示与「历史参与人可读不可写」可见性口径
+    // ------------------------------------------------------------------
+
+    /**
+     * 追加一条转派链日志：fromUser 发起人（转派时的当前归属人）；
+     * toUser 与 toGroupId 二填一——个人/转回转派只填 toUser（组转派二者都填：
+     * toUser 记实际接管账号即优先接收人，toGroupId 记组 id）。
+     */
+    public void addForwardLog(long sessionId, String fromUser, String toUser, Long toGroupId) {
+        jdbc.update("INSERT INTO session_forward_log"
+                        + "(session_id, from_user, to_user, to_group_id, created_at)"
+                        + " VALUES (?, ?, ?, ?, ?)",
+                sessionId, fromUser, toUser, toGroupId, System.currentTimeMillis());
+    }
+
+    /** 某会话的转派链日志（时间正序，同毫秒按 id 稳定排序） */
+    public List<Map<String, Object>> forwardLog(long sessionId) {
+        return jdbc.queryForList("SELECT id, session_id, from_user, to_user, to_group_id, created_at"
+                + " FROM session_forward_log WHERE session_id = ? ORDER BY created_at, id", sessionId);
+    }
+
+    /**
+     * 某会话转派链的历史参与人账号集（from_user + to_user 合并去重）：
+     * canRead / listSessions 可见性扩展与 requireWriteSession 的「历史参与人 400」判定数据源。
+     */
+    public List<String> forwardParticipants(long sessionId) {
+        return jdbc.queryForList("SELECT DISTINCT account FROM ("
+                        + "SELECT from_user AS account FROM session_forward_log WHERE session_id = ?"
+                        + " UNION SELECT to_user FROM session_forward_log"
+                        + " WHERE session_id = ? AND to_user IS NOT NULL)",
+                String.class, sessionId, sessionId);
     }
 
     /** 会话内消息（时间正序）；refs_json/attachments_json 为原始 JSON 字符串，解析在服务/接口层；

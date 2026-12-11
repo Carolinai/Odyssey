@@ -299,10 +299,14 @@ document.getElementById('auto-sync-save').addEventListener('click', async () => 
     }
 });
 
-// 初始加载：定时同步开关读全局配置，经验提炼开关读个人配置 + 立即轮询
-loadGlobalConfig().then(renderAutoSync);
-api('/api/user-config').then(cfg => {
-    insightAuto.checked = cfg.insight_auto_enabled === true;
-});
-refreshPendingHint();
-refresh();
+// 页面权限门卫（用户体系 Task 6）：无权限不加载本页数据，整页换为无权限底图
+(async () => {
+    if (!(await guardPage())) return;
+    // 初始加载：定时同步开关读全局配置，经验提炼开关读个人配置 + 立即轮询
+    loadGlobalConfig().then(renderAutoSync);
+    api('/api/user-config').then(cfg => {
+        insightAuto.checked = cfg.insight_auto_enabled === true;
+    });
+    refreshPendingHint();
+    refresh();
+})();

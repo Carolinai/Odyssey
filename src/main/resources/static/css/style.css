@@ -3,7 +3,7 @@
 
 /* 全站左侧菜单布局：sidebar 固定在左侧，内容区在右。
    侧栏宽度用变量维护，底部悬浮操作栏的 left 同步引用，收起时不覆盖菜单区 */
-body { --sidebar-w: 168px; }
+body { --sidebar-w: 180px; } /* 加宽以容纳「缩进+图标+菜单文字+红点气泡」完整并存，文字不被截断 */
 body.sidebar-collapsed { --sidebar-w: 50px; }
 .layout { display: flex; min-height: 100vh; }
 .sidebar {
@@ -17,11 +17,39 @@ body.sidebar-collapsed { --sidebar-w: 50px; }
     top: 0;
     height: 100vh;
     transition: flex-basis 0.15s ease;
-    overflow-y: auto;   /* 菜单过多时侧栏整体滚动（此前 hidden 会挤压缩起） */
-    overflow-x: hidden;
+    overflow: hidden;   /* 侧栏本身不滚动：滚动只发生在中部菜单区，底部按钮/用户卡片固定 */
 }
 /* 菜单项保持自然高度不被压缩（flex column 默认 shrink 会把项挤扁） */
 .sidebar > * { flex-shrink: 0; }
+/* 中部菜单滚动区：菜单展开过多时仅此区域滚动。
+   原生滚动条整体隐藏（不占菜单宽度），改用自定义悬浮滑块（side-nav-thumb），
+   鼠标悬停在本区域时才显示——不依赖浏览器滚动条样式特性，各浏览器表现一致 */
+.side-nav {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    position: relative; /* 滑块定位锚点 */
+    scrollbar-width: none; /* Firefox：隐藏原生滚动条 */
+}
+.side-nav::-webkit-scrollbar { display: none; } /* Chrome/Edge：隐藏原生滚动条 */
+.side-nav-thumb {
+    position: absolute;
+    top: 0;
+    right: 1px;
+    width: 5px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.25);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s;
+    z-index: 5;
+}
+.side-nav:hover .side-nav-thumb { opacity: 1; }
+.side-nav > * { flex-shrink: 0; }
 .side-brand { padding: 4px 10px 14px; }
 body.sidebar-collapsed .side-brand { padding: 4px 0 14px; }
 .side-brand a {
@@ -37,6 +65,13 @@ body.sidebar-collapsed .side-brand { padding: 4px 0 14px; }
 }
 body.sidebar-collapsed .side-brand a { justify-content: center; }
 .brand-logo { width: 22px; height: 22px; flex-shrink: 0; }
+/* 菜单文字可收缩省略号：窄侧栏下文字先截断，保证右侧红点角标完整可见（不被滚动条边缘裁切） */
+.menu-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 .menu-link {
     display: flex;
     align-items: center;
@@ -856,6 +891,32 @@ body.sidebar-collapsed .user-card { padding: 6px 4px; }
     line-height: 1.8;
     text-align: center;
 }
+/* 登录方式切换（用户体系 Task 6）：Jenkins 账号 / 本地账号双通道，默认选中 Jenkins */
+.login-tabs { display: flex; gap: 8px; }
+.login-tab {
+    flex: 1;
+    padding: 8px 0;
+    font-size: 13px;
+    border: 1px solid #d5dbe1;
+    background: #eef1f4;
+    color: #555;
+    border-radius: 6px;
+    cursor: pointer;
+}
+.login-tab.active { background: #2980b9; border-color: #2980b9; color: #fff; font-weight: 600; }
+
+/* 页面级无权限底图（用户体系 Task 6 guardPage）：居中、浅色、图标蓝灰 */
+.no-perm-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    min-height: 50vh;
+    color: #8a94a0;
+}
+.no-perm-icon { width: 56px; height: 56px; color: #7f9dbd; }
+.no-perm-text { margin: 0; font-size: 15px; color: #66707c; }
 
 
 /* ---------- 通用确认弹窗 ---------- */

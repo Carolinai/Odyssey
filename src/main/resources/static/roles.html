@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Odyssey - 角色管理</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/style.css">
+    <style>
+        /* 角色管理页（用户体系 Task 5）：角色卡片 + 权限点矩阵勾选（骨架照用户管理页） */
+        .rm-tag {
+            font-size: 12px; padding: 2px 8px; border-radius: 10px; white-space: nowrap;
+            background: #eaf3fb; color: #2980b9;
+        }
+        .rm-badge-super {
+            font-size: 12px; padding: 2px 8px; border-radius: 10px; white-space: nowrap;
+            background: #e8f5e9; color: #2e7d32;
+        }
+        .rm-role-key { color: #999; font-size: 12px; }
+        .rm-user-count { color: #888; font-size: 12px; }
+        .rm-modal { width: min(420px, calc(100vw - 48px)); }
+        .rm-form-label { display: block; font-size: 13px; color: #555; margin-bottom: 4px; }
+        .rm-form-input {
+            width: 100%; box-sizing: border-box; border: 1px solid #ccd6e0;
+            border-radius: 6px; padding: 8px 10px; font-size: 13px; font-family: inherit;
+        }
+        .rm-form-input:focus { outline: none; border-color: #2980b9; }
+        .rm-form-hint { font-size: 12px; color: #999; margin-top: 4px; }
+        .rm-card {
+            border: 1px solid #dde5ec; border-radius: 8px; padding: 14px 16px;
+            margin-bottom: 14px; background: #fff;
+        }
+        .rm-card-head {
+            display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+        }
+        .rm-card-head h3 { margin: 0; font-size: 15px; }
+        .rm-card-head-spacer { flex: 1; }
+        .rm-super-note { font-size: 12px; color: #2e7d32; margin-top: 8px; }
+        .rm-matrix { margin-top: 12px; }
+        .rm-matrix-group { margin-bottom: 10px; }
+        .rm-matrix-group-title {
+            font-size: 12px; color: #666; margin-bottom: 6px;
+            border-bottom: 1px solid #eef2f6; padding-bottom: 3px;
+        }
+        .rm-matrix-items { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+        .rm-matrix-items label {
+            display: inline-flex; align-items: center; gap: 5px;
+            font-size: 13px; color: #444; cursor: pointer;
+        }
+        .rm-matrix-items label.disabled { color: #bbb; cursor: not-allowed; }
+        .rm-empty-tip { font-size: 12px; color: #999; margin-top: 8px; }
+    </style>
+</head>
+<body data-page="roles">
+<div class="layout">
+<aside class="sidebar" id="sidebar"></aside>
+
+<main class="container">
+    <h1>角色管理</h1>
+    <p class="page-hint">
+        维护角色与页面权限点：勾选每个角色可访问的页面，点「保存权限」生效（显式保存，实时生效）。<br>
+        内置角色（超级管理员/管理员/普通成员）不可删除；超级管理员权限恒为全部页面，不可修改。角色下仍有用户时须先转移用户才能删除。
+    </p>
+
+    <div class="form-section">
+        <button id="rm-new" class="btn btn-primary" type="button" style="margin-left:auto;">+ 新建角色</button>
+    </div>
+
+    <div class="form-section">
+        <div id="rm-list">尚未加载</div>
+    </div>
+</main>
+</div>
+
+<!-- 新建角色弹层（显式保存按钮） -->
+<div class="dash-modal-mask" id="rm-new-mask" style="display:none;">
+    <div class="dash-modal rm-modal">
+        <div class="dash-modal-head">
+            <span>新建角色</span>
+            <button type="button" class="dash-modal-close" id="rm-new-close">×</button>
+        </div>
+        <div class="dash-modal-body" style="padding-top:12px;">
+            <label class="rm-form-label" for="rm-f-name">角色名称（≤50 字，不可与现有角色重名）</label>
+            <input type="text" id="rm-f-name" class="rm-form-input" maxlength="50" placeholder="如：运维组">
+            <div class="rm-form-hint">新角色默认无任何页面权限，创建后在卡片中勾选权限点并保存。</div>
+        </div>
+        <div class="dash-modal-foot">
+            <button type="button" class="btn" id="rm-new-cancel">取消</button>
+            <button type="button" class="btn btn-primary" id="rm-new-save">保存</button>
+        </div>
+    </div>
+</div>
+
+<script src="/js/common.js"></script>
+<script src="/js/roles.js"></script>
+</body>
+</html>

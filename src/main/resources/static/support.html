@@ -353,6 +353,112 @@
             font-size: 12px; line-height: 1.7; font-family: Consolas, Monaco, monospace;
             white-space: pre-wrap; overflow-wrap: break-word; color: #333;
         }
+
+        /* 转派追踪纵向时间线（三期 forward-trace Task 2，样式升级）：每个节点一个色点，
+        节点间用带箭头的竖向连线自上（最早）而下连接，文字在点右侧；
+        转回提交者等特殊节点用橙点区分 */
+        .support-ft-node { display: flex; gap: 10px; padding-bottom: 16px; }
+        .support-ft-node:last-child { padding-bottom: 0; }
+        .support-ft-rail {
+            display: flex; flex-direction: column; align-items: center;
+            flex-shrink: 0; width: 14px;
+        }
+        .support-ft-dot {
+            width: 9px; height: 9px; border-radius: 50%;
+            background: #2980b9; flex-shrink: 0; margin-top: 4px;
+        }
+        .support-ft-dot.back { background: #e67e22; } /* 转回提交者段橙色高亮 */
+        /* 节点间连线：竖线 + 底端 CSS 三角箭头（指向下一节点） */
+        .support-ft-link {
+            flex: 1; width: 0; border-left: 2px solid #cfe0ee;
+            margin-top: 3px; position: relative;
+        }
+        .support-ft-link::after {
+            content: ''; position: absolute; bottom: 0; left: -5px;
+            border: 4px solid transparent; border-top-color: #cfe0ee;
+        }
+        .support-ft-node-body { flex: 1; min-width: 0; padding-top: 1px; }
+        .support-ft-text { display: block; font-size: 13px; color: #555; line-height: 1.6; }
+        .support-ft-time { display: block; font-size: 11px; color: #98a2ad; margin-top: 1px; }
+
+        /* 「转回提交者」确认浮层（三期 forward-trace Task 2）：按钮位置小型浮层，
+        视觉对齐转派弹层（同边框/圆角/阴影 token），含取消/确认，不用原生 confirm */
+        .forward-back-pop {
+            position: fixed; z-index: 60; width: 280px; display: none;
+            background: #fff; border: 1px solid #ccd6e0; border-radius: 8px;
+            box-shadow: 0 8px 24px rgba(31,56,88,.16); padding: 12px 14px;
+        }
+        .forward-back-pop-text { font-size: 13px; color: #333; line-height: 1.7; }
+        .forward-back-pop-actions {
+            margin-top: 10px; display: flex; gap: 8px; justify-content: flex-end;
+        }
+        .forward-back-pop-actions .btn { font-size: 12px; padding: 4px 12px; }
+
+        /* 提问清单 + 转派追踪（三期 forward-trace Task 2，冒烟调整）：右下角两个悬浮按钮
+        纵向排列（上=转派追踪 bottom:172px，下=提问清单 bottom:120px，间隔 8px），
+        仅会话详情态显示；提问清单点右侧抽屉滑出，转派追踪点面板自按钮下方展开 */
+        .support-fab {
+            position: fixed; right: 26px; width: 44px; height: 44px;
+            border-radius: 50%; border: none; cursor: pointer;
+            background: #2980b9; color: #fff; display: none;
+            align-items: center; justify-content: center;
+            box-shadow: 0 4px 14px rgba(41,128,185,.35);
+            transition: background .15s, transform .15s;
+        }
+        .support-fab:hover { background: #21618c; transform: scale(1.05); }
+        .support-fab svg { width: 20px; height: 20px; display: block; }
+        /* 两个按钮 z-index 高于各自面板/抽屉：开启时点按钮=收起（可切换） */
+        #support-trace-fab { bottom: 172px; z-index: 51; }
+        #support-questions-fab { bottom: 120px; z-index: 51; }
+        /* 抽屉/面板遮罩：透明层占满视口，点外部收起 */
+        .support-drawer-mask { position: fixed; inset: 0; z-index: 49; display: none; background: transparent; }
+        /* 转派追踪抽屉（样式升级）：与提问清单抽屉同形态——右侧滑入、同宽同遮罩；
+        两面板共用同一遮罩元素（syncPopoverMask 统一显隐，切面板不闪烁/不双重遮罩） */
+        .support-trace-panel {
+            position: fixed; top: 0; right: 0; height: 100vh; width: min(320px, 86vw);
+            background: #fff; border-left: 1px solid #e3e8ef;
+            box-shadow: -8px 0 24px rgba(31,56,88,.14);
+            transform: translateX(105%); transition: transform .25s ease;
+            z-index: 50; display: none; flex-direction: column;
+        }
+        .support-trace-panel.open { transform: translateX(0); }
+        .support-trace-panel-body {
+            flex: 1; overflow-y: auto; padding: 14px 14px 10px;
+            font-size: 12px; color: #667f8a;
+        }
+        .support-questions-drawer {
+            position: fixed; top: 0; right: 0; height: 100vh; width: min(320px, 86vw);
+            background: #fff; border-left: 1px solid #e3e8ef;
+            box-shadow: -8px 0 24px rgba(31,56,88,.14);
+            transform: translateX(105%); transition: transform .25s ease;
+            z-index: 50; display: flex; flex-direction: column;
+        }
+        .support-questions-drawer.open { transform: translateX(0); }
+        .support-drawer-head {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 12px 14px; border-bottom: 1px solid #e3e8ef;
+            font-size: 14px; font-weight: 600; color: #333; flex-shrink: 0;
+        }
+        .support-drawer-close {
+            border: none; background: none; color: #888; cursor: pointer;
+            font-size: 18px; line-height: 1; padding: 2px 6px;
+        }
+        .support-drawer-close:hover { color: #c0392b; }
+        .support-drawer-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+        .support-q-item {
+            padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px;
+            color: #333; border: 1px solid transparent; overflow-wrap: break-word; line-height: 1.5;
+        }
+        .support-q-item:hover { background: #eef3f8; border-color: #bcd8ec; }
+        /* 条目元信息行（冒烟调整）：序号 + 提问者姓名 + 提问时间 */
+        .support-q-meta {
+            display: flex; align-items: baseline; gap: 6px;
+            font-size: 12px; color: #98a2ad; margin-bottom: 2px;
+        }
+        .support-q-idx { flex-shrink: 0; }
+        .support-q-sender { color: #667f8a; font-weight: 600; }
+        .support-q-time { font-size: 11px; }
+        .support-q-empty { color: #767f8a; font-size: 12px; text-align: center; padding: 16px 0; }
     </style>
 </head>
 <body data-page="support">
@@ -436,6 +542,55 @@
 
 <input type="file" id="support-file" multiple class="hidden" style="display:none;"
        accept=".jpg,.jpeg,.png,.webp,.gif,.zip,.7z,.tar,.tgz,.tar.gz,.tar.bz2,.tar.xz,.docx,.pptx,.xlsx,.txt,.log,.md,.json,.xml,.yaml,.yml,.csv,.properties,.conf,.ini,.sh,.bat,.sql,.java,.py,.html,.htm">
+
+<!-- 转派追踪悬浮按钮（三期 forward-trace Task 2，冒烟调整）：仅会话详情态且有转派链时显示 -->
+<button id="support-trace-fab" class="support-fab" type="button"
+        title="转派追踪：查看本会话的转派链" aria-label="打开转派追踪">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+         stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+        <path d="M3 3v5h5"/>
+        <path d="M12 7v5l4 2"/>
+    </svg>
+</button>
+<!-- 右侧转派追踪抽屉（样式升级）：与提问清单抽屉同形态，纵向时间线 -->
+<div id="forward-trace-panel" class="support-trace-panel" aria-hidden="true">
+    <div class="support-drawer-head">
+        <span>转派追踪</span>
+        <button type="button" class="support-drawer-close" id="trace-close" title="收起">×</button>
+    </div>
+    <div id="forward-trace-body" class="support-trace-panel-body"></div>
+</div>
+
+<!-- 提问清单悬浮按钮（三期 forward-trace Task 2）：仅会话详情态显示（js 控制显隐） -->
+<button id="support-questions-fab" class="support-fab" type="button"
+        title="提问清单：定位到本会话任意一条提问" aria-label="打开提问清单">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <line x1="4" y1="6" x2="20" y2="6"/>
+        <line x1="4" y1="12" x2="20" y2="12"/>
+        <line x1="4" y1="18" x2="14" y2="18"/>
+    </svg>
+</button>
+<!-- 抽屉遮罩（提问清单/转派追踪共用）：透明层占满视口，点击抽屉/悬浮按钮之外收起 -->
+<div id="questions-mask" class="support-drawer-mask"></div>
+<!-- 右侧提问清单抽屉：transform 滑入滑出，列出本会话全部提问并支持匀速滚动定位 -->
+<aside id="support-questions-drawer" class="support-questions-drawer" aria-hidden="true">
+    <div class="support-drawer-head">
+        <span>本会话提问清单</span>
+        <button type="button" class="support-drawer-close" id="questions-close" title="收起">×</button>
+    </div>
+    <div id="questions-list" class="support-drawer-list"></div>
+</aside>
+
+<!-- 「转回提交者」确认浮层（三期 forward-trace Task 2）：按钮位置小型确认，不用原生 confirm -->
+<div id="forward-back-pop" class="forward-back-pop" style="display:none;">
+    <div id="forward-back-pop-text" class="forward-back-pop-text"></div>
+    <div class="forward-back-pop-actions">
+        <button type="button" class="btn btn-plain" id="forward-back-cancel">取消</button>
+        <button type="button" class="btn btn-primary" id="forward-back-confirm">确认转回</button>
+    </div>
+    <div id="forward-back-error" class="modal-error"></div>
+</div>
 
 <!-- 新建会话客户选择弹层（优化单 5）：搜索 → 勾选 → 确认无误后才创建会话 -->
 <div class="dash-modal-mask" id="customer-mask" style="display:none;">

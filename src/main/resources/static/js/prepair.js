@@ -189,14 +189,18 @@ el('view-mask').addEventListener('click', e => {
     if (e.target === el('view-mask')) el('view-mask').style.display = 'none';
 });
 
-api('/api/tickets/prepair/gitlab-status')
-    .then(r => { gitlabConfigured = !!r.configured; el('g-paste-wrap').style.display = 'block'; })
-    .catch(() => { el('g-paste-wrap').style.display = 'block'; });
-loadList();
+// 页面权限门卫（用户体系 Task 6）：无权限不加载本页数据，整页换为无权限底图
+(async () => {
+    if (!(await guardPage())) return;
+    api('/api/tickets/prepair/gitlab-status')
+        .then(r => { gitlabConfigured = !!r.configured; el('g-paste-wrap').style.display = 'block'; })
+        .catch(() => { el('g-paste-wrap').style.display = 'block'; });
+    loadList();
 
-// 从看板下钻等入口带 ?number= 进入时预填并自动查找
-const urlNumber = new URLSearchParams(location.search).get('number');
-if (urlNumber && /^\d+$/.test(urlNumber)) {
-    el('g-number').value = urlNumber;
-    lookupTicketByNumber().catch(() => {});
-}
+    // 从看板下钻等入口带 ?number= 进入时预填并自动查找
+    const urlNumber = new URLSearchParams(location.search).get('number');
+    if (urlNumber && /^\d+$/.test(urlNumber)) {
+        el('g-number').value = urlNumber;
+        lookupTicketByNumber().catch(() => {});
+    }
+})();

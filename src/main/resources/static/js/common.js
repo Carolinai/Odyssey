@@ -9,6 +9,13 @@ async function api(url, options) {
         err.status = 401;
         throw err;
     }
+    if (resp.status === 403) {
+        // 已登录但无权限（用户体系 Task 6）：全局统一提示，不跳登录页（401 才是未登录）
+        toast('无权限访问');
+        const err = new Error('无权限访问');
+        err.status = 403;
+        throw err;
+    }
     if (!resp.ok) {
         let message = '请求失败（HTTP ' + resp.status + '）';
         try {
@@ -84,14 +91,23 @@ const DEFAULT_MENUS = [
         // 项目组设置（菜单重排 v10）：管理类页面归入系统组，置于全局配置之后
         { key: 'project-groups', label: '项目组设置', url: '/group-management.html' },
         { key: 'menus', label: '菜单管理', url: '/menus.html' },
-        { key: 'audit', label: '审计日志', url: '/audit.html' }
+        { key: 'audit', label: '审计日志', url: '/audit.html' },
+        // 用户管理（用户体系 Task 4）：仅 super_admin 权限集含 users 权限点，
+        // 页面入口按 /users/me/permissions 下发（Task 6），其他角色看不到
+        { key: 'users', label: '用户管理', url: '/users.html' },
+        // 角色管理（用户体系 Task 5）：仅 super_admin 权限集含 roles 权限点，
+        // 位置在用户管理之后（用户体系计划口径）
+        { key: 'roles', label: '角色管理', url: '/roles.html' }
     ] }
 ];
 
 const MENU_STORE_KEY = 'odyssey.menus.custom';
 /** 内置菜单版本：结构调整或新增内置菜单项时 +1，落后的个人存档会自动迁移/补入。
- * v10 已被 M3 的「支持看板」平铺项占用（存量存档可能是 v10），故本次菜单重排取 v11 */
-const MENU_VERSION = 11;
+ * v10 已被 M3 的「支持看板」平铺项占用（存量存档可能是 v10），故本次菜单重排取 v11。
+ * v12：新增「用户管理」进系统组（用户体系 Task 4）——纯新增无重排，
+ * 存档迁移走统一的「宁全勿缺」补新逻辑（addMissingBuiltins 会把缺项补进系统组末尾）
+ * v13：新增「角色管理」进系统组、置于用户管理之后（用户体系 Task 5）——同为纯新增 */
+const MENU_VERSION = 13;
 
 // 把 DEFAULT_MENUS 中个人存档缺失的内置项补入：平铺项追加到末尾，组子项补到对应组 children 末尾。
 // 按 key/url 判重（v10 起内置项都在组内，平铺与组子项都要查，防组内已有项被重复补成平铺），
@@ -304,9 +320,156 @@ function clearMenuOverride() {
     localStorage.removeItem(MENU_STORE_KEY);
 }
 
-/** 当前生效的菜单：个人自定义 > 全局默认；visible === false 的项不显示 */
+// ---------- 权限快照与菜单过滤（用户体系 Task 6） ----------
+// 每次页面加载实拉 GET /api/users/me/permissions（{permissions:[权限点key], hasJenkins, role, name}）：
+// 不做跨页面缓存（冒烟缺陷终版口径）——管理员改角色权限后，用户下一次刷新立刻生效；
+// 代价是每页多一次毫秒级 GET（本地 SQLite，可接受）。页内 _permPromise 去重：
+// 同一次页面生命周期（renderSidebar/guardPage 并发调用）只拉一次。
+// clearPermissionCache 在登录成功/注销时调用（清 _permPromise，登录/注销时序双保险）。
+
+let _permPromise = null;   // 本页权限快照请求的去重句柄
+let _mePromise = null;     // 本页 /api/auth/me 请求的去重句柄（侧栏用户卡片用）
+let _permData = null;      // 本页已拉取的权限快照（currentMenus 过滤用）
+
+/** 当前登录用户（本页去重缓存）：侧栏用户卡片用 */
+function loadMe() {
+    if (_mePromise) return _mePromise;
+    _mePromise = api('/api/auth/me').then(me => {
+        if (!me || !me.user) { _mePromise = null; return null; } // 未登录不缓存空结果
+        return me;
+    }).catch(() => { _mePromise = null; return null; });
+    return _mePromise;
+}
+
+/**
+ * 当前用户权限快照（每次页面加载实拉，不读任何缓存）。
+ * hasJenkins 随响应实时（本地/Jenkins 通道会话差异天然最新）。
+ * 失败语义：resolve null 且不缓存失败态（同页后续调用可重试）；调用方对 null 放行、
+ * 由各页 API 403 兜底（纵深不变）。
+ */
+function loadMyPermissions() {
+    if (_permPromise) return _permPromise;
+    _permPromise = api('/api/users/me/permissions').then(data => {
+        if (data && Array.isArray(data.permissions)) _permData = data;
+        return data;
+    }).catch(() => {
+        _permPromise = null; // 拉取失败不缓存：后续重渲染（菜单页保存等）可重试
+        return null;
+    });
+    return _permPromise;
+}
+
+/** 清除权限快照请求句柄（登录成功、注销时调用；跨页面已无缓存，此处为时序双保险） */
+function clearPermissionCache() {
+    _permPromise = null;
+}
+
+// 全部页面权限点（与后端 PermissionRegistry.ALL_PAGE_KEYS 同源，20 个）：
+// 仅这份清单内的菜单/页面 key 参与权限过滤，自定义菜单项与分组 key 一律不做权限过滤
+const PAGE_PERMISSION_KEYS = [
+    'support', 'support-dashboard', 'knowledge', 'ticket-insights',
+    'ticket-dashboard', 'ticket-reports', 'ticket-prepair', 'ticket-qa', 'ticket-sync',
+    'env', 'build-info', 'jenkins', 'rsa', 'feedback',
+    'audit', 'config', 'group-management', 'menus', 'users', 'roles'
+];
+
+// 菜单/页面 key → 权限点 key 映射：两者命名不一致的项在此登记，其余内置项同源同名
+const MENU_PERMISSION_KEYS = {
+    envs: 'env',                          // 客户列表（权限点：环境管理 env）
+    decrypt: 'rsa',                       // RSA 工具（权限点：rsa）
+    'project-groups': 'group-management'  // 项目组设置（权限点：group-management）
+};
+
+/**
+ * 菜单权限过滤（用户体系 Task 6 口径：可见集 = 自定义存档 ∩ 权限集）：
+ * - 页面权限点对应的菜单项不在权限集内则隐藏；自定义菜单项/分组不做权限过滤；
+ * - hasJenkins=false 时隐藏「Jenkins 视图」（即使权限集含——Jenkins 页面需要个人凭据）；
+ * - 组内子项全部被隐藏时整组隐藏。
+ * perm 为 null（快照拉取失败）时仅按 visible 显隐开关过滤：宁可显示、
+ * 交给后端 403 兜底，不白屏侧栏。
+ */
+function filterMenusByPermission(menus, perm) {
+    const allow = perm && Array.isArray(perm.permissions) ? new Set(perm.permissions) : null;
+    const hasJenkins = !perm || perm.hasJenkins !== false;
+    const allowed = item => {
+        if (!allow) return true; // 快照不可得：不做权限过滤（页面 403 兜底）
+        if (!item || !item.key) return true; // 自定义菜单项无内置 key：仅受显隐开关控制
+        const pk = MENU_PERMISSION_KEYS[item.key] || item.key;
+        if (PAGE_PERMISSION_KEYS.indexOf(pk) < 0) return true; // 分组/自定义 key：不做权限过滤
+        if (item.key === 'jenkins') return hasJenkins && allow.has('jenkins');
+        return allow.has(pk);
+    };
+    const out = [];
+    menus.forEach(m => {
+        if (!m) return;
+        if (Array.isArray(m.children)) {
+            if (m.visible === false) return;
+            const children = m.children.filter(c => c && c.visible !== false && allowed(c));
+            if (children.length === 0) return; // 组内全部隐藏：整组隐藏
+            out.push(Object.assign({}, m, { children: children }));
+        } else if (m.visible !== false && allowed(m)) {
+            out.push(m);
+        }
+    });
+    return out;
+}
+
+/**
+ * 页面级权限门卫（用户体系 Task 6 补强，与菜单过滤同口径双保险）：
+ * 各页面 init 最开头 await guardPage()——页面 key 取 body 的 data-page（可显式传参覆盖）。
+ * - key 不映射到页面权限点（personal 等登录即可页面）→ 放行；
+ * - jenkins：hasJenkins 且权限集含 jenkins；其余页面：权限集含对应权限点；
+ * - 快照拉取失败（null）→ 放行：菜单入口已隐藏，直连 URL 由页面 API 403 兜底（纵深不变）。
+ * 无权限 → 主内容区替换为居中底图（锁图标 + 提示文案 + 返回按钮）并返回 false，
+ * 调用方据此跳过后续 init（数据请求不再发出）。403 API 兜底保留（纵深）。
+ */
+async function guardPage(pageKey) {
+    const key = pageKey || document.body.dataset.page || '';
+    const perm = await loadMyPermissions();
+    if (!perm || !Array.isArray(perm.permissions)) return true;
+    const allow = new Set(perm.permissions);
+    const hasJenkins = perm.hasJenkins !== false;
+    const pk = MENU_PERMISSION_KEYS[key] || key;
+    if (PAGE_PERMISSION_KEYS.indexOf(pk) < 0) return true; // 非页面权限点：登录即可
+    const ok = key === 'jenkins' ? (hasJenkins && allow.has('jenkins')) : allow.has(pk);
+    if (ok) return true;
+
+    // 整页替换为「无权限」底图；锁图标与全站菜单 SVG 同风格（细线 stroke，蓝灰着色走 CSS）
+    const main = document.querySelector('main.container') || document.body;
+    main.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'no-perm-box';
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.6');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.classList.add('no-perm-icon');
+    svg.innerHTML = '<rect x="4" y="11" width="16" height="9" rx="2" ry="2"/>' // 常量字符串，无注入面
+        + '<path d="M8 11V7a4 4 0 0 1 8 0v4"/>';
+    box.appendChild(svg);
+    const text = document.createElement('p');
+    text.className = 'no-perm-text';
+    text.textContent = '无权限，请联系管理员开通权限';
+    box.appendChild(text);
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'btn btn-plain';
+    back.textContent = '返回首页';
+    back.addEventListener('click', () => { location.href = '/'; });
+    box.appendChild(back);
+    main.appendChild(box);
+    return false;
+}
+
+/** 当前生效的菜单：个人自定义 > 全局默认；visible === false 的项不显示。
+ * 权限过滤收敛在此（Task 6 修复）：_permData 就绪后自动叠加权限集过滤，
+ * 任何调用方（renderSidebar / 红点轮询 / 未来新增）拿到的都是过滤后的视图；
+ * 菜单管理页编辑用 loadMenuOverride()/DEFAULT_MENUS 直取，不受影响。 */
 function currentMenus() {
-    return (loadMenuOverride() || DEFAULT_MENUS).filter(m => m.visible !== false);
+    return filterMenusByPermission(loadMenuOverride() || DEFAULT_MENUS, _permData);
 }
 
 // 内置菜单图标（细线 SVG，颜色随菜单文字）；自定义菜单项统一用链环图标
@@ -331,6 +494,7 @@ const MENU_ICONS = {
     'group-system': '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
     'ticket-insights': '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
     feedback: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="13" y2="12"/>',
+    users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     custom: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'
 };
 
@@ -391,6 +555,27 @@ function setMenuBadge(key, count) {
             b.remove();
         }
     });
+    refreshGroupBadges(); // 子项角标变化后同步上浮到组头的汇总角标
+}
+
+/**
+ * 分组头汇总角标：组收起时子项不可见，把组内子项角标之和显示在组头上（展开后由 CSS 隐藏）。
+ * 子项角标变化（setMenuBadge）与侧栏重渲染（renderSidebar）后调用。
+ */
+function refreshGroupBadges() {
+    document.querySelectorAll('#sidebar .menu-group').forEach(group => {
+        const head = group.querySelector('.menu-group-head');
+        if (!head) return;
+        let total = 0;
+        group.querySelectorAll('[data-menu-key]').forEach(el => { total += menuBadgeCount(el.dataset.menuKey); });
+        let b = head.querySelector('.menu-badge');
+        if (total > 0) {
+            if (!b) { b = buildMenuBadge(); head.insertBefore(b, head.querySelector('.menu-chev')); }
+            b.textContent = total > 99 ? '99+' : String(total);
+        } else if (b) {
+            b.remove();
+        }
+    });
 }
 
 // 红点样式就地注入一次（角标属通用菜单能力，避免为此改动全站样式表）
@@ -406,6 +591,10 @@ function setMenuBadge(key, count) {
         '    border-radius: 9px; padding: 3px 7px; font-weight: 600;',
         '}',
         '.menu-sub-link .menu-badge { margin-left: 6px; }',
+        '/* 分组头角标：汇总组内子项待办数；组展开时子项各自显示，组头角标隐藏 */',
+        '.menu-group-head { position: relative; }',
+        '.menu-group-head .menu-badge { margin-left: 6px; }',
+        '.menu-group.open .menu-group-head .menu-badge { display: none; }',
         '/* 收起态：角标缩为图标右上角小圆点数字 */',
         'body.sidebar-collapsed .menu-badge {',
         '    position: absolute; top: 1px; right: 3px; margin-left: 0;',
@@ -418,10 +607,11 @@ function setMenuBadge(key, count) {
 // 「转派给我」红点轮询：任何页面每 30s 拉一次 forwarded-count（owner=me 且 forwarded），
 // 把待处理数挂到「智能支持」菜单项上（优化轮：红点语义由「待认领」改为「转派给我」）
 let badgePollStarted = false;
-function startBadgePoll() {
+function startBadgePoll(menus) {
     if (badgePollStarted) return;
-    // 菜单被用户隐藏时不轮询
-    const hasSupport = currentMenus().some(m => m.key === 'support'
+    // 菜单被用户隐藏（或角色无权限被过滤）时不轮询
+    const list = menus || currentMenus();
+    const hasSupport = list.some(m => m.key === 'support'
         || (m.children || []).some(c => c && c.key === 'support'));
     if (!hasSupport) return;
     badgePollStarted = true;
@@ -540,10 +730,36 @@ function buildMenuGroup(menu, page) {
     return wrap;
 }
 
+// 自定义滚动滑块：原生滚动条已隐藏（占宽为 0），滑块为覆盖层，悬停菜单区时显示。
+// 滑块在滚动容器内部，absolute 定位随内容滚动，因此 top 需叠加 scrollTop 同步
+function initSideNavThumb(nav) {
+    if (!nav || nav.dataset.thumbInit) return;
+    nav.dataset.thumbInit = '1';
+    const thumb = document.createElement('div');
+    thumb.className = 'side-nav-thumb';
+    nav.appendChild(thumb);
+    function sync() {
+        const total = nav.scrollHeight, visible = nav.clientHeight;
+        if (total <= visible + 1) { thumb.style.display = 'none'; return; }
+        thumb.style.display = 'block';
+        const h = Math.max(24, visible * visible / total); // 滑块长度按可见比例，最短 24px
+        const maxTop = visible - h;
+        const ratio = nav.scrollTop / (total - visible);
+        thumb.style.height = h + 'px';
+        thumb.style.top = (nav.scrollTop + ratio * maxTop) + 'px';
+    }
+    nav.addEventListener('scroll', sync, { passive: true });
+    // 分组展开/收起会改变内容高度，点击后下一帧重新测量
+    nav.addEventListener('click', () => requestAnimationFrame(sync));
+    nav.addEventListener('mouseenter', sync);
+    sync();
+}
+
+
 // 渲染左侧菜单栏。各页面布局为 <div class="layout"><aside id="sidebar"> + <main class="container">；
 // body 的 data-page 标注当前页（内置菜单 key），用于高亮；自定义项按地址匹配。
 // 支持收起：品牌只留 logo、菜单只留图标，状态记忆在本浏览器
-function renderSidebar() {
+async function renderSidebar() {
     const side = document.getElementById('sidebar');
     if (!side) return;
     const page = document.body.dataset.page || '';
@@ -567,11 +783,19 @@ function renderSidebar() {
     brand.appendChild(brandLink);
     side.appendChild(brand);
 
-    currentMenus().forEach(menu => {
-        if (menu.children) { side.appendChild(buildMenuGroup(menu, page)); return; }
+    // 菜单项统一收进独立滚动区：菜单再长也只在中间区域滚动，底部按钮和用户卡片固定不动
+    await loadMyPermissions();
+    const menus = currentMenus();
+    const nav = document.createElement('nav');
+    nav.className = 'side-nav';
+    menus.forEach(menu => {
+        if (menu.children) { nav.appendChild(buildMenuGroup(menu, page)); return; }
         // 顶层平铺项：parent 传 null，不加子项缩进样式；高亮逻辑在 buildMenuLink 内
-        side.appendChild(buildMenuLink(menu, null));
+        nav.appendChild(buildMenuLink(menu, null));
     });
+    side.appendChild(nav);
+    initSideNavThumb(nav); // 挂自定义滚动滑块（悬停显示）
+    refreshGroupBadges(); // 菜单刚渲染，把已有角标汇总到组头上
 
     // 底部收起/展开切换
     const toggle = document.createElement('button');
@@ -590,13 +814,12 @@ function renderSidebar() {
     side.appendChild(toggle);
 
     // 最底部用户卡片：展示当前登录用户（中文显示名 + 账号），点卡片/「个人中心」进个人信息页
-    api('/api/auth/me').then(r => {
-        if (!r || !r.user) return;
-        side.appendChild(buildUserCard(r.name || r.user, r.user));
+    loadMe().then(me => {
+        if (me && me.user) side.appendChild(buildUserCard(me.name || me.user, me.user));
     }).catch(() => { /* 未登录：api() 已统一跳登录页 */ });
 
-    // 待认领红点轮询（有「智能支持」菜单才启动）
-    startBadgePoll();
+    // 待认领红点轮询（有「智能支持」菜单才启动）——传过滤后的菜单，无权限不轮询
+    startBadgePoll(menus);
 }
 
 /** 系统风格确认弹窗：页面居中，确定/取消，Esc 或点击遮罩等同取消；返回 Promise<boolean> */
@@ -671,6 +894,7 @@ function buildUserCard(displayName, account) {
         try {
             await api('/api/auth/logout', { method: 'POST' });
         } catch (e) { /* 会话已失效也继续跳转 */ }
+        clearPermissionCache(); // 清权限快照缓存，下次登录重新拉取
         location.href = '/login.html';
     });
     actions.appendChild(centerBtn);

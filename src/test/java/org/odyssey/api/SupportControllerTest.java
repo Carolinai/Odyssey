@@ -43,6 +43,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -1262,6 +1263,141 @@ class SupportControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("转派对象不存在：t5-ghost"));
         assertEquals("tester", chatStore.findSession(id).get("owner"), "转派失败归属不变");
+    }
+
+    // ------------------------------------------------------------------
+    // 三期转派追踪（forward-trace Task 1）：转派链日志 + 可见性规则扩展
+    // ------------------------------------------------------------------
+
+    /**
+     * 转派追踪全链路（缺陷修复场景）：tester 创建 → 转给 other（个人）→ other 转给项目组
+     * （third 优先接管）→ third 转回提交者 tester。每步写 session_forward_log
+     * （组转派 to_user 与 to_group_id 都存）；messages 响应附 forwardLog（姓名/组名旁注）；
+     * 历史参与人（前任归属人 other）转回后既非 owner 也非 created_by——仍可读（messages 200）、
+     * 不可写（ask/forward 400「当前由 xx 处理中」）、列表仍可见；局外第三人依旧 404 防泄露。
+     */
+    @Test
+    void 转派链日志_历史参与人可读不可写_列表可见_第三人404() throws Exception {
+        ensureUserNames();
+        // 转回提交者要求 tester 有姓名映射（个人转派目标存在性校验）；ensureUserNames 不含 tester
+        userNameStore.upsert("tester", "测试用户");
+        // 组：dev1 普通成员、third 优先接收人（third 映射已由 ensureUserNames 预写）
+        long groupId = projectGroupStore.createGroup("转派链追踪组", "tester");
+        projectGroupStore.addMember(groupId, "dev1", false);
+        projectGroupStore.addMember(groupId, "third", true);
+
+        long id = createSession();
+        // ① tester 转给 other（个人）
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"other\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.owner").value("other"));
+        // ② other 转给项目组（third 优先接管）
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .cookie(otherUserCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"groupId\":" + groupId + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.owner").value("third"));
+        // ③ third 转回提交者 tester（个人转派同时清除组关联）
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .cookie(thirdUserCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"tester\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.owner").value("tester"));
+        assertEquals("tester", chatStore.findSession(id).get("owner"), "转回提交者后归属恢复");
+
+        // 存储层：三条 log 按序落库，组转派条目 to_user 与 to_group_id 都存
+        List<Map<String, Object>> logs = chatStore.forwardLog(id);
+        assertEquals(3, logs.size(), "个人/组/转回各写一条转派日志");
+        assertEquals("tester", logs.get(0).get("from_user"));
+        assertEquals("other", logs.get(0).get("to_user"));
+        assertNull(logs.get(0).get("to_group_id"));
+        assertEquals("other", logs.get(1).get("from_user"));
+        assertEquals("third", logs.get(1).get("to_user"), "组转派 to_user 记实际接管账号（优先接收人）");
+        assertEquals(String.valueOf(groupId), String.valueOf(logs.get(1).get("to_group_id")),
+                "组转派同时记录 to_group_id");
+        assertEquals("third", logs.get(2).get("from_user"));
+        assertEquals("tester", logs.get(2).get("to_user"));
+
+        // messages 响应附 forwardLog（姓名/组名旁注）——历史参与人 other 可读（200）
+        MvcResult messages = mvc.perform(get("/api/support/sessions/" + id + "/messages")
+                        .cookie(otherUserCookie()))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode forwardLog = mapper.readTree(
+                        messages.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .path("forwardLog");
+        assertEquals(3, forwardLog.size());
+        assertEquals("tester", forwardLog.get(0).path("fromUser").asText());
+        assertEquals("测试用户", forwardLog.get(0).path("fromName").asText(), "姓名映射旁注");
+        assertEquals("other", forwardLog.get(0).path("toUser").asText());
+        assertEquals("其他人", forwardLog.get(0).path("toName").asText());
+        assertTrue(forwardLog.get(0).path("time").asLong() > 0, "应附转派时间戳");
+        assertEquals("third", forwardLog.get(1).path("toUser").asText());
+        assertEquals("第三人", forwardLog.get(1).path("toName").asText());
+        assertEquals("转派链追踪组", forwardLog.get(1).path("toGroupName").asText(),
+                "组名经 ProjectGroupStore 解析");
+        assertEquals("tester", forwardLog.get(2).path("toUser").asText());
+        assertTrue(forwardLog.get(2).path("toGroupName").isNull(), "个人转派条目无组名");
+
+        // 历史参与人不可写：ask / forward → 400「当前由 xx 处理中」（非原提问人文案）
+        mvc.perform(post("/api/support/sessions/" + id + "/ask")
+                        .cookie(otherUserCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"前任归属人想补充\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("当前由 tester 处理中"));
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .cookie(otherUserCookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"dev1\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("当前由 tester 处理中"));
+
+        // 历史参与人上传附件同口径（SupportAttachmentController 与 SupportController 同规则）→ 400
+        mvc.perform(multipart("/api/support/sessions/" + id + "/attachments")
+                        .file(new MockMultipartFile("file", "late.txt", "text/plain",
+                                "x".getBytes(StandardCharsets.UTF_8)))
+                        .cookie(otherUserCookie()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("当前由 tester 处理中"));
+
+        // 列表可见：other 既非 owner 也非 created_by，但列表仍含该会话
+        MvcResult list = mvc.perform(get("/api/support/sessions").cookie(otherUserCookie()))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertTrue(list.getResponse().getContentAsString(StandardCharsets.UTF_8)
+                        .contains("\"id\":" + id),
+                "转派链历史参与人的会话列表应含该会话");
+
+        // 局外第三人（未参与转派链）读写依旧 404 防泄露
+        Cookie bystander = new Cookie(AuthService.TOKEN_COOKIE,
+                sessionStore.create("ft-bystander", "局外人", "ft-bystander-token"));
+        mvc.perform(get("/api/support/sessions/" + id + "/messages").cookie(bystander))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/support/sessions/" + id + "/ask")
+                        .cookie(bystander)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"局外人的提问\"}"))
+                .andExpect(status().isNotFound());
+    }
+
+    /** 删除会话级联清理转派链日志（session_forward_log 不留孤儿行） */
+    @Test
+    void 删除会话级联清理转派链日志() throws Exception {
+        long id = createSession();
+        mvc.perform(post("/api/support/sessions/" + id + "/forward")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetUser\":\"other\"}"))
+                .andExpect(status().isOk());
+        assertEquals(1, chatStore.forwardLog(id).size());
+        // 删除是写操作：转派后归属人是 other，须由其发起（tester 已是原提问人只读）
+        mvc.perform(delete("/api/support/sessions/" + id).cookie(otherUserCookie()))
+                .andExpect(status().isOk());
+        assertTrue(chatStore.forwardLog(id).isEmpty(), "会话删除后转派链日志应级联清理");
     }
 
     // ------------------------------------------------------------------

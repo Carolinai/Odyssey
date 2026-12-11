@@ -10,16 +10,26 @@
 <body class="login-page">
 <div class="login-card">
     <h1 class="login-title">Odyssey</h1>
-    <p class="login-hint">使用 Jenkins 账号登录</p>
+    <p class="login-hint" id="login-hint">使用 Jenkins 账号登录</p>
+
+    <!-- 登录方式切换（用户体系 Task 6）：默认 Jenkins 通道（老用户习惯）；本地账号走独立密码校验 -->
+    <div class="login-tabs" role="tablist">
+        <button type="button" class="login-tab active" data-mode="jenkins">Jenkins 账号</button>
+        <button type="button" class="login-tab" data-mode="local">本地账号</button>
+    </div>
 
     <input id="login-user" type="text" placeholder="Jenkins 用户名" autocomplete="username">
     <input id="login-cred" type="password" placeholder="密码或 API Token" autocomplete="current-password">
     <button id="login-submit" class="btn btn-primary" type="button">登录</button>
 
     <div id="login-error" class="login-error"></div>
-    <p class="login-tip">
+    <p class="login-tip" id="tip-jenkins">
         建议使用 Jenkins API Token，避免暴露登录密码<br>
         获取路径：Jenkins → 用户名 → 设置 → API Token
+    </p>
+    <p class="login-tip" id="tip-local" hidden>
+        本地账号由管理员在「用户管理」中创建<br>
+        忘记密码请联系管理员重置
     </p>
     <p class="login-tip">
         系统已升级直连，旧版本机代理可退役：<a id="uninstall-download" href="/uninstall-relay.bat" download>下载卸载脚本</a>，双击运行即可清理。

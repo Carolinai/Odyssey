@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Odyssey - 用户管理</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/style.css">
+    <style>
+        /* 用户管理页（用户体系 Task 4）：用户列表 + 建号/重置密码弹层 + 改角色/禁用（骨架照项目组设置页） */
+        .um-tag {
+            font-size: 12px; padding: 2px 8px; border-radius: 10px; white-space: nowrap;
+            background: #eaf3fb; color: #2980b9;
+        }
+        .um-badge-disabled {
+            font-size: 12px; padding: 2px 8px; border-radius: 10px; white-space: nowrap;
+            background: #fdecea; color: #c0392b;
+        }
+        .um-ok { font-size: 12px; color: #888; }
+        .um-modal { width: min(480px, calc(100vw - 48px)); }
+        .um-form-label { display: block; font-size: 13px; color: #555; margin-bottom: 4px; }
+        .um-form-input, .um-form-select {
+            width: 100%; box-sizing: border-box; border: 1px solid #ccd6e0;
+            border-radius: 6px; padding: 8px 10px; font-size: 13px; font-family: inherit;
+        }
+        .um-form-input:focus, .um-form-select:focus { outline: none; border-color: #2980b9; }
+        .um-form-hint { font-size: 12px; color: #999; margin-top: 4px; }
+        .um-role-cell { display: flex; gap: 6px; align-items: center; }
+        .um-role-select {
+            border: 1px solid #ccd6e0; border-radius: 6px; padding: 4px 6px;
+            font-size: 13px; font-family: inherit; background: #fff;
+        }
+        .um-account { color: #666; font-size: 12px; }
+    </style>
+</head>
+<body data-page="users">
+<div class="layout">
+<aside class="sidebar" id="sidebar"></aside>
+
+<main class="container">
+    <h1>用户管理</h1>
+    <p class="page-hint">
+        维护本地用户账号：建号 / 重置密码 / 改派角色 / 禁用。仅超级管理员可访问。<br>
+        Jenkins 账号登录时会自动建号（默认普通成员、无本地密码），无需在此手工维护；对其重置密码后即可用本地通道登录。
+    </p>
+
+    <div class="form-section">
+        <button id="um-new" class="btn btn-primary" type="button" style="margin-left:auto;">+ 新建用户</button>
+    </div>
+
+    <div class="form-section">
+        <h2>用户列表</h2>
+        <div id="um-list">尚未加载</div>
+    </div>
+</main>
+</div>
+
+<!-- 建号弹层（显式保存按钮） -->
+<div class="dash-modal-mask" id="um-new-mask" style="display:none;">
+    <div class="dash-modal um-modal">
+        <div class="dash-modal-head">
+            <span>新建用户</span>
+            <button type="button" class="dash-modal-close" id="um-new-close">×</button>
+        </div>
+        <div class="dash-modal-body" style="padding-top:12px;">
+            <label class="um-form-label" for="um-f-account">账号（2-32 位字母/数字/下划线/中划线）</label>
+            <input type="text" id="um-f-account" class="um-form-input" maxlength="32" placeholder="如：ops-wang">
+            <label class="um-form-label" for="um-f-name" style="margin-top:10px;">姓名（可选，缺省回显账号）</label>
+            <input type="text" id="um-f-name" class="um-form-input" maxlength="50" placeholder="如：王运维">
+            <label class="um-form-label" for="um-f-password" style="margin-top:10px;">初始密码（≥6 位）</label>
+            <input type="password" id="um-f-password" class="um-form-input" placeholder="初始密码">
+            <label class="um-form-label" for="um-f-role" style="margin-top:10px;">角色</label>
+            <select id="um-f-role" class="um-form-select"></select>
+            <div class="um-form-hint">角色权限集在「角色管理」页配置；账号创建后可在列表中改派角色。</div>
+        </div>
+        <div class="dash-modal-foot">
+            <button type="button" class="btn" id="um-new-cancel">取消</button>
+            <button type="button" class="btn btn-primary" id="um-new-save">保存</button>
+        </div>
+    </div>
+</div>
+
+<!-- 重置密码弹层（显式保存按钮） -->
+<div class="dash-modal-mask" id="um-pw-mask" style="display:none;">
+    <div class="dash-modal um-modal">
+        <div class="dash-modal-head">
+            <span id="um-pw-title">重置密码</span>
+            <button type="button" class="dash-modal-close" id="um-pw-close">×</button>
+        </div>
+        <div class="dash-modal-body" style="padding-top:12px;">
+            <label class="um-form-label" for="um-pw-input">新密码（≥6 位）</label>
+            <input type="password" id="um-pw-input" class="um-form-input" placeholder="新密码">
+            <div class="um-form-hint">重置后原密码立即失效；请将新密码线下告知该用户。</div>
+        </div>
+        <div class="dash-modal-foot">
+            <button type="button" class="btn" id="um-pw-cancel">取消</button>
+            <button type="button" class="btn btn-primary" id="um-pw-save">保存</button>
+        </div>
+    </div>
+</div>
+
+<script src="/js/common.js"></script>
+<script src="/js/users.js"></script>
+</body>
+</html>

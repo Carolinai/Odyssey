@@ -636,4 +636,8 @@ document.getElementById('drill-jump').addEventListener('keydown', e => {
 document.getElementById('drill-jump').addEventListener('change', jumpToPage);
 window.addEventListener('resize', () => Object.values(charts).forEach(c => c.resize()));
 
-loadOptions().then(refresh);
+// 页面权限门卫（用户体系 Task 6）：无权限不加载本页数据，整页换为无权限底图
+(async () => {
+    if (!(await guardPage())) return;
+    loadOptions().then(refresh);
+})();

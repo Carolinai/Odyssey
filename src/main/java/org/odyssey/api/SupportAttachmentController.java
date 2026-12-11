@@ -22,8 +22,9 @@ import java.util.Map;
  * POST /api/support/sessions/{sessionId}/attachments（multipart 字段 "file"）
  * 返回 {name, uuid, kind, files}；校验失败（空文件/超 100MB/类型不支持/归档越界）
  * 由 ApiExceptionHandler 统一转 400 {message}。
- * 会话归属校验（优化轮写口径，与 SupportController 一致）：附件上传为写操作，仅会话当前
- * 归属人（owner）可上传；非归属人的原创建人 400「当前由 xx 处理中」，其余 404 防泄露。
+ * 会话归属校验（优化轮写口径 + 三期转派追踪扩展，与 SupportController 一致）：附件上传
+ * 为写操作，仅会话当前归属人（owner）可上传；非归属人的原创建人与转派链历史参与人
+ * 400「当前由 xx 处理中」，其余 404 防泄露。
  */
 @RestController
 @RequestMapping("/api/support/sessions/{sessionId}/attachments")
@@ -56,9 +57,12 @@ public class SupportAttachmentController {
     }
 
     /**
-     * 会话存在且当前用户是归属人（写操作统一口径，优化轮单归属人模型）：
-     * 非归属人的原创建人 400「当前由 xx 处理中」（原提问人只读），其余 404 防泄露
-     * （同 SupportController.requireWriteSession），返回会话行供端点续做状态机校验。
+     * 会话存在且当前用户是归属人（写操作统一口径，优化轮单归属人模型 + 三期转派追踪扩展）：
+     * - 非归属人的原创建人 → 400「当前由 xx 处理中」（原提问人只读）；
+     * - 转派链历史参与人（session_forward_log 出现过的账号，如转回提交者后的原归属人）→
+     *   400「当前由 xx 处理中」（可读不可写，与 SupportController.requireWriteSession 同口径）；
+     * - 其余第三人 → 404（防泄露）。
+     * 返回会话行供端点续做状态机校验。
      */
     private Map<String, Object> requireWriteSession(long id, HttpServletRequest request) {
         Map<String, Object> session = chatStore.findSession(id);
@@ -71,6 +75,10 @@ public class SupportAttachmentController {
         }
         if (String.valueOf(session.get("created_by")).equals(user)) {
             throw new IllegalArgumentException("当前由 " + session.get("owner") + " 处理中，原提问人只读");
+        }
+        // 转派链历史参与人：可读不可写，400 明示当前处理人（非 owner/created_by 时才查轻表）
+        if (chatStore.forwardParticipants(id).contains(user)) {
+            throw new IllegalArgumentException("当前由 " + session.get("owner") + " 处理中");
         }
         throw new ResponseStatusException(HttpStatus.NOT_FOUND, "会话不存在");
     }

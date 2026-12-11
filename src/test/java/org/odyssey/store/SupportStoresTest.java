@@ -33,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * - 优化轮：chat_session 归属列（owner/group_id）读写、listSessions 单归属人语义、
  *   listByStatusFor 红点查询、存量归属/状态迁移映射（owner = claimed_by ?? created_by、
  *   escalated/claimed 统一归 forwarded）
+ * - 三期转派追踪：session_forward_log 读写/参与人去重、listSessions 含转派链历史参与人
  * 全量上下文加载（@SpringBootTest），由 TicketSchemaInitializer 在启动阶段建表迁移。
  */
 @SpringBootTest
@@ -313,6 +314,52 @@ class SupportStoresTest {
         assertEquals(askId, ((Number) messages.get(1).get("ask_id")).longValue(),
                 "assistant 消息应带上收口时的 askId");
         assertNull(messages.get(2).get("ask_id"), "五参重载 ask_id 为 NULL");
+    }
+
+    /**
+     * 转派追踪存储层（三期 forward-trace Task 1）：session_forward_log 写入与时间正序读取、
+     * 字段往返（组转派 to_user 与 to_group_id 同时存）、forwardParticipants from+to 合并去重、
+     * listSessions 可见性扩展——转派链历史参与人（既非 owner 也非 created_by）仍可见，
+     * 局外人不可见。
+     */
+    @Test
+    void 转派链日志读写与历史参与人可见性() {
+        long id = chatStore.createSession("ftcreator", "转派链会话", "support");
+        // 模拟转派链：creator → devA（个人）→ devB（组转派，组 id 7）→ 转回 creator
+        chatStore.addForwardLog(id, "ftcreator", "ftdevA", null);
+        chatStore.addForwardLog(id, "ftdevA", "ftdevB", 7L);
+        chatStore.addForwardLog(id, "ftdevB", "ftcreator", null);
+
+        // 时间正序读取 + 字段往返
+        List<Map<String, Object>> logs = chatStore.forwardLog(id);
+        assertEquals(3, logs.size());
+        assertEquals("ftcreator", logs.get(0).get("from_user"));
+        assertEquals("ftdevA", logs.get(0).get("to_user"));
+        assertNull(logs.get(0).get("to_group_id"), "个人转派不记组 id");
+        assertNotNull(logs.get(0).get("created_at"), "应记录转派时间");
+        assertEquals("ftdevA", logs.get(1).get("from_user"));
+        assertEquals("ftdevB", logs.get(1).get("to_user"));
+        assertEquals(7, ((Number) logs.get(1).get("to_group_id")).intValue(),
+                "组转派 to_group_id 落库");
+        assertEquals("ftdevB", logs.get(2).get("from_user"));
+        assertEquals("ftcreator", logs.get(2).get("to_user"));
+
+        // 参与人合并去重：from_user + to_user（ftcreator 出现两次只算一次）
+        Set<String> participants = new HashSet<>(chatStore.forwardParticipants(id));
+        Set<String> expected = new HashSet<>(Arrays.asList("ftcreator", "ftdevA", "ftdevB"));
+        assertEquals(expected, participants);
+
+        // 无转派记录的会话：日志为空、参与人为空
+        long emptyId = chatStore.createSession("ftempty", "无转派会话", "support");
+        assertTrue(chatStore.forwardLog(emptyId).isEmpty());
+        assertTrue(chatStore.forwardParticipants(emptyId).isEmpty());
+
+        // 可见性扩展：devB 转回后既非 owner 也非 created_by，列表仍可见；局外人不可见
+        chatStore.setOwner(id, "ftcreator");
+        assertTrue(containsId(chatStore.listSessions("ftdevB", "support"), id),
+                "转派链历史参与人列表应仍含该会话");
+        assertFalse(containsId(chatStore.listSessions("ftoutsider", "support"), id),
+                "未参与转派链的局外人不可见");
     }
 
     /** m2：知识库增删改查与关键词检索（命中 title 或 content_md；空关键词等同全量） */

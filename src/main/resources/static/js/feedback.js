@@ -120,5 +120,8 @@ qReset.addEventListener('click', () => {
 
 [qUsername, qType, qFrom, qTo].forEach(el => el.addEventListener('change', loadList));
 
-// 初始加载
-loadList();
+// 初始加载；页面权限门卫（用户体系 Task 6）：无权限不加载本页数据，整页换为无权限底图
+(async () => {
+    if (!(await guardPage())) return;
+    loadList();
+})();
