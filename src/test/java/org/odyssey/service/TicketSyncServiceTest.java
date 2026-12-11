@@ -227,7 +227,7 @@ class TicketSyncServiceTest {
         OnesClient failing = new OnesClient() {
             @Override
             public List<OnesTicket> fetchTicketsCreatedSince(String cookie, long sinceMs) {
-                throw new OnesClient.OnesAuthException("ONES Cookie 已失效，请到「个人中心 → 工单助手配置」更新");
+                throw new OnesClient.OnesAuthException("ONES Cookie 已失效，请管理员到「系统管理 → 全局配置」更新");
             }
         };
         TicketSyncService service = newService(failing);
@@ -258,7 +258,8 @@ class TicketSyncServiceTest {
 
         Map<String, Object> logRow = store.recentSyncLogs(1).get(0);
         assertEquals("failed", logRow.get("status"));
-        assertTrue(String.valueOf(logRow.get("error")).contains("个人中心"), "失败原因应含引导文案");
+        assertTrue(String.valueOf(logRow.get("error")).contains("全局配置"),
+                "失败原因应含引导文案（ONES Cookie 已全局化，指向全局配置）");
         assertTrue(String.valueOf(store.getState(TicketSyncService.KEY_LAST_ERROR)).contains("ONES Cookie"));
         assertNull(store.getState(TicketSyncService.KEY_WATERMARK), "未拉取数据不应推进水位");
     }
@@ -295,6 +296,63 @@ class TicketSyncServiceTest {
         assertNotNull(status.get("last_success_at"));
         assertNotNull(status.get("recent_logs"));
         assertEquals(1, ((List<?>) status.get("recent_logs")).size());
+    }
+
+    /**
+     * 经验提炼开关全局化（三期改造）：全局 insightAutoEnabled 显式 true/false 直接生效；
+     * 全局未设置（null）时回退查任一用户的个人开关（存量兼容）。
+     */
+    @Test
+    void 经验提炼开关全局优先_未设置回退个人存量开关() throws Exception {
+        // 全局显式 false：即使个人开关开着也不提炼（全局为准）
+        org.odyssey.model.GlobalConfig off = globalConfigStore.get();
+        off.setInsightAutoEnabled(false);
+        globalConfigStore.save(off);
+        UserConfig withSwitch = new UserConfig();
+        withSwitch.setOnesCookie("ones-uid=test;");
+        withSwitch.setInsightAutoEnabled(true);
+        configStore.save(TEST_USER, withSwitch);
+        TicketSyncService service = newService(fakeClient(new AtomicInteger(), new AtomicInteger()));
+        service.startSync("manual", TEST_USER);
+        awaitSync(service);
+        Thread.sleep(200);
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM task WHERE type = 'insight_batch'", Integer.class),
+                "全局显式 false 应以全局为准，不触发经验提炼");
+
+        // 全局显式 true：触发提炼联动任务（个人开关无关）
+        org.odyssey.model.GlobalConfig on = globalConfigStore.get();
+        on.setInsightAutoEnabled(true);
+        globalConfigStore.save(on);
+        service.startSync("manual", TEST_USER);
+        awaitSync(service);
+        assertTrue(awaitTaskRow("insight_batch"), "全局 true 应触发经验提炼联动任务");
+
+        // 全局未设置（null）：回退个人存量开关——个人开启仍生效
+        org.odyssey.model.GlobalConfig unset = globalConfigStore.get();
+        unset.setInsightAutoEnabled(null);
+        globalConfigStore.save(unset);
+        service.startSync("manual", TEST_USER);
+        awaitSync(service);
+        assertTrue(awaitTaskRow("insight_batch"), "全局未设置时应回退个人存量开关");
+
+        // 清理全局配置（本类共享同一 @TempDir/config.yaml，防开关泄入其他用例）
+        globalConfigStore.save(new org.odyssey.model.GlobalConfig());
+        jdbc.update("DELETE FROM task WHERE type = 'insight_batch'");
+    }
+
+    /** 轮询等待指定类型的后台任务行出现（最多 3 秒） */
+    private boolean awaitTaskRow(String type) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 3000;
+        while (System.currentTimeMillis() < deadline) {
+            Integer n = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM task WHERE type = ?", Integer.class, type);
+            if (n != null && n > 0) {
+                return true;
+            }
+            Thread.sleep(100);
+        }
+        return false;
     }
 
     @Test

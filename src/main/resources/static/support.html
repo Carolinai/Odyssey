@@ -241,6 +241,39 @@
             max-height: 200px; overflow-y: auto; line-height: 1.7;
         }
 
+        /* 分析中转圈：挂在流式进行中的「分析过程」标题旁，收口后随折叠块重建自动消失 */
+        .trace-spinner {
+            display: inline-block; width: 12px; height: 12px;
+            margin-left: 6px; vertical-align: -1px;
+            border: 2px solid rgba(41, 128, 185, 0.25);
+            border-top-color: #2980b9;
+            border-radius: 50%;
+            animation: trace-spin 0.8s linear infinite;
+        }
+        @keyframes trace-spin { to { transform: rotate(360deg); } }
+
+        /* 「正在分析」占位：文字匀速呼吸（由浅变深再变浅）+ 三点等速跳动（相位错开） */
+        .support-content-loading {
+            display: inline-flex; align-items: center; color: #667;
+        }
+        .support-loading-text {
+            animation: loading-breath 2s linear infinite;
+        }
+        @keyframes loading-breath { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+        .support-loading-dots {
+            display: inline-flex; align-items: flex-end; gap: 4px; margin-left: 6px;
+        }
+        .support-loading-dots i {
+            width: 5px; height: 5px; border-radius: 50%; background: #2980b9;
+            animation: loading-bounce 1s ease-in-out infinite;
+        }
+        .support-loading-dots i:nth-child(2) { animation-delay: 0.15s; }
+        .support-loading-dots i:nth-child(3) { animation-delay: 0.3s; }
+        @keyframes loading-bounce {
+            0%, 100% { transform: translateY(0); opacity: 0.45; }
+            50% { transform: translateY(-4px); opacity: 1; }
+        }
+
         /* 三档标注行：已解决 / 未解决 / 不算问题 */
         .support-mark-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
         .support-mark-label { font-size: 12px; color: #999; }

@@ -41,6 +41,12 @@ public class StoreConfig {
         return new GlobalConfigStore(dataRoot);
     }
 
+    /** 全局菜单配置（菜单全局化）：管理员编辑一份，所有用户侧栏按此渲染 */
+    @Bean
+    public MenuConfigStore menuConfigStore(Path dataRoot) {
+        return new MenuConfigStore(dataRoot);
+    }
+
     @Bean
     public UserConfigStore userConfigStore(Path dataRoot) {
         return new UserConfigStore(dataRoot);

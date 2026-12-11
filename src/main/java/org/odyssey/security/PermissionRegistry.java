@@ -108,7 +108,7 @@ public final class PermissionRegistry {
      * - /api/tasks：后台任务进度轮询（经验/报告/预修复/同步等多个页面共用，无法归入单一权限点）；
      * - /api/images：图片上传/读取（智能支持与环境管理页共用）；
      * - /api/user-config：个人 UI 配置；
-     * - /api/menus：菜单管理控制器当前尚未落地（Task 6 前端菜单改造期评估），前缀先预留映射。
+     * - /api/menus：读取（GET）走 GET 白名单登录即可（全站侧栏数据源），保存/删除走 menus 权限点。
      */
     private static final Map<String, String> API_PERMISSION_MAP;
 
@@ -132,7 +132,7 @@ public final class PermissionRegistry {
         map.put("/api/feedbacks", "feedback");                 // 反馈（控制器为复数 feedbacks）
         map.put("/api/audit", "audit");                        // 审计日志
         map.put("/api/config", "config");                      // 系统配置
-        map.put("/api/menus", "menus");                        // 菜单管理（控制器未落地，预留）
+        map.put("/api/menus", "menus");                        // 菜单管理（保存/删除；GET 走白名单）
         map.put("/api/users", "users");                        // 用户管理（仅 super_admin；me/permissions 白名单例外）
         map.put("/api/roles", "roles");                        // 角色管理（仅 super_admin）
         map.put("/api/build-info", "build-info");              // 构建信息
@@ -181,6 +181,15 @@ public final class PermissionRegistry {
             "/api/users/me/permissions"
     ));
 
+    /**
+     * 仅 GET 放行的白名单（写方法仍按权限点拦截）：
+     * - /api/menus 读取是全站侧栏的数据源，任何登录角色都要能拉；
+     *   保存/删除（PUT/DELETE）不在白名单内，照常命中 menus 权限点。
+     */
+    private static final List<String> GET_ONLY_PREFIXES = Collections.unmodifiableList(Arrays.asList(
+            "/api/menus"
+    ));
+
     /** 请求路径是否命中「登录即可」白名单（最长前缀优先语义与 permissionFor 一致） */
     public static boolean isLoginOnly(String path) {
         if (path == null || path.isEmpty()) {
@@ -192,5 +201,17 @@ public final class PermissionRegistry {
             }
         }
         return false;
+    }
+
+    /** 带 HTTP 方法的白名单判断：GET 额外命中 GET_ONLY_PREFIXES（读侧栏菜单全局配置用） */
+    public static boolean isLoginOnly(String path, String method) {
+        if (path != null && "GET".equalsIgnoreCase(method)) {
+            for (String prefix : GET_ONLY_PREFIXES) {
+                if (path.equals(prefix) || path.startsWith(prefix + "/")) {
+                    return true;
+                }
+            }
+        }
+        return isLoginOnly(path);
     }
 }

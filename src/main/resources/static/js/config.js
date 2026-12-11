@@ -1,7 +1,8 @@
-// 全局配置页：编辑「远程方式 → 唤起链接」映射、GitLab 与 AI（服务器专用 Key）配置
-// （系统级，全站共享），整体保存到服务端（全站共享）
+// 全局配置页：编辑「远程方式 → 唤起链接」映射、GitLab、ONES Cookie（工单同步）与
+// AI（服务器专用 Key）配置（系统级，全站共享），整体保存到服务端（全站共享）
 // 保存以页面当前内容为准全量覆盖；行编辑不实时写回 state，收集发生在保存时
-// 工单助手个人配置（ONES Cookie / 经验提炼开关）见个人中心页
+// ONES Cookie 与经验提炼开关均已全局化（三期改造，工单同步相关配置统一在本页维护）；
+// 个人中心不再承载工单助手配置
 
 const listBox = document.getElementById('launcher-list');
 const mappingBox = document.getElementById('gitlab-mapping-list');
@@ -110,6 +111,8 @@ async function doSave() {
         gitlab_base_url: document.getElementById('gitlab-base-url').value.trim(),
         gitlab_api_token: document.getElementById('gitlab-api-token').value.trim(),
         gitlab_project_mapping: collectRows(mappingBox),
+        ones_cookie: document.getElementById('ones-cookie').value.trim(),
+        insight_auto_enabled: document.getElementById('insight-auto').checked,
         pre_repair_auto_enabled: document.getElementById('prepair-auto').checked,
         ai_base_url: document.getElementById('ai-base-url').value.trim(),
         ai_api_key: document.getElementById('ai-api-key').value.trim(),
@@ -213,6 +216,8 @@ document.getElementById('ai-test').addEventListener('click', async () => {
         renderMappingRows(config.gitlab_project_mapping);
         document.getElementById('gitlab-base-url').value = config.gitlab_base_url || '';
         document.getElementById('gitlab-api-token').value = config.gitlab_api_token || '';
+        document.getElementById('ones-cookie').value = config.ones_cookie || '';
+        document.getElementById('insight-auto').checked = !!config.insight_auto_enabled;
         document.getElementById('prepair-auto').checked = !!config.pre_repair_auto_enabled;
         renderAiFields(config);
     });

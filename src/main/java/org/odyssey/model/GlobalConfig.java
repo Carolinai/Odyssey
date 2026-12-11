@@ -64,11 +64,19 @@ public class GlobalConfig {
     /** 自定义自动同步间隔（分钟），最小 1 */
     private Integer ticketAutoSyncIntervalMinutes;
 
+    /** 工单同步完成后自动提炼「解决经验」（原个人配置，三期改造迁入全局；null 视为关闭，
+     * 存量兼容：全局未设置时回退查任一用户的个人开关） */
+    private Boolean insightAutoEnabled;
+
     /** GitLab 服务地址（如 http://gitlab2.mingdutech），预修复单分支对比用；留空 = 未配置（功能降级） */
     private String gitlabBaseUrl;
 
     /** GitLab API Token（Personal Access Token，read_api 权限）；由使用者自行维护 */
     private String gitlabApiToken;
+
+    /** ONES Cookie（服务级统一账号身份，工单同步拉取共用；原个人配置，三期改造全局化优先，
+     * 个人 UserConfig.onesCookie 仅作存量回退）；敏感项，保存留空不动旧值（照 aiApiKey 口径） */
+    private String onesCookie;
 
     /** 环境数据 project 名 → GitLab 仓库路径 的映射（如 qdt=mdzy-qdt/mdzy-qdt-service-qdtms） */
     private Map<String, String> gitlabProjectMapping = new LinkedHashMap<>();
@@ -94,6 +102,14 @@ public class GlobalConfig {
 
     public Integer getTicketAutoSyncIntervalMinutes() {
         return ticketAutoSyncIntervalMinutes;
+    }
+
+    public Boolean getInsightAutoEnabled() {
+        return insightAutoEnabled;
+    }
+
+    public void setInsightAutoEnabled(Boolean insightAutoEnabled) {
+        this.insightAutoEnabled = insightAutoEnabled;
     }
 
     public void setTicketAutoSyncIntervalMinutes(Integer ticketAutoSyncIntervalMinutes) {
@@ -122,6 +138,14 @@ public class GlobalConfig {
 
     public void setGitlabProjectMapping(Map<String, String> gitlabProjectMapping) {
         this.gitlabProjectMapping = gitlabProjectMapping;
+    }
+
+    public String getOnesCookie() {
+        return onesCookie;
+    }
+
+    public void setOnesCookie(String onesCookie) {
+        this.onesCookie = onesCookie;
     }
 
     public Boolean getPreRepairAutoEnabled() {

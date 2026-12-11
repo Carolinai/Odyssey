@@ -54,6 +54,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -1263,6 +1264,53 @@ class SupportControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("转派对象不存在：t5-ghost"));
         assertEquals("tester", chatStore.findSession(id).get("owner"), "转派失败归属不变");
+    }
+
+    /**
+     * events 端点合成 done（生产冒烟缺陷修复）：SSE 缓冲 2h TTL——用户超时回到会话时
+     * 回放可能为空/缺终止事件，真实 done 永不再来，前端 pending「分析中…」永挂。
+     * 该 ask 不在活跃注册表（agentService 为 @MockBean，isAskActive 默认 false 等效已收口/
+     * 服务重启）时，events 订阅回放末尾补发合成 done——ok 取 support_ask 行终态（收口
+     * 成功 true / 失败落库 false，不误导标注）；活跃中的 ask 不补发（真实 done 照常到达）。
+     */
+    @Test
+    void events已收口ask补发合成done_活跃不补发() throws Exception {
+        long id = createSession();
+        // 收口成功落库（ok=1）→ 合成 done ok=true
+        long askId = askStore.insert(id, "tester", "已收口的提问");
+        askStore.update(askId, "答案", 0, null, 10L, true, "正常收口");
+        MvcResult async = mvc.perform(get("/api/support/asks/" + askId + "/events")
+                        .param("since", "0"))
+                .andExpect(status().isOk())
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        MvcResult done = mvc.perform(asyncDispatch(async)).andExpect(status().isOk()).andReturn();
+        String body = done.getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertTrue(body.contains("\"type\":\"done\""), "回放末尾应有合成 done，实际：" + body);
+        assertTrue(body.contains("\"ok\":true"), "合成 done ok 应取 ask 行终态（成功=true），实际：" + body);
+
+        // 失败落库（ok=0）→ 合成 done ok=false（不误导标注）
+        long failedAsk = askStore.insert(id, "tester", "失败落库的提问");
+        askStore.update(failedAsk, "", 0, null, 10L, false, "模型返回正文为空");
+        MvcResult async2 = mvc.perform(get("/api/support/asks/" + failedAsk + "/events")
+                        .param("since", "0"))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        String body2 = mvc.perform(asyncDispatch(async2)).andReturn()
+                .getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertTrue(body2.contains("\"type\":\"done\""), "失败落库 ask 也应补发合成 done");
+        assertTrue(body2.contains("\"ok\":false"), "合成 done ok 应取 ask 行终态（失败=false），实际：" + body2);
+
+        // 活跃中的 ask（isAskActive=true 打桩）：真实 done 会照常到达，不补发合成 done
+        when(agentService.isAskActive(anyLong())).thenReturn(true);
+        long activeAsk = askStore.insert(id, "tester", "活跃中的提问");
+        MvcResult async3 = mvc.perform(get("/api/support/asks/" + activeAsk + "/events")
+                        .param("since", "0"))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        String body3 = mvc.perform(asyncDispatch(async3)).andReturn()
+                .getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertFalse(body3.contains("\"type\":\"done\""), "活跃 ask 不应补发合成 done，实际：" + body3);
     }
 
     // ------------------------------------------------------------------

@@ -14,7 +14,7 @@
 <main class="container">
     <h1>个人中心</h1>
     <p class="page-hint">
-        系统不建立独立账号，你的用户身份即 Jenkins 账号；后续各项业务权限均基于该身份控制。
+        你的用户身份支持 Jenkins 账号与 Odyssey 本地账号（见下方「身份来源」），各项业务权限均基于该身份控制。
     </p>
 
     <div class="form-section">
@@ -28,40 +28,20 @@
         </div>
         <div class="profile-row">
             <span class="profile-label">身份来源</span>
-            <span>Jenkins 账号（登录时经 Jenkins 校验）</span>
+            <span id="profile-identity">加载中…</span>
         </div>
         <div class="profile-row">
             <span class="profile-label">凭据保存</span>
-            <span>仅保存在服务器会话中，注销或会话过期即失效</span>
+            <span id="profile-credential">加载中…</span>
         </div>
     </div>
 
     <div class="form-section">
-        <h2>工单助手配置（个人）</h2>
+        <h2>工单助手配置</h2>
         <p class="page-hint">
-            以下配置属于<strong>你个人</strong>：工单同步使用你的 ONES 账号身份拉取数据，每位使用者各自配置、互不影响。
-            AI 能力已改为<strong>服务器级配置</strong>（服务器专用 Key，全站共用），无需在此配置——
-            如 AI 不可用请联系管理员在<a href="/config.html">全局配置</a>检查；系统级的定时同步开关与频率在<a href="/ticket-sync.html">工单同步页</a>设置。
+            工单同步相关配置（ONES Cookie、经验提炼开关）已全部移至<a href="/config.html">全局配置</a>统一管理；
+            AI 能力为<strong>服务器级配置</strong>（服务器专用 Key，全站共用）；定时同步的开关与频率在<a href="/ticket-sync.html">工单同步页</a>设置。个人中心仅展示登录身份信息。
         </p>
-        <div class="form-row">
-            <label for="ucfg-ones-cookie">ONES Cookie</label>
-            <input id="ucfg-ones-cookie" type="password" autocomplete="new-password"
-                   placeholder="ones-uid=...; ones-lt=...; （整段复制）">
-            <button class="icon-btn" type="button" data-reveal="ucfg-ones-cookie">显示</button>
-        </div>
-        <p class="page-hint" style="margin-top: -6px;">
-            从已登录 ONES 的浏览器获取（F12 → 网络 → 任意请求 → 请求头里的整段 Cookie），
-            <strong>过期后同步会失败</strong>，届时回到本页更新即可。
-        </p>
-        <div class="form-row">
-            <label for="ucfg-insight-auto">经验提炼</label>
-            <input id="ucfg-insight-auto" type="checkbox" style="flex: 0 0 auto;">
-            <span style="font-size: 13px; color: #555;">工单同步完成后自动提炼「解决经验」（供看板参考与后续问答使用）</span>
-        </div>
-    </div>
-
-    <div class="action-bar">
-        <button id="save-personal-config" class="btn btn-primary">保存</button>
     </div>
 </main>
 </div>

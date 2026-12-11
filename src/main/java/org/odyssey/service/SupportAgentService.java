@@ -135,6 +135,10 @@ public class SupportAgentService implements AnswerBridge {
     /** 中断标记注册表（askId→TRUE，优化轮 Task 3）：cancelAsk 置位，循环在检查点读取、finally 摘除 */
     private final ConcurrentHashMap<Long, Boolean> cancelFlags =
             new ConcurrentHashMap<>();
+    /** 活跃 ask 注册表（askId→TRUE）：ask 起跑前置位、循环 finally 摘除（无论正常收口/中断/异常），
+     * SSE 订阅端点据此判断「回放缺终止事件时是否补发合成 done」（生产冒烟缺陷修复） */
+    private final ConcurrentHashMap<Long, Boolean> activeAsks =
+            new ConcurrentHashMap<>();
     private final AtomicLong threadSeq = new AtomicLong();
 
     public SupportAgentService(List<SupportTool> tools, AiGatewayClient ai,
@@ -243,6 +247,8 @@ public class SupportAgentService implements AnswerBridge {
         String actualModel = (chosen == null || chosen.isEmpty())
                 ? globalConfigStore.get().getAiModel() : chosen;
         long askId = askStore.insert(sessionId, user, question, actualModel, customer, products);
+        // 活跃注册表置位（起跑前置位：排队等待中也算活跃，真实 done/error 会照常到达）
+        activeAsks.put(askId, Boolean.TRUE);
         String prompt = systemPrompt == null || systemPrompt.trim().isEmpty()
                 ? SYSTEM_PROMPT : systemPrompt;
         String askAlert = extractionWatch.recordAsk(user);
@@ -564,7 +570,20 @@ public class SupportAgentService implements AnswerBridge {
             // 中断标记一并摘除（优化轮 Task 3）：无论循环以何种方式结束都清理，
             // 防标记残留导致同 askId 复用（自增 id 不会复用，摘除主要为防内存泄漏）
             cancelFlags.remove(askId);
+            // 活跃注册表摘除（在真实 done/error 事件发布之后才走到这里，SSE 订阅端点的
+            // 「不活跃 → 回放缺 done 补发合成 done」判定因此不会与真实终止事件竞争）
+            activeAsks.remove(askId);
         }
+    }
+
+    /**
+     * 该 askId 是否仍在活跃注册表中（自 {@link #ask} 起跑前置位、循环 finally 摘除）：
+     * SSE 订阅端点据此判断「回放缺终止事件时是否补发合成 done」——活跃中的 ask 真实
+     * done/error 会照常到达，不补发；不活跃（已收口/中断/异常兜底结束，或服务重启后
+     * 内存注册表丢失的历史行）且回放缺 done 时补发，前端 pending「分析中…」不永挂。
+     */
+    public boolean isAskActive(long askId) {
+        return activeAsks.containsKey(askId);
     }
 
     /** 追加 ChatStore 最近若干轮历史（user 截 4000 / assistant 截 6000 字；不含本次提问） */

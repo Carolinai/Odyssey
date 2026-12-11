@@ -63,9 +63,9 @@ function toast(message) {
 }
 
 // ---------- 全站左侧菜单 ----------
-// 全局默认菜单（内置）；个人自定义存 localStorage，存在即整体覆盖默认。
+// 内置默认菜单：服务端未配置全局菜单（或读取失败）时回退使用。
 // 支持两级：组节点带 children（key 以 group- 开头，供图标与展开状态识别），
-// 子项结构与旧版平铺项一致（内置项带 key，自定义项只有 label/url）
+// 子项结构与平铺项一致（内置项带 key，自定义项只有 label/url）
 const DEFAULT_MENUS = [
     // 「AI能力」一级组（菜单重排 v10）：置顶，汇聚 AI 相关页面；经验库从工单组移入
     { key: 'group-ai', label: 'AI能力', children: [
@@ -101,224 +101,24 @@ const DEFAULT_MENUS = [
     ] }
 ];
 
-const MENU_STORE_KEY = 'odyssey.menus.custom';
-/** 内置菜单版本：结构调整或新增内置菜单项时 +1，落后的个人存档会自动迁移/补入。
- * v10 已被 M3 的「支持看板」平铺项占用（存量存档可能是 v10），故本次菜单重排取 v11。
- * v12：新增「用户管理」进系统组（用户体系 Task 4）——纯新增无重排，
- * 存档迁移走统一的「宁全勿缺」补新逻辑（addMissingBuiltins 会把缺项补进系统组末尾）
- * v13：新增「角色管理」进系统组、置于用户管理之后（用户体系 Task 5）——同为纯新增 */
-const MENU_VERSION = 13;
+// ---------- 全局菜单配置（菜单全局化） ----------
+// 菜单顺序与内容为服务级共享配置（管理员在菜单管理页编辑，落服务端 menus.yaml），
+// 所有用户按同一份渲染；未配置/读取失败时回退内置默认菜单 DEFAULT_MENUS。
+let _globalMenus = null;        // 服务端下发的全局菜单（未配置为 null）
+let _globalMenusPromise = null; // 本页拉取去重句柄
 
-// 把 DEFAULT_MENUS 中个人存档缺失的内置项补入：平铺项追加到末尾，组子项补到对应组 children 末尾。
-// 按 key/url 判重（v10 起内置项都在组内，平铺与组子项都要查，防组内已有项被重复补成平铺），
-// 尊重用户已有的排序与改名；组节点在存档中不存在时不凭空生成（尊重用户已删除整组）
-function addMissingBuiltins(items) {
-    const has = (key, url) => items.some(m => {
-        if (!m) return false;
-        if (m.key === key || (url && m.url === url)) return true;
-        return (m.children || []).some(c => c && (c.key === key || (url && c.url === url)));
-    });
-    DEFAULT_MENUS.forEach(d => {
-        if (!d.children) {
-            if (!has(d.key, d.url)) {
-                items.push(JSON.parse(JSON.stringify(d)));
-            }
-            return;
+/** 拉取全局菜单配置（本页去重）：服务端未配置或请求失败时保持 null（用内置默认） */
+function loadGlobalMenus() {
+    if (_globalMenusPromise) return _globalMenusPromise;
+    _globalMenusPromise = api('/api/menus').then(data => {
+        if (data && Array.isArray(data.items) && data.items.length > 0) {
+            _globalMenus = data.items;
         }
-        const group = items.find(m => m && m.key === d.key && Array.isArray(m.children));
-        if (!group) return;
-        d.children.forEach(c => {
-            if (!group.children.some(x => x && (x.key === c.key || x.url === c.url))) {
-                group.children.push(JSON.parse(JSON.stringify(c)));
-            }
-        });
-    });
+        return _globalMenus;
+    }).catch(() => null); // 拉取失败不阻塞侧栏渲染：按未配置处理
+    return _globalMenusPromise;
 }
 
-// v2→v3 迁移：把平铺的个人存档按内置组归拢成两级结构。
-// 保留用户对子项的改名/排序/显隐（原对象引用直接搬入）；
-// 组插在第一个被收集子项原来的位置；未匹配任何组的项保持原位；
-// 组内一个子项都没匹配到时不生成该组（用户已全部删除则尊重其选择）
-function migrateToGroups(items) {
-    const inserts = [];       // {at: 插入下标, node: 组节点}
-    const consumed = new Set();
-    DEFAULT_MENUS.forEach(g => {
-        if (!g.children) return;
-        const keys = new Set(), urls = new Set();
-        g.children.forEach(c => { keys.add(c.key); urls.add(c.url); });
-        const first = items.findIndex(m => m && (keys.has(m.key) || urls.has(m.url)));
-        if (first === -1) return;
-        const children = [];
-        items.forEach((m, i) => {
-            if (m && (keys.has(m.key) || urls.has(m.url))) { children.push(m); consumed.add(i); }
-        });
-        inserts.push({ at: first, node: { key: g.key, label: g.label, children: children, visible: true } });
-    });
-    const out = [];
-    items.forEach((m, i) => {
-        const ins = inserts.find(x => x.at === i);
-        if (ins) out.push(ins.node);
-        if (!consumed.has(i)) out.push(m);
-    });
-    return out;
-}
-
-/** 读取个人菜单覆盖；未自定义或数据不合法时返回 null */
-function loadMenuOverride() {
-    try {
-        const raw = JSON.parse(localStorage.getItem(MENU_STORE_KEY));
-        // 兼容两种存档格式：旧版为纯数组（视为 v1），新版为 {version, items}
-        let items, version;
-        if (Array.isArray(raw)) {
-            items = raw;
-            version = 1;
-        } else if (raw && Array.isArray(raw.items)) {
-            items = raw.items;
-            version = raw.version || 1;
-        }
-        if (!items || items.length === 0) return null;
-        // 过滤 null/非对象项（手工编辑或历史脏数据），避免后续渲染抛错致侧栏整体失效
-        const seenMenuSig = new Set();
-        let dedupChanged = false;
-        items = items.filter(m => {
-            if (!m || typeof m !== 'object') return false;
-            // 按 key/url 去重：历史版本迁移曾把「构建信息」重复插入平铺层，就地修复已污染存档
-            const sig = (m.key || m.url) ? (m.key || '') + '|' + (m.url || '') : null;
-            if (!sig) return true;
-            if (seenMenuSig.has(sig)) { dedupChanged = true; return false; }
-            seenMenuSig.add(sig);
-            return true;
-        });
-        // 内置菜单地址变更时同步旧的个人覆盖（仅纠正未被用户改过的默认地址）
-        items.forEach(m => {
-            if (m && m.key === 'jenkins' && m.url === '/index.html?view=jenkins') {
-                m.url = '/jenkins.html';
-            }
-        });
-        // 存档落后于内置版本时（v5 起统一「宁全勿缺」口径）：先按需归拢组结构，再补入缺失的内置项。
-        // 注意：补新会把用户此前主动删除的内置项翻回来——这是 v5 的有意取舍：
-        // 旧迁移只对 version>=3 补新，v2 存档归拢后直接存成最新版本号，导致
-        // 预修复单/工单问答/构建信息等后加项永久缺失（2026-11-21 服务器端实测）
-        if (version < MENU_VERSION) {
-            if (version < 3) {
-                items = migrateToGroups(items);
-            }
-            // v5→v6：构建信息从工单组子项提升为一级菜单，置于 Jenkins 视图上方；
-            // 组内已有则整项搬出（保留用户改名/显隐），仅当组内外都没有时由补新逻辑追加
-            const ticketGroup = items.find(m => m && m.key === 'group-ticket' && Array.isArray(m.children));
-            let flatInfo = items.find(m => m && (m.key === 'build-info' || m.url === '/build-info.html'));
-            if (ticketGroup) {
-                const idx = ticketGroup.children.findIndex(c =>
-                        c && (c.key === 'build-info' || c.url === '/build-info.html'));
-                if (idx >= 0) {
-                    const moved = ticketGroup.children.splice(idx, 1)[0];
-                    if (!flatInfo) flatInfo = moved;
-                }
-            }
-            // 仅当构建信息是从工单组搬出（原存档没有平铺项）时才插到 Jenkins 上方；
-            // 已是平铺项则保持原位，避免再次插入致菜单出现两个「构建信息」
-            if (flatInfo && !items.includes(flatInfo)) {
-                const at = items.findIndex(m => m && m.key === 'jenkins');
-                items.splice(at >= 0 ? at : items.length, 0, flatInfo);
-            }
-            addMissingBuiltins(items);
-            // 补新追加的构建信息在末尾，统一归位到 Jenkins 视图上方
-            const info = items.find(m => m && (m.key === 'build-info' || m.url === '/build-info.html'));
-            if (info) {
-                const cur = items.indexOf(info);
-                const jenkins = items.findIndex(m => m && m.key === 'jenkins');
-                if (jenkins >= 0 && cur > jenkins) {
-                    items.splice(cur, 1);
-                    items.splice(items.findIndex(m => m && m.key === 'jenkins'), 0, info);
-                }
-            }
-            // v6→v7：智能支持为新增一级菜单，补入（在末尾）后归位到菜单顶部，与 DEFAULT_MENUS 顺序一致
-            const support = items.find(m => m && (m.key === 'support' || m.url === '/support.html'));
-            if (support) {
-                const cur = items.indexOf(support);
-                if (cur > 0) {
-                    items.splice(cur, 1);
-                    items.unshift(support);
-                }
-            }
-            // v7→v8：「排查知识」为新增一级菜单，addMissingBuiltins 补入在末尾后，归位到「智能支持」下方
-            const knowledgeItem = items.find(m => m && (m.key === 'knowledge' || m.url === '/knowledge.html'));
-            if (knowledgeItem) {
-                const cur = items.indexOf(knowledgeItem);
-                const supportIdx = items.findIndex(m => m && (m.key === 'support' || m.url === '/support.html'));
-                if (supportIdx >= 0 && cur !== supportIdx + 1) {
-                    items.splice(cur, 1);
-                    items.splice(items.findIndex(m => m && (m.key === 'support' || m.url === '/support.html')) + 1, 0, knowledgeItem);
-                }
-            }
-            // v8→v9：「项目组设置」为新增一级菜单，addMissingBuiltins 补入在末尾后，归位到「排查知识」下方
-            const pgItem = items.find(m => m && (m.key === 'project-groups' || m.url === '/group-management.html'));
-            if (pgItem) {
-                const cur = items.indexOf(pgItem);
-                const knowledgeIdx = items.findIndex(m => m && (m.key === 'knowledge' || m.url === '/knowledge.html'));
-                if (knowledgeIdx >= 0 && cur !== knowledgeIdx + 1) {
-                    items.splice(cur, 1);
-                    items.splice(knowledgeIdx + 1, 0, pgItem);
-                }
-            }
-            // v10→v11（菜单重排）：新增一级组「AI能力」置顶（智能支持/支持看板/排查知识/经验库），
-            // 经验库移出工单组，项目组设置移入系统组（全局配置之后）。
-            // 子项原对象搬入，保留用户改名/显隐；幂等——已在目标组内的项不重复搬。
-            // 兼容两类存量：v9 平铺档案与 M3 v10 档案（支持看板为平铺项），统一归入新结构
-            const collectItem = key => {
-                // 收集该 key 的全部出现（工单组子项 + 平铺层），保留文档序首个，多余副本丢弃
-                // ——历史迁移/补新可能产生双份（如系统组被补入 project-groups 的同时平铺层还有一份）
-                const found = [];
-                const ticketGroup = items.find(m => m && m.key === 'group-ticket' && Array.isArray(m.children));
-                if (ticketGroup) {
-                    for (let i = ticketGroup.children.length - 1; i >= 0; i--) {
-                        const c = ticketGroup.children[i];
-                        if (c && c.key === key) found.push(ticketGroup.children.splice(i, 1)[0]);
-                    }
-                }
-                for (let i = items.length - 1; i >= 0; i--) {
-                    if (items[i] && items[i].key === key) found.push(items.splice(i, 1)[0]);
-                }
-                return found.length ? found[found.length - 1] : null;
-            };
-            // 1) AI能力组：按内置顺序归位四个子项（存档已有的搬入，缺失的用内置定义补）
-            const aiGroup = items.find(m => m && m.key === 'group-ai' && Array.isArray(m.children))
-                || { key: 'group-ai', label: 'AI能力', children: [], visible: true };
-            const aiDefault = DEFAULT_MENUS.find(m => m.key === 'group-ai');
-            aiDefault.children.forEach(def => {
-                if (aiGroup.children.some(c => c && (c.key === def.key || c.url === def.url))) return;
-                aiGroup.children.push(collectItem(def.key) || JSON.parse(JSON.stringify(def)));
-            });
-            const aiIdx = items.indexOf(aiGroup);
-            if (aiIdx > 0) items.splice(aiIdx, 1); // 摘出旧位置
-            if (aiIdx !== 0) items.unshift(aiGroup); // 置顶（已在其位则不动）
-            // 2) 项目组设置归入系统组：先清平铺层/工单组冗余（前一步 addMissingBuiltins
-            // 可能已按默认把一份补进系统组，同时平铺层还有一份——以系统组内为准）
-            const sysGroup = items.find(m => m && m.key === 'group-system' && Array.isArray(m.children));
-            const pgFlat = collectItem('project-groups');
-            if (sysGroup && !sysGroup.children.some(c => c && c.key === 'project-groups')) {
-                const pg = pgFlat || JSON.parse(JSON.stringify(
-                    DEFAULT_MENUS.find(m => m.key === 'group-system').children.find(c => c.key === 'project-groups')));
-                const cfgIdx = sysGroup.children.findIndex(c => c && c.key === 'config');
-                sysGroup.children.splice(cfgIdx >= 0 ? cfgIdx + 1 : 0, 0, pg);
-            }
-            saveMenuOverride(items); // 以当前版本重新存档
-        } else if (dedupChanged) {
-            saveMenuOverride(items); // 版本已最新但清除了历史重复项：就地重存
-        }
-        return items;
-    } catch (e) {
-        return null;
-    }
-}
-
-function saveMenuOverride(items) {
-    localStorage.setItem(MENU_STORE_KEY, JSON.stringify({ version: MENU_VERSION, items: items }));
-}
-
-function clearMenuOverride() {
-    localStorage.removeItem(MENU_STORE_KEY);
-}
 
 // ---------- 权限快照与菜单过滤（用户体系 Task 6） ----------
 // 每次页面加载实拉 GET /api/users/me/permissions（{permissions:[权限点key], hasJenkins, role, name}）：
@@ -464,12 +264,12 @@ async function guardPage(pageKey) {
     return false;
 }
 
-/** 当前生效的菜单：个人自定义 > 全局默认；visible === false 的项不显示。
+/** 当前生效的菜单：全局配置 > 内置默认；visible === false 的项不显示。
  * 权限过滤收敛在此（Task 6 修复）：_permData 就绪后自动叠加权限集过滤，
  * 任何调用方（renderSidebar / 红点轮询 / 未来新增）拿到的都是过滤后的视图；
- * 菜单管理页编辑用 loadMenuOverride()/DEFAULT_MENUS 直取，不受影响。 */
+ * 调用前须先 await loadGlobalMenus()（renderSidebar / 菜单管理页已保证）。 */
 function currentMenus() {
-    return filterMenusByPermission(loadMenuOverride() || DEFAULT_MENUS, _permData);
+    return filterMenusByPermission(_globalMenus || DEFAULT_MENUS, _permData);
 }
 
 // 内置菜单图标（细线 SVG，颜色随菜单文字）；自定义菜单项统一用链环图标
@@ -731,7 +531,9 @@ function buildMenuGroup(menu, page) {
 }
 
 // 自定义滚动滑块：原生滚动条已隐藏（占宽为 0），滑块为覆盖层，悬停菜单区时显示。
-// 滑块在滚动容器内部，absolute 定位随内容滚动，因此 top 需叠加 scrollTop 同步
+// 滑块在滚动容器内部，absolute 定位随内容滚动，因此 top 需叠加 scrollTop 同步。
+// 同时记忆菜单区滚动位置（sessionStorage）：点击菜单跳页后侧栏重建时回到原滚动处，不跳回顶部
+const SIDENAV_SCROLL_KEY = 'odyssey.sidebar.scroll';
 function initSideNavThumb(nav) {
     if (!nav || nav.dataset.thumbInit) return;
     nav.dataset.thumbInit = '1';
@@ -748,10 +550,27 @@ function initSideNavThumb(nav) {
         thumb.style.height = h + 'px';
         thumb.style.top = (nav.scrollTop + ratio * maxTop) + 'px';
     }
-    nav.addEventListener('scroll', sync, { passive: true });
+    nav.addEventListener('scroll', () => {
+        sync();
+        if (nav.dataset.restoringScroll) return; // 恢复期间抑制保存：布局未稳时设置会被钳制，钳制值不能污染记忆
+        try { sessionStorage.setItem(SIDENAV_SCROLL_KEY, String(nav.scrollTop)); } catch (e) { /* 忽略存储失败 */ }
+    }, { passive: true });
     // 分组展开/收起会改变内容高度，点击后下一帧重新测量
     nav.addEventListener('click', () => requestAnimationFrame(sync));
     nav.addEventListener('mouseenter', sync);
+    // 恢复上次滚动位置（页面跳转后侧栏重建）。
+    // 注意：底部用户卡片是异步追加的，追加前 nav 偏高、可滚动上限偏小，此时恢复会被
+    // 浏览器钳制到偏小的值——因此先立即恢复一次，卡片追加后（布局定型）由 renderSidebar
+    // 再调一次 nav.__restoreScroll()。恢复期间抑制保存，避免钳制值覆盖记忆。
+    nav.__restoreScroll = () => {
+        nav.dataset.restoringScroll = '1';
+        try {
+            const saved = parseInt(sessionStorage.getItem(SIDENAV_SCROLL_KEY), 10);
+            if (saved > 0) nav.scrollTop = saved;
+        } catch (e) { /* 忽略存储失败 */ }
+        requestAnimationFrame(() => { delete nav.dataset.restoringScroll; });
+    };
+    nav.__restoreScroll();
     sync();
 }
 
@@ -783,8 +602,9 @@ async function renderSidebar() {
     brand.appendChild(brandLink);
     side.appendChild(brand);
 
-    // 菜单项统一收进独立滚动区：菜单再长也只在中间区域滚动，底部按钮和用户卡片固定不动
-    await loadMyPermissions();
+    // 权限快照与全局菜单并行拉取（用户体系 Task 6 + 菜单全局化）：
+    // 权限按当前账号校验缓存归属，currentMenus() 内部完成过滤
+    await Promise.all([loadMyPermissions(), loadGlobalMenus()]);
     const menus = currentMenus();
     const nav = document.createElement('nav');
     nav.className = 'side-nav';
@@ -816,7 +636,10 @@ async function renderSidebar() {
     // 最底部用户卡片：展示当前登录用户（中文显示名 + 账号），点卡片/「个人中心」进个人信息页
     loadMe().then(me => {
         if (me && me.user) side.appendChild(buildUserCard(me.name || me.user, me.user));
-    }).catch(() => { /* 未登录：api() 已统一跳登录页 */ });
+        if (nav.__restoreScroll) nav.__restoreScroll(); // 卡片追加改变了 nav 高度，布局定型后再恢复一次滚动位置
+    }).catch(() => {
+        if (nav.__restoreScroll) nav.__restoreScroll(); // 无卡片路径同样等最终布局
+    });
 
     // 待认领红点轮询（有「智能支持」菜单才启动）——传过滤后的菜单，无权限不轮询
     startBadgePoll(menus);

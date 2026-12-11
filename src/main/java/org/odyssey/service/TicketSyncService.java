@@ -37,9 +37,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * 同步全程异步执行（单线程互斥），接口层只负责触发与查状态。
  *
- * ONES Cookie 为个人配置（工单 13）：手动同步用触发用户的 Cookie；
- * 定时同步（无登录用户）优先用上次同步成功用户的 Cookie，否则任取一个已配置用户，
- * 一个都没有则跳过（手动入口由控制器在触发前拦截并提示）。
+ * ONES Cookie（三期改造全局化优先）：优先全局配置 onesCookie（服务级统一账号身份，
+ * 管理员在「系统管理 → 全局配置」维护）；全局未配置时回退个人配置（工单 13 存量兼容）：
+ * 手动同步用触发用户的 Cookie，定时同步（无登录用户）优先用上次同步成功用户的 Cookie，
+ * 否则任取一个已配置用户，一个都没有则跳过（手动入口由控制器在触发前拦截并提示）。
  */
 @Service
 public class TicketSyncService {
@@ -155,21 +156,26 @@ public class TicketSyncService {
     // ---- 同步主体 ----
 
     private void runSync(String triggerType, String triggerUser) {
-        // 解析本次同步使用的个人 ONES Cookie：手动 → 触发用户；
-        // 定时 → 优先上次同步成功的用户，否则任取一个已配置用户（工单 13 Q2 决策）
+        // ONES Cookie 来源（三期改造：全局化优先）：优先全局配置 onesCookie（服务级统一账号
+        // 身份，管理员在「系统管理 → 全局配置」维护）；全局未配置时回退个人 UserConfig.onesCookie
+        //（存量兼容）。个人 Cookie 的解析口径（手动 → 触发用户；定时 → 优先上次同步成功的
+        // 用户，否则任取一个已配置用户，工单 13 Q2 决策）仅在回退路径生效
+        String globalCookie = globalConfigStore.get().getOnesCookie();
+        boolean globalConfigured = globalCookie != null && !globalCookie.trim().isEmpty();
         String syncUser = triggerUser != null ? triggerUser : resolveAutoSyncUser();
-        String cookie = syncUser == null ? null : configStore.get(syncUser).getOnesCookie();
+        String cookie = globalConfigured ? globalCookie.trim()
+                : (syncUser == null ? null : configStore.get(syncUser).getOnesCookie());
         if (cookie == null || cookie.trim().isEmpty()) {
             if (triggerUser != null) {
                 // 控制器已在触发前拦截，此处兜底：记一条失败日志供同步页提示
-                String msg = "未配置 ONES Cookie：请到「个人中心 → 工单助手配置」填写并保存后再同步";
+                String msg = "未配置 ONES Cookie：请管理员到「系统管理 → 全局配置」填写 ONES Cookie 后再同步";
                 long startMs = System.currentTimeMillis();
                 boolean full = store.getState(KEY_WATERMARK) == null || store.getState(KEY_WATERMARK).isEmpty();
                 long logId = store.startSyncLog(full ? "full" : "incremental", triggerType, startMs);
                 store.finishSyncLog(logId, "failed", 0, 0, 0, System.currentTimeMillis(), msg);
                 store.setState(KEY_LAST_ERROR, msg);
             } else {
-                log.warn("自动同步跳过：没有任何用户配置 ONES Cookie");
+                log.warn("自动同步跳过：全局配置与个人配置均未配置 ONES Cookie");
             }
             return;
         }
@@ -234,40 +240,49 @@ public class TicketSyncService {
                     System.currentTimeMillis(), null);
             log.info("工单同步完成：{} 条工单，评论 {} 条，历史 {} 条", ticketCount, commentCount, historyCount);
 
-            // 5. 经验提炼联动（工单 11 / D14）：开关为个人配置，按本次同步用户的设置判断；
-            //    只提炼本次同步到的已解决工单（无经验的那部分由提炼任务自己跳过已有经验得出），
-            //    单次任务受批上限保护，存量未提炼的部分靠后续同步或手动触发继续
-            if (Boolean.TRUE.equals(configStore.get(syncUser).getInsightAutoEnabled())
-                    && !solvedUuids.isEmpty()) {
-                long taskId = taskExecutor.submit("insight_batch", null, syncUser,
-                        ctx -> insightService.run(ctx, syncUser, solvedUuids, null));
-                log.info("同步完成，已提交自动经验提炼任务 {}（本次已解决工单 {} 张，user={}）",
-                        taskId, solvedUuids.size(), syncUser);
-            }
-
-            // 6. 预修复单自动生成联动（issue 19）：全局开关（默认关），对本次**新增**工单逐条生成；
-            //    已有预修复单记录的工单幂等跳过（全量重跑不重复生成）；单条失败不影响后续（run 内部落 failed）
-            if (Boolean.TRUE.equals(globalConfigStore.get().getPreRepairAutoEnabled())
-                    && !newUuids.isEmpty()) {
-                java.util.List<String> targets = preRepairService.filterPending(newUuids);
-                if (!targets.isEmpty()) {
-                    long taskId = taskExecutor.submit("pre_repair_auto", null, syncUser, ctx -> {
-                        for (int i = 0; i < targets.size(); i++) {
-                            ctx.progress(100 * i / targets.size(),
-                                    "预修复单 " + (i + 1) + "/" + targets.size());
-                            preRepairService.generateOne(ctx, syncUser, targets.get(i));
-                        }
-                    });
-                    log.info("同步完成，已提交预修复单自动生成任务 {}（本次新增工单 {} 张，user={}）",
-                            taskId, targets.size(), syncUser);
+            // 5-7 联动任务均依赖本次同步用户（经验提炼开关/预修复单/索引任务按用户记账）：
+            // 全局 Cookie 覆盖「无任何个人配置用户」的定时同步时 syncUser 为 null——联动任务
+            // 跳过（此前该场景整个同步都不会发生，无行为回退）；手动触发恒有触发用户
+            if (syncUser != null) {
+                // 5. 经验提炼联动（工单 11 / D14）：开关已全局化（三期改造，原个人配置迁入全局）——
+                //    优先全局 insightAutoEnabled（null=未设置），全局未设置时回退查任一用户的
+                //    个人开关（存量兼容，全局显式 true/false 以全局为准）；只提炼本次同步到的
+                //    已解决工单（无经验的那部分由提炼任务自己跳过已有经验得出），
+                //    单次任务受批上限保护，存量未提炼的部分靠后续同步或手动触发继续
+                if (insightAutoEnabled()
+                        && !solvedUuids.isEmpty()) {
+                    long taskId = taskExecutor.submit("insight_batch", null, syncUser,
+                            ctx -> insightService.run(ctx, syncUser, solvedUuids, null));
+                    log.info("同步完成，已提交自动经验提炼任务 {}（本次已解决工单 {} 张，user={}）",
+                            taskId, solvedUuids.size(), syncUser);
                 }
-            }
 
-            // 7. 语义检索索引联动（issue 27）：同步后增量补齐工单向量（无开关，任务体内部
-            //    对 AI 未配置 no-op，单批失败跳过下轮重试），问答检索的语义档依赖此索引
-            long semanticTaskId = taskExecutor.submit("embedding_index", null, syncUser,
-                    ctx -> semanticIndexService.indexOutdated(ctx, syncUser));
-            log.info("同步完成，已提交语义索引任务 {}（user={}）", semanticTaskId, syncUser);
+                // 6. 预修复单自动生成联动（issue 19）：全局开关（默认关），对本次**新增**工单逐条生成；
+                //    已有预修复单记录的工单幂等跳过（全量重跑不重复生成）；单条失败不影响后续（run 内部落 failed）
+                if (Boolean.TRUE.equals(globalConfigStore.get().getPreRepairAutoEnabled())
+                        && !newUuids.isEmpty()) {
+                    java.util.List<String> targets = preRepairService.filterPending(newUuids);
+                    if (!targets.isEmpty()) {
+                        long taskId = taskExecutor.submit("pre_repair_auto", null, syncUser, ctx -> {
+                            for (int i = 0; i < targets.size(); i++) {
+                                ctx.progress(100 * i / targets.size(),
+                                        "预修复单 " + (i + 1) + "/" + targets.size());
+                                preRepairService.generateOne(ctx, syncUser, targets.get(i));
+                            }
+                        });
+                        log.info("同步完成，已提交预修复单自动生成任务 {}（本次新增工单 {} 张，user={}）",
+                                taskId, targets.size(), syncUser);
+                    }
+                }
+
+                // 7. 语义检索索引联动（issue 27）：同步后增量补齐工单向量（无开关，任务体内部
+                //    对 AI 未配置 no-op，单批失败跳过下轮重试），问答检索的语义档依赖此索引
+                long semanticTaskId = taskExecutor.submit("embedding_index", null, syncUser,
+                        ctx -> semanticIndexService.indexOutdated(ctx, syncUser));
+                log.info("同步完成，已提交语义索引任务 {}（user={}）", semanticTaskId, syncUser);
+            } else {
+                log.info("同步完成（全局 ONES Cookie，无个人配置用户）：跳过经验提炼/预修复单/语义索引联动任务");
+            }
         } catch (Exception e) {
             // 失败：不动水位（下次增量重试同窗口），记录失败原因供页面提示
             String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
@@ -295,6 +310,24 @@ public class TicketSyncService {
             }
         }
         return null;
+    }
+
+    /**
+     * 经验提炼自动开关（三期改造全局化）：全局 insightAutoEnabled 显式 true/false 直接生效；
+     * 全局未设置（null）时回退查任一用户的个人开关（存量兼容——迁移前个人开启过仍生效，
+     * configuredUsers 遍历量级小）。
+     */
+    private boolean insightAutoEnabled() {
+        Boolean global = globalConfigStore.get().getInsightAutoEnabled();
+        if (global != null) {
+            return Boolean.TRUE.equals(global);
+        }
+        for (String user : configStore.configuredUsers()) {
+            if (Boolean.TRUE.equals(configStore.get(user).getInsightAutoEnabled())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean hasCookie(UserConfig cfg) {

@@ -117,6 +117,28 @@ Write-Output '注册完成'</pre>
     </div>
 
     <div class="form-section">
+        <h2>ONES（工单同步）</h2>
+        <p class="page-hint">
+            工单同步拉取使用的 ONES Cookie（服务级配置，全站共用一个账号身份，管理员统一维护；
+            原个人配置已并入此处）。从已登录 ONES 的浏览器获取（F12 → 网络 → 任意请求 →
+            请求头里的整段 Cookie），<strong>过期后同步会失败</strong>，届时回到本页更新即可。<br>
+            敏感项遮掩展示；留空保存不会清掉已配置的 Cookie。
+        </p>
+        <div class="form-row">
+            <input id="ones-cookie" type="password" style="width:420px" autocomplete="new-password"
+                   placeholder="ONES Cookie，如：ones-uid=...; ones-lt=...; （整段复制）">
+            <button class="icon-btn" type="button" data-reveal="ones-cookie">显示</button>
+        </div>
+        <div class="form-row checkbox-row">
+            <label>
+                <input type="checkbox" id="insight-auto">
+                工单同步完成后自动提炼「解决经验」（默认关）
+            </label>
+        </div>
+        <p class="page-hint">开启后每次工单同步成功，自动对本次<strong>已解决</strong>的工单触发 AI 提炼（全站统一开关，供看板参考与后续问答使用）。</p>
+    </div>
+
+    <div class="form-section">
         <h2>AI（服务器专用 Key，全站共用）</h2>
         <p class="page-hint">
             全站所有 AI 能力（问答、经验提炼、AI 报告、预修复单、定时摘要、语义检索等）统一走这份服务器级配置，
@@ -158,7 +180,8 @@ Write-Output '注册完成'</pre>
     </div>
 
     <p class="page-hint">
-        工单助手相关配置（ONES Cookie、经验提炼开关）属于<strong>个人配置</strong>，见<a href="/personal.html">个人中心</a>；工单定时同步的开关与频率在<a href="/ticket-sync.html">工单同步页</a>设置。
+        工单同步相关配置（ONES Cookie、经验提炼开关）已全部移至本页统一管理（上方「ONES（工单同步）」）；
+        工单定时同步的开关与频率在<a href="/ticket-sync.html">工单同步页</a>设置。
     </p>
 
     <div class="action-bar">

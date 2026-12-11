@@ -12,8 +12,9 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 个人配置 REST 接口（工单助手配置，按当前登录用户隔离）：
  * 读取 / 整体保存（保存以请求体为准，全量覆盖）。
- * AI 配置已全局化（服务器专用 Key，见 {@link org.odyssey.api.ConfigController}），
- * 个人配置仅剩 ONES Cookie 与经验提炼开关。
+ * AI 配置已全局化（服务器专用 Key）；ONES Cookie 亦已全局化（三期改造，工单同步统一走
+ * 全局配置 onesCookie，个人 Cookie 仅作全局未配置时的存量回退），见 {@link ConfigController}；
+ * 个人配置仅剩经验提炼开关。
  */
 @RestController
 @RequestMapping("/api/user-config")

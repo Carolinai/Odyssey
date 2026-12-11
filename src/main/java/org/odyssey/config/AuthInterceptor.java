@@ -88,8 +88,9 @@ public class AuthInterceptor implements HandlerInterceptor {
         // 4) 匹配用路径：与分发一致的解码路径（含 context-path 剥离）
         String path = PATH_HELPER.getPathWithinApplication(request);
 
-        // 5) 白名单：本人权限查询任何角色登录即可（比 /api/users 前缀更具体，须先判）
-        if (PermissionRegistry.isLoginOnly(path)) {
+        // 5) 白名单：本人权限查询任何角色登录即可（比 /api/users 前缀更具体，须先判）；
+        //    GET /api/menus（侧栏菜单全局配置读取）同样登录即可，写方法仍走权限点校验
+        if (PermissionRegistry.isLoginOnly(path, request.getMethod())) {
             return true;
         }
 

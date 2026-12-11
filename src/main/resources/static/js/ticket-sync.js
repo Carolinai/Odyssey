@@ -5,7 +5,6 @@ const metaBox = document.getElementById('sync-meta');
 const alertBox = document.getElementById('sync-alert');
 const logsBox = document.getElementById('sync-logs');
 const runBtn = document.getElementById('sync-run');
-const insightAuto = document.getElementById('insight-auto');
 const insightRerun = document.getElementById('insight-rerun');
 const insightRerunImages = document.getElementById('insight-rerun-images');
 const autoSyncEnabled = document.getElementById('auto-sync-enabled');
@@ -55,10 +54,10 @@ async function refresh() {
         if (isAuth) {
             const hint = document.createElement('div');
             hint.style.marginTop = '4px';
-            hint.textContent = 'ONES Cookie 属于个人配置且会定期过期：请到 ';
+            hint.textContent = 'ONES Cookie 属于全局配置且会定期过期：请到 ';
             const link = document.createElement('a');
-            link.href = '/personal.html';
-            link.textContent = '个人中心 → 工单助手配置';
+            link.href = '/config.html';
+            link.textContent = '全局配置 → ONES（工单同步）';
             hint.appendChild(link);
             hint.appendChild(document.createTextNode(' 更新「ONES Cookie」后重试。'));
             alertBox.appendChild(hint);
@@ -182,22 +181,7 @@ runBtn.addEventListener('click', async () => {
     }
 });
 
-// 经验提炼开关：读写个人配置（PUT 是全量覆盖，先取最新再整体保存）
-insightAuto.addEventListener('change', async () => {
-    try {
-        const cfg = await api('/api/user-config');
-        cfg.insight_auto_enabled = insightAuto.checked;
-        await api('/api/user-config', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(cfg)
-        });
-        toast('已保存');
-    } catch (e) {
-        alert('保存失败：' + e.message);
-        insightAuto.checked = !insightAuto.checked; // 回滚界面状态
-    }
-});
+// 经验提炼开关已全局化（三期改造，统一在全局配置页维护），本页仅保留手动提炼入口
 
 // 提炼任务触发与进度轮询（「重新提炼」与「重跑纯图经验」共用，每次一批 200 张，跑完可再点继续）
 async function triggerInsight(button, url, doneMsg) {
@@ -302,11 +286,8 @@ document.getElementById('auto-sync-save').addEventListener('click', async () => 
 // 页面权限门卫（用户体系 Task 6）：无权限不加载本页数据，整页换为无权限底图
 (async () => {
     if (!(await guardPage())) return;
-    // 初始加载：定时同步开关读全局配置，经验提炼开关读个人配置 + 立即轮询
+    // 初始加载：定时同步开关读全局配置（经验提炼开关已并入全局配置，见 config 页）+ 立即轮询
     loadGlobalConfig().then(renderAutoSync);
-    api('/api/user-config').then(cfg => {
-        insightAuto.checked = cfg.insight_auto_enabled === true;
-    });
     refreshPendingHint();
     refresh();
 })();

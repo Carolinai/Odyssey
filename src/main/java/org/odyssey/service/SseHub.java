@@ -83,16 +83,55 @@ public class SseHub {
      * emitter 用有限超时，超时/断开时自动从订阅集合移除。
      */
     public SseEmitter subscribe(String askId, long sinceSeq) {
+        return subscribe(askId, sinceSeq, null);
+    }
+
+    /**
+     * 订阅并可选补发合成终止事件（生产冒烟缺陷修复：SSE 缓冲 2h TTL——用户超时回到会话
+     * 时回放可能为空/缺终止事件，真实 done 永不再来，前端 pending「分析中…」永挂）。
+     * syntheticDoneOk 非 null 表示该 ask 已确认不在活跃注册表（已收口/中断/异常兜底结束）：
+     * 回放末尾若无 done/error 终止事件，补发一条合成 done {ok: syntheticDoneOk,
+     * reason: "本次排查已结束"}，并写入该 askId 的环形缓冲——后续重连的订阅者同样能
+     * 立即收到终止事件（seq 取该 bus 全局递增，保持回放单调）；回放已有 done/error 时不补发
+     * （防与真实终止事件重复）。syntheticDoneOk 取值由调用方按 support_ask 行终态给定。
+     */
+    public SseEmitter subscribe(String askId, long sinceSeq, Boolean syntheticDoneOk) {
         Bus bus = bus(askId);
         SseEmitter emitter = new SseEmitter(EMITTER_TIMEOUT_MS);
         List<Map<String, Object>> backlog;
+        Map<String, Object> synthetic = null;
         synchronized (bus) {
             backlog = replayLocked(bus, sinceSeq);
             bus.emitters.add(emitter);
             bus.lastActiveAt = System.currentTimeMillis();
+            if (syntheticDoneOk != null) {
+                boolean terminated = false;
+                for (Map<String, Object> event : backlog) {
+                    if ("done".equals(event.get("type")) || "error".equals(event.get("type"))) {
+                        terminated = true;
+                        break;
+                    }
+                }
+                if (!terminated) {
+                    synthetic = new LinkedHashMap<>();
+                    synthetic.put("seq", bus.seq.incrementAndGet());
+                    synthetic.put("type", "done");
+                    Map<String, Object> data = new LinkedHashMap<>();
+                    data.put("ok", syntheticDoneOk);
+                    data.put("reason", "本次排查已结束");
+                    synthetic.put("data", data);
+                    bus.buffer.addLast(synthetic);
+                    while (bus.buffer.size() > MAX_BUFFER_EVENTS) {
+                        bus.buffer.removeFirst();
+                    }
+                }
+            }
         }
         for (Map<String, Object> event : backlog) {
             send(askId, emitter, event);
+        }
+        if (synthetic != null) {
+            send(askId, emitter, synthetic);
         }
         Runnable remove = () -> removeEmitter(askId, emitter);
         emitter.onCompletion(remove);

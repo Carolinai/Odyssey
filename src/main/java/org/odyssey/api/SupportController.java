@@ -444,13 +444,29 @@ public class SupportController {
         return result;
     }
 
-    /** 提问事件流：SseHub 回放 seq &gt; since 的缓冲事件并保持在线订阅（读口径：会话可见者均可订阅） */
+    /**
+     * 提问事件流：SseHub 回放 seq &gt; since 的缓冲事件并保持在线订阅（读口径：会话可见者均可订阅）。
+     * 合成 done（生产冒烟缺陷修复）：SSE 缓冲 2h TTL——用户超时回到会话时回放可能为空/缺
+     * 终止事件，真实 done 永不再来，前端 pending「分析中…」永挂。该 ask 已不在活跃注册表
+     * （收口/中断/异常兜底均已结束；服务重启后注册表丢失的历史行同口径）时，指示 SseHub
+     * 在回放末尾无 done/error 时补发合成 done——ok 取 support_ask 行终态（终态三路径均落库，
+     * 不会误导标注；行查不到/仍为 pending 视为成功，仅终止流不误导）。活跃中的 ask 不补发，
+     * 真实 done/error 照常到达。
+     */
     @GetMapping(value = "/asks/{askId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter events(@PathVariable long askId,
                              @RequestParam(defaultValue = "0") long since,
                              HttpServletRequest request) {
         requireAskRead(askId, request);
-        return sseHub.subscribe(String.valueOf(askId), since);
+        Boolean syntheticDone = null;
+        if (!agentService.isAskActive(askId)) {
+            Map<String, Object> row = askStore.get(askId);
+            Object okVal = row == null ? null : row.get("ok");
+            // ok=0（失败/中断落库）→ 合成 done ok=false；ok=1 或行缺失/pending → true（仅终止流）
+            syntheticDone = okVal instanceof Number && ((Number) okVal).intValue() == 0
+                    ? Boolean.FALSE : Boolean.TRUE;
+        }
+        return sseHub.subscribe(String.valueOf(askId), since, syntheticDone);
     }
 
     /**

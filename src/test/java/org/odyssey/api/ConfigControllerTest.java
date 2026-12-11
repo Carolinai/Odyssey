@@ -78,4 +78,31 @@ class ConfigControllerTest {
                 .andExpect(jsonPath("$.launchers['向日葵']").value("sunlogin://"))
                 .andExpect(jsonPath("$.launchers['坏']").doesNotExist());
     }
+
+    /**
+     * ONES（工单同步）区块（三期改造全局化）：经验提炼开关 insight_auto_enabled 与
+     * ONES Cookie ones_cookie 往返落盘；Cookie 为敏感项——留空提交不动旧值（照 aiApiKey
+     * 口径，防未回填敏感框误清），开关显式 true/false 直接生效。
+     */
+    @Test
+    void 经验提炼开关与ONESCookie往返_留空保护旧Cookie() throws Exception {
+        mvc.perform(put("/api/config")
+                        .contentType("application/json")
+                        .content("{\"insight_auto_enabled\":true,\"ones_cookie\":\"ones-uid=t;\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.insight_auto_enabled").value(true))
+                .andExpect(jsonPath("$.ones_cookie").value("ones-uid=t;"));
+
+        mvc.perform(get("/api/config"))
+                .andExpect(jsonPath("$.insight_auto_enabled").value(true))
+                .andExpect(jsonPath("$.ones_cookie").value("ones-uid=t;"));
+
+        // Cookie 留空提交：旧值保留；开关显式 false 以提交值为准
+        mvc.perform(put("/api/config")
+                        .contentType("application/json")
+                        .content("{\"insight_auto_enabled\":false,\"launchers\":{}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.insight_auto_enabled").value(false))
+                .andExpect(jsonPath("$.ones_cookie").value("ones-uid=t;"));
+    }
 }

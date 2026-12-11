@@ -1017,6 +1017,77 @@ class SupportAgentLoopTest {
         publisher.join(2000);
     }
 
+    // ---------- 合成 done（生产冒烟缺陷修复）：活跃注册表 + SseHub 合成终止事件 ----------
+
+    /**
+     * 活跃注册表（isAskActive）：ask 起跑前置位（排队/循环运行中均为 true），
+     * 循环收口后 finally 摘除（false）——SSE 订阅端点据此判定「回放缺终止事件时
+     * 是否补发合成 done」。
+     */
+    @Test
+    void ask活跃注册表起跑置位收口摘除() throws Exception {
+        CountDownLatch roundStarted = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        when(ai.chatRound(anyString(), anyString(), anyList(), anyList(), anyInt()))
+                .thenAnswer(inv -> {
+                    roundStarted.countDown();
+                    release.await(10, TimeUnit.SECONDS);
+                    return textResp("放行后收口");
+                });
+        long askId = agent.ask("tester", "测试用户", null, 0, "活跃注册表问题", null, null);
+        assertTrue(roundStarted.await(5, TimeUnit.SECONDS), "循环应已进入首轮调用");
+        assertTrue(agent.isAskActive(askId), "循环运行中应处于活跃注册表");
+        release.countDown();
+        awaitDone(askId);
+        // finally 摘除是循环收尾的最后一步，轮询等它完成
+        for (int i = 0; i < 100 && agent.isAskActive(askId); i++) {
+            Thread.sleep(50);
+        }
+        assertFalse(agent.isAskActive(askId), "收口后应从活跃注册表摘除");
+    }
+
+    /**
+     * SseHub 合成终止事件（生产冒烟缺陷修复）：SSE 缓冲 2h TTL——ask 已收口（不再活跃）
+     * 但回放为空/缺 done（缓冲已过期清理）时，subscribe 带 syntheticDoneOk 指示会在回放
+     * 末尾补发合成 done 并写入缓冲（后续重连的订阅者同样立即收到终止事件）；回放已有
+     * 真实 done/error 时不重复补发；指示为 null（活跃中的 ask）不补发。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void subscribe回放缺终止事件时补发合成done且不重复() {
+        // 空缓冲 + 指示 ok=false → 补发合成 done{ok:false} 并入缓冲
+        String topic = "sse-synthetic-" + System.nanoTime();
+        sseHub.subscribe(topic, 0L, Boolean.FALSE);
+        List<Map<String, Object>> replayed = sseHub.replay(topic, 0L);
+        assertEquals(1, replayed.size());
+        assertEquals("done", replayed.get(0).get("type"));
+        assertEquals(Boolean.FALSE,
+                ((Map<String, Object>) replayed.get(0).get("data")).get("ok"), "合成 ok 应取指示值");
+
+        // 幂等：缓冲已有 done 时再次订阅（同样指示）不重复补发
+        sseHub.subscribe(topic, 0L, Boolean.FALSE);
+        assertEquals(1, sseHub.replay(topic, 0L).size(), "缓冲已有 done 不应再次补发");
+
+        // 回放已有真实 done：即便带指示也不补发（done 计数仍为 1，防与真实终止事件重复）
+        String topic2 = "sse-synthetic-real-" + System.nanoTime();
+        sseHub.publish(topic2, "status", "a");
+        sseHub.publish(topic2, "done", "c");
+        sseHub.subscribe(topic2, 0L, Boolean.TRUE);
+        long doneCount = 0;
+        for (Map<String, Object> e : sseHub.replay(topic2, 0L)) {
+            if ("done".equals(e.get("type"))) {
+                doneCount++;
+            }
+        }
+        assertEquals(1, doneCount, "回放已有真实 done 不应补发合成 done");
+
+        // 指示为 null（活跃中的 ask）：不补发
+        String topic3 = "sse-synthetic-null-" + System.nanoTime();
+        sseHub.publish(topic3, "status", "x");
+        sseHub.subscribe(topic3, 0L, null);
+        assertEquals(1, sseHub.replay(topic3, 0L).size(), "null 指示不应补发合成 done");
+    }
+
     // ---------- 辅助 ----------
 
     /** 构造含单个 tool_use 块的 chatRound 响应 */

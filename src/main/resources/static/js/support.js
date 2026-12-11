@@ -115,6 +115,7 @@ let es = null;            // 当前 EventSource
 let doneSeen = false;     // 当前流是否已收到 done/error（收到后 onerror 不再重连）
 let reconnectFails = 0;   // 连续重连失败次数（超过上限停止）
 let reconnectTimer = null;
+let resumeSentinel = null; // 接回 5 秒哨兵（pending 接回后未收到任何事件视为 ask 已完结）
 let curAsk = null;        // 进行中的提问状态：{askId, sessionId, since, round, acc, traceLines, bubble, contentEl, traceBody, qaCard}
 
 // 优化轮新增状态
@@ -942,13 +943,19 @@ function buildMarkRow(askId, mark) {
 const MARK_KEYS = ['resolved', 'unresolved', 'not_issue'];
 const MARK_LABELS = { resolved: '已解决', unresolved: '未解决', not_issue: '不算问题' };
 
-/** 「分析过程」折叠块：lines 为「第N轮 工具(参数摘要)」文本数组（流式时实时追加） */
-function buildTraceBlock(lines) {
+/** 「分析过程」折叠块：lines 为「第N轮 工具(参数摘要)」文本数组（流式时实时追加）；
+ * streaming 为 true 时标题旁挂转圈（流式进行中），收口后的回看折叠块不带 */
+function buildTraceBlock(lines, streaming) {
     const details = document.createElement('details');
     details.className = 'support-trace';
     details.open = true; // 流式进行中默认展开，收口后可手动折叠
     const summary = document.createElement('summary');
     summary.textContent = '分析过程';
+    if (streaming) {
+        const spinner = document.createElement('span');
+        spinner.className = 'trace-spinner';
+        summary.appendChild(spinner);
+    }
     details.appendChild(summary);
     const body = document.createElement('div');
     body.className = 'support-trace-body';
@@ -959,6 +966,22 @@ function buildTraceBlock(lines) {
     });
     details.appendChild(body);
     return details;
+}
+
+/** 「正在分析…」加载占位：文字缓慢呼吸 + 三点等速跳动。
+ * 首段回答内容到达时整个 contentEl 会被 renderMd 覆盖，占位随之自然消失 */
+function buildLoadingContent(text) {
+    const el = document.createElement('div');
+    el.className = 'support-content support-content-loading';
+    const t = document.createElement('span');
+    t.className = 'support-loading-text';
+    t.textContent = text; // 「正在分析」/「正在接续上次的回答」
+    el.appendChild(t);
+    const dots = document.createElement('span');
+    dots.className = 'support-loading-dots';
+    for (let i = 0; i < 3; i++) dots.appendChild(document.createElement('i'));
+    el.appendChild(dots);
+    return el;
 }
 
 function scrollToBottom() {
@@ -1112,11 +1135,9 @@ async function send() {
     roleEl.className = 'support-role';
     roleEl.textContent = chosenModel || '支持助手'; // 本次使用的模型名（收口后以落库 model 为准）
     bubble.appendChild(roleEl);
-    const traceBlock = buildTraceBlock([]);
+    const traceBlock = buildTraceBlock([], true);
     bubble.appendChild(traceBlock);
-    const contentEl = document.createElement('div');
-    contentEl.className = 'support-content';
-    contentEl.textContent = '正在分析…';
+    const contentEl = buildLoadingContent('正在分析');
     bubble.appendChild(contentEl);
     msgsEl.appendChild(bubble);
     scrollToBottom();
@@ -1202,6 +1223,8 @@ function connectEvents(askId, since) {
         let event;
         try { event = JSON.parse(ev.data); } catch (e) { return; }
         reconnectFails = 0;
+        // 接回哨兵标记：本流收到过事件（resumeStream 的 5 秒哨兵据此放行）
+        if (curAsk && curAsk.askId === askId) curAsk.gotEvent = true;
         // since 只前进不回退，重连时用它构造新 URL，保证不重放已收事件
         if (typeof event.seq === 'number' && curAsk) {
             curAsk.since = Math.max(curAsk.since, event.seq);
@@ -1400,6 +1423,7 @@ async function showStreamError(message) {
 function cleanupStream(keepPending) {
     if (es) { es.close(); es = null; }
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    if (resumeSentinel) { clearTimeout(resumeSentinel); resumeSentinel = null; }
     if (!keepPending) clearPending();
     curAsk = null;
     streaming = false;
@@ -1421,11 +1445,9 @@ function resumeStream(pending) {
     roleEl.className = 'support-role';
     roleEl.textContent = '支持助手';
     bubble.appendChild(roleEl);
-    const traceBlock = buildTraceBlock([]);
+    const traceBlock = buildTraceBlock([], true);
     bubble.appendChild(traceBlock);
-    const contentEl = document.createElement('div');
-    contentEl.className = 'support-content';
-    contentEl.textContent = '正在接续上次的回答…';
+    const contentEl = buildLoadingContent('正在接续上次的回答');
     bubble.appendChild(contentEl);
     msgsEl.appendChild(bubble);
     scrollToBottom();
@@ -1435,10 +1457,22 @@ function resumeStream(pending) {
         // 本来没有它，不会与已落库消息重复；流式中途断线重连（onerror）才用最新 since 续传
         askId: pending.askId, sessionId: pending.sessionId, since: 0,
         round: 0, acc: '', traceLines: [], bubble: bubble, contentEl: contentEl,
-        traceBlock: traceBlock, traceBody: traceBlock.querySelector('.support-trace-body')
+        traceBlock: traceBlock, traceBody: traceBlock.querySelector('.support-trace-body'),
+        gotEvent: false
     };
     streaming = true;
     updateComposer();
+    // 5 秒哨兵（生产冒烟缺陷修复，双保险）：SSE 缓冲 2h TTL，后端已在订阅缺终止事件时
+    // 补发合成 done；这里兜极端场景（旧页面缓存的后端/网络异常导致合成 done 也没到）——
+    // 接回后 5s 内未收到任何事件且未 done，视为 ask 已完结：清 pending、退出 streaming 态、
+    // 刷新消息列表（答案若已收口则已落库，不再显示「分析中…」）
+    resumeSentinel = setTimeout(() => {
+        resumeSentinel = null;
+        if (curAsk && curAsk.askId === pending.askId && !curAsk.gotEvent && !doneSeen) {
+            cleanupStream();
+            loadMessages(pending.sessionId).catch(() => {});
+        }
+    }, 5000);
     connectEvents(pending.askId, 0);
 }
 

@@ -15,8 +15,9 @@ import java.util.Map;
 
 /**
  * 全局配置 REST 接口：读取 / 整体保存（保存以请求体为准，全量覆盖）。
- * 仅系统级配置（远程方式映射、定时同步开关与频率、GitLab、AI 服务器专用 Key）；
- * 工单助手的个人配置（ONES Cookie 等）见 {@link UserConfigController}。
+ * 系统级配置（远程方式映射、定时同步开关与频率、GitLab、AI 服务器专用 Key、
+ * ONES Cookie——三期改造全局化，工单同步统一走此配置）；经验提炼开关等
+ * 工单助手个人配置见 {@link UserConfigController}。
  */
 @RestController
 @RequestMapping("/api/config")
@@ -40,6 +41,11 @@ public class ConfigController {
 
     @PutMapping
     public GlobalConfig update(@RequestBody GlobalConfig config) {
+        // 敏感项空值保护（ONES Cookie，照 aiApiKey 的 password 输入口径）：留空提交时
+        // 不动旧值——防止前端未回填敏感框/其他保存入口误清已配置的 Cookie
+        if (config.getOnesCookie() == null || config.getOnesCookie().trim().isEmpty()) {
+            config.setOnesCookie(store.get().getOnesCookie());
+        }
         store.save(config);
         return store.get(); // 返回归一化后的结果，前端据此刷新
     }

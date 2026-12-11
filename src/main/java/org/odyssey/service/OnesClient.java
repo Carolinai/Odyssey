@@ -34,7 +34,8 @@ import java.util.StringJoiner;
  * - messages 接口：评论（type=discussion）与字段变更历史（type=system）；
  * - 根级 users 查询：UUID → 姓名映射。
  *
- * Cookie 为个人配置（ONES 个人身份），由上层（同步编排）解析后显式传入各方法；
+ * Cookie 由上层（同步编排）解析后显式传入各方法：三期改造后优先全局配置 onesCookie
+ *（服务级统一账号身份），全局未配置时回退个人 UserConfig（存量兼容）；
  * 失效时 ONES 返回 401/AuthFailure.InvalidToken，
  * 本客户端统一抛 {@link OnesAuthException} 供上层做页面提示。
  */
@@ -487,7 +488,7 @@ public class OnesClient {
 
     private String requireCookie(String cookie) {
         if (cookie == null || cookie.trim().isEmpty()) {
-            throw new OnesAuthException("未配置 ONES Cookie，请到「个人中心 → 工单助手配置」填写");
+            throw new OnesAuthException("未配置 ONES Cookie，请管理员到「系统管理 → 全局配置」填写");
         }
         return cookie.trim();
     }
@@ -496,7 +497,7 @@ public class OnesClient {
         int status = conn.getResponseCode();
         String text = readStream(status >= 400 ? conn.getErrorStream() : conn.getInputStream());
         if (status == 401 || text.contains("AuthFailure.InvalidToken")) {
-            throw new OnesAuthException("ONES Cookie 已失效，请到「个人中心 → 工单助手配置」更新");
+            throw new OnesAuthException("ONES Cookie 已失效，请管理员到「系统管理 → 全局配置」更新");
         }
         if (status >= 400) {
             throw new IOException("ONES 请求失败：HTTP " + status + "，" + abbreviate(text));

@@ -1,6 +1,6 @@
-// 个人中心：展示当前登录用户信息 + 工单助手个人配置（ONES Cookie / 经验提炼开关）
-// 配置按当前登录用户隔离，保存以页面当前内容为准全量覆盖
-// AI 配置已全局化（服务器专用 Key，见全局配置页），个人配置不再包含 AI 项
+// 个人中心：展示当前登录用户信息（身份来源动态渲染）
+// 工单助手配置已全部全局化（三期改造：ONES Cookie 与经验提炼开关均在全局配置页维护），
+// 本页不再承载任何个人配置读写
 
 let currentUsername = '';
 
@@ -8,49 +8,17 @@ api('/api/auth/me').then(r => {
     document.getElementById('profile-name').textContent = r && (r.name || r.user) ? (r.name || r.user) : '未知';
     document.getElementById('profile-user').textContent = r && r.user ? r.user : '未知';
     currentUsername = r && r.user ? r.user : '';
+    // 身份来源三态（/api/auth/me 的 identitySource + jenkinsBound）：
+    // jenkins=会话带 Jenkins 凭据（经 Jenkins 认证）；local=本地账号登录，
+    // 其中 jenkinsBound=true 表示该本地账号与 Jenkins 同源绑定
+    const source = r && r.identitySource;
+    const bound = !!(r && r.jenkinsBound === true);
+    document.getElementById('profile-identity').textContent =
+        source === 'jenkins' ? 'Jenkins 账号（会话经 Jenkins 认证）'
+            : (source === 'local' && bound ? 'Odyssey 账号（Jenkins 同源绑定）'
+                : (source === 'local' ? 'Odyssey 本地账号' : '未知'));
+    // 凭据保存行：仅 Jenkins 会话（带服务凭据）展示保存说明；本地账号无需服务凭据
+    document.getElementById('profile-credential').textContent =
+        source === 'jenkins' ? '仅保存在服务器会话中，注销或会话过期即失效'
+            : '本地账号，无需服务凭据';
 }).catch(() => { /* 401 已由 api() 统一跳登录页 */ });
-
-// ---- 工单助手配置（个人） ----
-// 文本项 id ↔ 配置 JSON 字段（服务端 SnakeCase 命名）
-const textFields = [
-    { id: 'ucfg-ones-cookie', key: 'ones_cookie' }
-];
-
-function renderUserConfig(config) {
-    textFields.forEach(f => {
-        document.getElementById(f.id).value = config[f.key] || '';
-    });
-    document.getElementById('ucfg-insight-auto').checked = config.insight_auto_enabled === true;
-}
-
-// 密码类输入框的显示/隐藏切换（明文存储，前端切换查看）
-document.querySelectorAll('button[data-reveal]').forEach(btn => {
-    btn.addEventListener('click', () => {
-        const input = document.getElementById(btn.dataset.reveal);
-        const show = input.type === 'password';
-        input.type = show ? 'text' : 'password';
-        btn.textContent = show ? '隐藏' : '显示';
-    });
-});
-
-// 保存：整体覆盖当前用户的个人配置（AI 字段不提交，服务端归一化后清空旧个人 AI 残留）
-document.getElementById('save-personal-config').addEventListener('click', async () => {
-    const body = {};
-    textFields.forEach(f => {
-        body[f.key] = document.getElementById(f.id).value.trim();
-    });
-    body.insight_auto_enabled = document.getElementById('ucfg-insight-auto').checked;
-    try {
-        const saved = await api('/api/user-config', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
-        });
-        toast('已保存');
-        renderUserConfig(saved); // 服务端归一化后重渲染
-    } catch (e) {
-        alert('保存失败：' + e.message);
-    }
-});
-
-api('/api/user-config').then(renderUserConfig);

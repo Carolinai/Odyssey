@@ -147,6 +147,50 @@ class AuthControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
+    /**
+     * me 接口身份来源动态三态（生产改造 ②）：jenkins（会话带凭据）/ local（本地账号）/
+     * local+jenkinsBound（本地账号但 Jenkins 同源绑定）；未登录时均为 null。
+     */
+    @Test
+    void me接口身份来源动态三态() throws Exception {
+        // Jenkins 通道：identitySource=jenkins、jenkinsBound=true
+        when(jenkinsService.authenticate("tester", "good")).thenReturn("测试用户");
+        Cookie jk = loginToken("tester", "good");
+        mvc.perform(get("/api/auth/me").cookie(jk))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.identitySource").value("jenkins"))
+                .andExpect(jsonPath("$.jenkinsBound").value(true));
+
+        // 本地账号（未绑定 Jenkins）：identitySource=local、jenkinsBound=false
+        createLocalUser("me-local", "pw123456", "本地用户");
+        MvcResult r1 = mvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"me-local\",\"credential\":\"pw123456\",\"mode\":\"local\"}"))
+                .andReturn();
+        Cookie c1 = r1.getResponse().getCookie(AuthService.TOKEN_COOKIE);
+        assertNotNull(c1);
+        mvc.perform(get("/api/auth/me").cookie(c1))
+                .andExpect(jsonPath("$.identitySource").value("local"))
+                .andExpect(jsonPath("$.jenkinsBound").value(false));
+
+        // 本地账号但 Jenkins 同源绑定（建号即 jenkins_bound=1）：identitySource=local、jenkinsBound=true
+        userStore.create("me-bound", passwordHasher.hash("pw123456"), "绑定用户", RoleStore.MEMBER, true);
+        MvcResult r2 = mvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"me-bound\",\"credential\":\"pw123456\",\"mode\":\"local\"}"))
+                .andReturn();
+        Cookie c2 = r2.getResponse().getCookie(AuthService.TOKEN_COOKIE);
+        assertNotNull(c2);
+        mvc.perform(get("/api/auth/me").cookie(c2))
+                .andExpect(jsonPath("$.identitySource").value("local"))
+                .andExpect(jsonPath("$.jenkinsBound").value(true));
+
+        // 未登录：identitySource/jenkinsBound 均为 null（不误导前端渲染）
+        mvc.perform(get("/api/auth/me"))
+                .andExpect(jsonPath("$.identitySource").doesNotExist())
+                .andExpect(jsonPath("$.jenkinsBound").doesNotExist());
+    }
+
     @Test
     void 退出登录_令牌失效() throws Exception {
         when(jenkinsService.authenticate("tester", "good")).thenReturn("测试用户");

@@ -1,7 +1,7 @@
-// 菜单管理页：编辑个人菜单（两级结构：分组可改名/排序/显隐/增删，子项与平铺项可改名/改址/排序/显隐）
-// 编辑基于当前生效配置的副本（个人覆盖或全局默认），保存后整体写入 localStorage 个人覆盖
+// 菜单管理页：编辑全局菜单（两级结构：分组可改名/排序/显隐/增删，子项与平铺项可改名/改址/排序/显隐）
+// 编辑基于服务端全局配置的副本（未配置时为内置默认），保存后整体写回服务端，所有用户生效
 
-let items = JSON.parse(JSON.stringify(loadMenuOverride() || DEFAULT_MENUS));
+let items = null; // 页面初始化拉到全局菜单后填充（见底部 IIFE）
 
 const listBox = document.getElementById('menu-list');
 
@@ -152,7 +152,7 @@ document.getElementById('add-menu').addEventListener('click', () => {
     renderList();
 });
 
-document.getElementById('save-menus').addEventListener('click', () => {
+document.getElementById('save-menus').addEventListener('click', async () => {
     // 丢弃未填名称或地址的子项/平铺项（内置项的 key 保留，供菜单管理识别与高亮）；
     // 组名被清空但组内还有合法子项时保留整组（防止改组名途中点保存静默丢数据），仅空名空组丢弃
     items.forEach(m => {
@@ -163,23 +163,41 @@ document.getElementById('save-menus').addEventListener('click', () => {
         // 空名组兜底命名，避免侧栏出现无标题的组头
         if (m && m.children && !(m.label || '').trim()) m.label = '未命名分组';
     });
-    saveMenuOverride(items);
-    renderSidebar(); // 左侧菜单即时生效
-    renderList();
-    toast('已保存（仅对本浏览器生效）');
+    try {
+        // 全局保存：服务端落盘 menus.yaml，所有用户即时按此渲染
+        const data = await api('/api/menus', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items: items })
+        });
+        _globalMenus = (data && Array.isArray(data.items)) ? data.items : items; // 本页缓存即时更新
+        renderSidebar(); // 左侧菜单即时生效
+        renderList();
+        toast('已保存（全局生效，所有用户）');
+    } catch (e) {
+        toast('保存失败：' + e.message);
+        renderList();
+    }
 });
 
-document.getElementById('reset-menus').addEventListener('click', () => {
-    if (!confirm('确认恢复为全局默认菜单？将丢弃本浏览器中的自定义。')) return;
-    clearMenuOverride();
-    items = JSON.parse(JSON.stringify(DEFAULT_MENUS));
-    renderSidebar();
-    renderList();
-    toast('已恢复默认');
+document.getElementById('reset-menus').addEventListener('click', async () => {
+    if (!confirm('确认恢复为内置默认菜单？将清除全局菜单配置，对所有用户生效。')) return;
+    try {
+        await api('/api/menus', { method: 'DELETE' });
+        _globalMenus = null;
+        items = JSON.parse(JSON.stringify(DEFAULT_MENUS));
+        renderSidebar();
+        renderList();
+        toast('已恢复内置默认（全局生效）');
+    } catch (e) {
+        toast('恢复失败：' + e.message);
+    }
 });
 
 // 页面权限门卫（用户体系 Task 6）：无权限不加载本页数据，整页换为无权限底图
 (async () => {
     if (!(await guardPage())) return;
+    await loadGlobalMenus(); // 编辑基准：服务端全局配置（未配置回退内置默认）
+    items = JSON.parse(JSON.stringify(_globalMenus || DEFAULT_MENUS));
     renderList();
 })();

@@ -15,7 +15,7 @@
     <h1>工单同步</h1>
     <p class="page-hint">
         从 ONES 平台同步「工单」数据到本地库（标题、描述、状态、客户、产品线、评论与流转历史）。每天凌晨自动增量同步，也可随时手动触发。<br>
-        同步使用<strong>你个人的</strong> ONES Cookie：首次同步前请到<a href="/personal.html">个人中心 → 工单助手配置</a>填写；Cookie 过期导致同步失败时也回到那里更新。
+        同步使用<strong>全局配置</strong>的 ONES Cookie（服务级统一账号身份）：首次同步前请管理员到<a href="/config.html">全局配置 → ONES（工单同步）</a>填写；Cookie 过期导致同步失败时也回到那里更新。
     </p>
 
     <div id="sync-alert" class="sync-alert" style="display:none;"></div>
@@ -42,10 +42,9 @@
 
     <div class="form-section">
         <h2>经验提炼</h2>
-        <div class="form-row">
-            <input type="checkbox" id="insight-auto" style="flex: 0 0 auto;">
-            <span style="font-size: 13px; color: #555;">同步完成后自动提炼已解决工单的「解决经验」（个人开关，与<a href="/personal.html">个人中心</a>的设置一致）</span>
-        </div>
+        <p class="page-hint">
+            同步完成后自动提炼已解决工单的「解决经验」：<strong>开关已移至<a href="/config.html">全局配置 → ONES（工单同步）</a></strong>（全站统一开关，原个人开关仅作存量兼容回退）。
+        </p>
         <div class="section-actions">
             <button id="insight-rerun" class="btn btn-primary" type="button" title="每次一批（约 200 张），对尚无经验的已解决工单提炼解决经验">重新提炼</button>
             <button id="insight-rerun-images" class="btn" type="button" title="对已解决的纯图工单（描述只有截图占位）重新提炼，即使已有经验也看图覆盖；每次一批（约 200 张）">重跑纯图经验</button>

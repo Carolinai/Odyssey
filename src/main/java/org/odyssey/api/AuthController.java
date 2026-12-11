@@ -158,12 +158,21 @@ public class AuthController {
                 .body(Collections.emptyMap());
     }
 
-    /** 当前登录用户：user=账号，name=显示名（中文姓名）；未登录时均为 null（本接口不做登录拦截） */
+    /**
+     * 当前登录用户：user=账号，name=显示名（中文姓名）；未登录时均为 null（本接口不做登录拦截）。
+     * 身份来源动态化（生产改造 ②）：identitySource = jenkins（会话带 Jenkins 凭据，即会话经
+     * Jenkins 认证）或 local（本地账号登录）；jenkinsBound = 账号是否 Jenkins 同源绑定
+     * （取会话快照——登录时从 odyssey_user.jenkins_bound 写入并随会话持久化）；未登录时为 null。
+     */
     @GetMapping("/me")
     public ResponseEntity<?> me(HttpServletRequest request) {
         Map<String, Object> result = new HashMap<>();
-        result.put("user", authService.currentUser(request));
+        AuthService.AuthSession session = authService.resolve(request);
+        result.put("user", session == null ? null : session.getUser());
         result.put("name", authService.currentUserName(request));
+        result.put("identitySource", session == null ? null
+                : (session.getCredential() != null ? "jenkins" : "local"));
+        result.put("jenkinsBound", session == null ? null : session.isJenkinsBound());
         return ResponseEntity.ok(result);
     }
 
