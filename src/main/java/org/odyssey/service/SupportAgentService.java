@@ -9,6 +9,7 @@ import org.odyssey.store.ChatStore;
 import org.odyssey.store.GlobalConfigStore;
 import org.odyssey.store.SupportAskStore;
 import org.odyssey.store.SupportEvidenceStore;
+import org.odyssey.util.MdUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -84,8 +85,17 @@ public class SupportAgentService implements AnswerBridge {
     static final int MAX_TOKENS = 8192;
     /** 收口正文被 max_tokens 截断时的最大续写次数（防死循环） */
     static final int MAX_CONTINUATIONS = 4;
-    /** 续写提示（与 AiGatewayClient.chat 的既有续写模式一致） */
-    static final String CONTINUATION_PROMPT = "继续输出剩余内容，从中断处直接续写，不要重复已有内容。";
+    /**
+     * 续写提示（与 AiGatewayClient.chat 的既有续写模式一致）。
+     * 生产 msg#57 乱版根因修复（降复发）：补两条硬约束——逐字续写禁止自起新标题/过渡语；
+     * 中断落在代码块内时先闭合围栏再继续，防续写重开围栏致整文档围栏奇偶错位。
+     */
+    static final String CONTINUATION_PROMPT =
+            "继续输出剩余内容，从中断处直接续写，不要重复已有内容。硬约束："
+                    + "a. 从中断的那一个字符处逐字继续，不要输出任何新章节标题、不要重复小节说明、"
+                    + "不要出现「续」字样的过渡语；"
+                    + "b. 如果中断发生在代码块内部，先输出一行 ``` 闭合该代码块，"
+                    + "再继续后续正常内容（后续代码块自行重新开启）。";
     /** 准入后替换全部工具结果的收口提示文本 */
     static final String BUDGET_NOTICE =
             "系统提示：排查时间预算已到，请立刻用已拿到的证据给出结论，并说明哪些部分没有查到。";
@@ -353,8 +363,12 @@ public class SupportAgentService implements AnswerBridge {
                         log.info("智能支持 ask={} 收口轮带 thinking，去掉 thinking 重发取完整深度答案", askId);
                         continue;
                     }
-                    // 收口：正文即答案（截断续写时按轮拼接）
-                    answer = answer + joinTextBlocks(assistant);
+                    // 收口：正文即答案（截断续写时按轮拼接）；每轮拼接后做围栏平衡保底——
+                    // ``` 计数为奇（存在未闭合代码块）时追加一行闭合围栏。确定性兜底：即使续写
+                    // 模型不守约束自起新标题/重开围栏（生产 msg#57 乱版根因），渲染也不会塌方
+                    //（围栏平衡统一收敛到 org.odyssey.util.MdUtil，与 AiGatewayClient.chat
+                    //  第一道闸/各落库点第二道闸共用同一实现）
+                    answer = MdUtil.balanceFences(answer + joinTextBlocks(assistant));
                     if (truncated && continuations < MAX_CONTINUATIONS) {
                         // 正文被 max_tokens 硬截断：按既有续写模式把已生成文本带回，要求从中断处续写
                         continuations++;

@@ -2,6 +2,7 @@ package org.odyssey.service;
 
 import org.odyssey.store.InsightStore;
 import org.odyssey.store.UserConfigStore;
+import org.odyssey.util.MdUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -123,6 +124,8 @@ public class InsightService {
                 String content = images.isEmpty()
                         ? ai.chat(user, SYSTEM_PROMPT, text, CHAT_MAX_TOKENS)
                         : ai.chat(user, SYSTEM_PROMPT, text, images, CHAT_MAX_TOKENS);
+                // 落库守卫（围栏平衡第二道闸）：AI 产物围栏为奇则补闭合，渲染不塌方
+                content = MdUtil.balanceFences(content);
                 store.upsert(uuid, (String) t.get("customer_name"), (String) t.get("products"),
                         content, model);
                 ok++;

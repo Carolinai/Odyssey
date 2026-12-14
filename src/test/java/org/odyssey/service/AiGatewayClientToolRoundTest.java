@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.odyssey.model.GlobalConfig;
 import org.odyssey.store.GlobalConfigStore;
+import org.odyssey.util.MdUtil;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -198,5 +199,66 @@ class AiGatewayClientToolRoundTest {
                         Arrays.asList(toolDef("query_ticket")), 1024));
         assertTrue(e.getMessage().contains("AI 配置不完整"));
         assertEquals(0, hits.get(), "配置缺失时不应发出任何 HTTP 请求");
+    }
+
+    // ---------- chat 续写拼接：围栏平衡第一道闸 ----------
+
+    /** 起桩网关：按调用次序依次返回给定响应体（超出后一律返回最后一个），intervalMs=0 不限速 */
+    private void startSequentialGateway(String... responses) throws IOException {
+        AtomicInteger call = new AtomicInteger();
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/messages", exchange -> {
+            hits.incrementAndGet();
+            lastApiKey.set(exchange.getRequestHeaders().getFirst("x-api-key"));
+            readBody(exchange);
+            int i = Math.min(call.getAndIncrement(), responses.length - 1);
+            byte[] body = responses[i].getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.start();
+
+        GlobalConfig c = new GlobalConfig();
+        c.setAiBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/");
+        c.setAiApiKey("stub-key-123");
+        c.setAiModel("glm-test");
+        c.setAiCallIntervalMs(0);
+        globalConfigStore.save(c);
+    }
+
+    /**
+     * chat 续写拼接后围栏恒偶（第一道闸，生产 msg#57 乱版根因兜底）：首轮 max_tokens
+     * 截断在代码块内部（围栏未闭合），续写轮重开围栏——每轮拼接后 balanceFences 修正，
+     * 最终返回文本围栏计数必为偶且以闭合围栏收尾；续写轮请求的 assistant 上下文
+     * 亦为平衡后的文本（首轮已补闭合）。
+     */
+    @Test
+    void chat续写拼接后围栏恒偶() throws Exception {
+        String first = "{\"content\":[{\"type\":\"text\",\"text\":"
+                + "\"排查步骤：\\n```bash\\ncurl -s http://x/api\"}],"
+                + "\"stop_reason\":\"max_tokens\","
+                + "\"usage\":{\"input_tokens\":100,\"output_tokens\":50}}";
+        String second = "{\"content\":[{\"type\":\"text\",\"text\":"
+                + "\"\\n```bash\\necho done\\n```\"}],"
+                + "\"stop_reason\":\"end_turn\","
+                + "\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}";
+        startSequentialGateway(first, second);
+
+        String out = client.chat(TEST_USER, "sys", "生成排查脚本", 100);
+
+        assertEquals(0, MdUtil.fenceCount(out) % 2,
+                "chat 续写拼接后围栏计数应为偶（每轮拼接后平衡），实际：" + out);
+        assertTrue(out.endsWith("```"), "应以闭合围栏收尾，实际：" + out);
+        assertEquals(2, hits.get(), "首轮截断应触发一次续写");
+
+        // 续写轮请求体的 assistant 上下文为平衡后的文本（首轮奇围栏已补闭合）
+        JsonNode req = mapper.readTree(lastBody.get());
+        JsonNode messages = req.path("messages");
+        assertEquals(3, messages.size(), "续写轮应为 user/assistant/user 三条消息");
+        String assistant = messages.get(1).path("content").asText();
+        assertEquals(0, MdUtil.fenceCount(assistant) % 2,
+                "续写轮 assistant 上下文围栏应为偶（平衡后回带），实际：" + assistant);
     }
 }

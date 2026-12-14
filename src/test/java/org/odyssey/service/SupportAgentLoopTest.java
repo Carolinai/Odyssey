@@ -26,6 +26,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -797,6 +799,39 @@ class SupportAgentLoopTest {
         assertEquals(SupportAgentService.CONTINUATION_PROMPT, last.get("content"));
     }
 
+    /**
+     * 续写拼接围栏奇偶兜底（生产 msg#57 乱版根因的确定性兜底）：首轮 max_tokens 截断在
+     * 代码块内部（围栏未闭合），续写模型不守约束自起新标题并重开围栏（模拟乱版形态）——
+     * 拼接层每轮平衡，最终 answer 围栏计数必为偶数且以闭合围栏收尾，渲染不塌方
+     *（模型行为不可控，只验 parity 兜底生效，不验逐字续写）。
+     */
+    @Test
+    void 续写拼接围栏奇偶兜底强制闭合() throws Exception {
+        when(ai.chatRound(anyString(), anyString(), anyList(), anyList(), anyInt()))
+                .thenReturn(maxTokensTextResp("排查步骤：\n```bash\ncurl -s http://x/api"))
+                .thenReturn(textResp("\n## 续：Step 7 脚本\n```bash\necho done\n```"));
+        // 同上：独立用户，不向 tester 的共享提问窗口累积
+        long askId = agent.ask("ft-fence", "围栏用户", null, 0, "围栏兜底问题", null, null);
+        Map<String, Object> row = awaitDone(askId);
+        String answer = String.valueOf(row.get("answer"));
+        assertEquals(0, fenceCount(answer) % 2,
+                "拼接后围栏计数应为偶（奇则兜底追加闭合），实际：" + answer);
+        assertTrue(answer.endsWith("```"), "兜底应以闭合围栏行收尾，实际：" + answer);
+        // 中断未闭合的 bash 围栏确实存在过（用例形态自检：首轮输出围栏为奇数形态）
+        assertTrue(answer.contains("```bash"), "应含重开的带语言围栏，实际：" + answer);
+    }
+
+    /** 统计文本中 ``` 围栏出现次数（balanceFences 单测已迁移至 org.odyssey.util.MdUtilTest） */
+    private static int fenceCount(String text) {
+        int count = 0;
+        int idx = 0;
+        while ((idx = text.indexOf("```", idx)) >= 0) {
+            count++;
+            idx += 3;
+        }
+        return count;
+    }
+
     // ---------- ⑦ 防套取告警合并为一条计数式记录 ----------
 
     @Test
@@ -807,7 +842,10 @@ class SupportAgentLoopTest {
                         ? toolUseResp("tool_a", "tu_" + rounds.get(), "{}")
                         : textResp("完成"));
 
-        long askId = agent.ask("tester", "测试用户", null, 0, "多次工具调用问题", null, null);
+        // 用独立用户：ExtractionWatch 提问窗口为类级共享状态（阈值 20），tester 已被本类
+        // 其他用例累积——换独立用户确保本用例只触发「工具调用超阈值」一类告警，
+        // 断言「防套取告警」只出现一次（不混入另一类提问次数告警）
+        long askId = agent.ask("ft-alert", "告警用户", null, 0, "多次工具调用问题", null, null);
         Map<String, Object> row = awaitDone(askId);
 
         assertEquals(1, ((Number) row.get("ok")).intValue());
@@ -1034,7 +1072,9 @@ class SupportAgentLoopTest {
                     release.await(10, TimeUnit.SECONDS);
                     return textResp("放行后收口");
                 });
-        long askId = agent.ask("tester", "测试用户", null, 0, "活跃注册表问题", null, null);
+        // 用独立用户提问：ExtractionWatch 的提问窗口是类级共享状态（阈值 20），
+        // 本类用例都用 tester 会累积触发「提问次数」告警，污染防套取用例的 note 断言
+        long askId = agent.ask("ft-registry", "注册表用户", null, 0, "活跃注册表问题", null, null);
         assertTrue(roundStarted.await(5, TimeUnit.SECONDS), "循环应已进入首轮调用");
         assertTrue(agent.isAskActive(askId), "循环运行中应处于活跃注册表");
         release.countDown();
@@ -1090,46 +1130,70 @@ class SupportAgentLoopTest {
 
     // ---------- 辅助 ----------
 
+    // 响应构造统一走 ObjectMapper（valueToTree）：正文含换行/引号/围栏等字符时，
+    // 裸拼 JSON 字符串会因 CTRL-CHAR 未转义而 JsonParseException（回归教训）
+
     /** 构造含单个 tool_use 块的 chatRound 响应 */
     private JsonNode toolUseResp(String toolName, String id, String inputJson) throws Exception {
-        return mapper.readTree("{\"content\":[{\"type\":\"tool_use\",\"id\":\"" + id
-                + "\",\"name\":\"" + toolName + "\",\"input\":" + inputJson
-                + "}],\"stop_reason\":\"tool_use\"}");
-    }
-
-    /** 构造纯 text 块的 chatRound 响应 */
-    private JsonNode textResp(String text) throws Exception {
-        return mapper.readTree("{\"content\":[{\"type\":\"text\",\"text\":\"" + text
-                + "\"}],\"stop_reason\":\"end_turn\"}");
-    }
-
-    /** 构造纯 text 块但 stop_reason=max_tokens 的响应（模拟正文被截断） */
-    private JsonNode maxTokensTextResp(String text) throws Exception {
-        return mapper.readTree("{\"content\":[{\"type\":\"text\",\"text\":\"" + text
-                + "\"}],\"stop_reason\":\"max_tokens\"}");
-    }
-
-    /** 构造纯 text 块、stop_reason=max_tokens 且带 usage 的响应（多轮累加测试用） */
-    private JsonNode maxTokensTextResp(String text, long inTok, long outTok) throws Exception {
-        return mapper.readTree("{\"content\":[{\"type\":\"text\",\"text\":\"" + text
-                + "\"}],\"stop_reason\":\"max_tokens\",\"usage\":{\"input_tokens\":" + inTok
-                + ",\"output_tokens\":" + outTok + "}}");
+        return toolUseResp(toolName, id, inputJson, null, null);
     }
 
     /** 构造含单个 tool_use 块且带 usage 的 chatRound 响应（M3 token 采集测试用） */
     private JsonNode toolUseResp(String toolName, String id, String inputJson,
                                  long inTok, long outTok) throws Exception {
-        return mapper.readTree("{\"content\":[{\"type\":\"tool_use\",\"id\":\"" + id
-                + "\",\"name\":\"" + toolName + "\",\"input\":" + inputJson
-                + "}],\"stop_reason\":\"tool_use\",\"usage\":{\"input_tokens\":" + inTok
-                + ",\"output_tokens\":" + outTok + "}}");
+        return toolUseResp(toolName, id, inputJson, Long.valueOf(inTok), Long.valueOf(outTok));
+    }
+
+    private JsonNode toolUseResp(String toolName, String id, String inputJson,
+                                 Long inTok, Long outTok) throws Exception {
+        Map<String, Object> block = new LinkedHashMap<>();
+        block.put("type", "tool_use");
+        block.put("id", id);
+        block.put("name", toolName);
+        block.put("input", mapper.readValue(inputJson, Map.class));
+        return wrapResp(Collections.singletonList(block), "tool_use", inTok, outTok);
+    }
+
+    /** 构造纯 text 块的 chatRound 响应 */
+    private JsonNode textResp(String text) throws Exception {
+        return textResp(text, "end_turn", null, null);
     }
 
     /** 构造纯 text 块且带 usage 的 chatRound 响应（M3 token 采集测试用） */
     private JsonNode textResp(String text, long inTok, long outTok) throws Exception {
-        return mapper.readTree("{\"content\":[{\"type\":\"text\",\"text\":\"" + text
-                + "\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":" + inTok
-                + ",\"output_tokens\":" + outTok + "}}");
+        return textResp(text, "end_turn", Long.valueOf(inTok), Long.valueOf(outTok));
+    }
+
+    /** 构造纯 text 块但 stop_reason=max_tokens 的响应（模拟正文被截断） */
+    private JsonNode maxTokensTextResp(String text) throws Exception {
+        return textResp(text, "max_tokens", null, null);
+    }
+
+    /** 构造纯 text 块、stop_reason=max_tokens 且带 usage 的响应（多轮累加测试用） */
+    private JsonNode maxTokensTextResp(String text, long inTok, long outTok) throws Exception {
+        return textResp(text, "max_tokens", Long.valueOf(inTok), Long.valueOf(outTok));
+    }
+
+    private JsonNode textResp(String text, String stopReason, Long inTok, Long outTok) throws Exception {
+        Map<String, Object> block = new LinkedHashMap<>();
+        block.put("type", "text");
+        block.put("text", text);
+        return wrapResp(Collections.singletonList(block), stopReason, inTok, outTok);
+    }
+
+    /** 组装 Anthropic 响应骨架：content 块数组 + stop_reason（usage 可选） */
+    private JsonNode wrapResp(List<Map<String, Object>> content, String stopReason,
+                              Long inTok, Long outTok) {
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("content", content);
+        resp.put("stop_reason", stopReason);
+        if (inTok != null) {
+            Map<String, Object> usage = new LinkedHashMap<>();
+            usage.put("input_tokens", inTok);
+            usage.put("output_tokens", outTok == null ? Long.valueOf(0) : outTok);
+            resp.put("usage", usage);
+        }
+        return mapper.valueToTree(resp);
     }
 
     /** 轮询等待循环结束落库（pending 行 answer 为 null，update 后非 null） */

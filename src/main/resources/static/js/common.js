@@ -808,7 +808,11 @@ function renderMd(md) {
         + '<pre><code>' + esc(code) + '</code></pre></div>';
     const lines = md.split('\n');
     for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trimEnd();
+        let line = lines[i].trimEnd();
+        // 六反引号失误归一（同类模型的历史消息，存量落库数据不改也能正常渲染）：
+        // ≥4 连续反引号开头的围栏行统一折成 3 反引号再进入开/闭判断，
+        // 防止剩余反引号漏进语言标注或破坏开/闭配对（仅行首缩进+反引号串的围栏行命中）
+        line = line.replace(/^(\s*)`{4,}/, '$1```');
         // ``` 围栏：开/闭切换，块内逐行原样收集（SQL/脚本/代码不再按普通文本渲染）
         if (inFence) {
             if (/^\s*```/.test(line)) {

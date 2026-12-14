@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.odyssey.store.TicketReportStore;
 import org.odyssey.store.TicketStore;
 import org.odyssey.store.UserConfigStore;
+import org.odyssey.util.MdUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -123,7 +124,8 @@ public class TicketSummaryService {
                         + "请在「系统管理 → 全局配置」的摘要模型填 " + RECOMMENDED_SUMMARY_MODEL
                         + " 后重试");
             }
-            reportStore.markDone(id, md);
+            // 落库守卫（围栏平衡第二道闸）：AI 产物围栏为奇则补闭合，渲染不塌方
+            reportStore.markDone(id, MdUtil.balanceFences(md));
             ctx.progress(100, "完成");
             log.info("定时摘要生成完成：报告 {} user={}", id, user);
         } catch (AiGatewayClient.AiConfigException e) {

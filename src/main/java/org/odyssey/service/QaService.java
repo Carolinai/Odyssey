@@ -7,6 +7,7 @@ import org.odyssey.store.EnvironmentStore;
 import org.odyssey.store.InsightStore;
 import org.odyssey.store.TicketStore;
 import org.odyssey.store.UserConfigStore;
+import org.odyssey.util.MdUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -172,6 +173,8 @@ public class QaService {
             answer = "回答生成失败：" + (e.getMessage() == null ? e.toString() : e.getMessage());
         }
 
+        // 落库守卫（围栏平衡第二道闸）：AI 产物围栏为奇则补闭合，渲染不塌方
+        answer = MdUtil.balanceFences(answer);
         chatStore.insertMessage(sessionId, "assistant", answer, refs);
         chatStore.touch(sessionId);
 

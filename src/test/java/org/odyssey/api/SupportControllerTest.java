@@ -1301,16 +1301,23 @@ class SupportControllerTest {
         assertTrue(body2.contains("\"type\":\"done\""), "失败落库 ask 也应补发合成 done");
         assertTrue(body2.contains("\"ok\":false"), "合成 done ok 应取 ask 行终态（失败=false），实际：" + body2);
 
-        // 活跃中的 ask（isAskActive=true 打桩）：真实 done 会照常到达，不补发合成 done
+        // 活跃中的 ask（isAskActive=true 打桩）：真实 done 会照常到达——不补发合成 done
+        //（缓冲无新增 done），且连接保持长连不 complete（终态才发完即关），故此处不
+        // dispatch（活跃流永不完成会悬挂等待），改用 SseHub 缓冲断言
         when(agentService.isAskActive(anyLong())).thenReturn(true);
         long activeAsk = askStore.insert(id, "tester", "活跃中的提问");
-        MvcResult async3 = mvc.perform(get("/api/support/asks/" + activeAsk + "/events")
+        mvc.perform(get("/api/support/asks/" + activeAsk + "/events")
                         .param("since", "0"))
                 .andExpect(request().asyncStarted())
                 .andReturn();
-        String body3 = mvc.perform(asyncDispatch(async3)).andReturn()
-                .getResponse().getContentAsString(StandardCharsets.UTF_8);
-        assertFalse(body3.contains("\"type\":\"done\""), "活跃 ask 不应补发合成 done，实际：" + body3);
+        List<Map<String, Object>> buffered = sseHub.replay(String.valueOf(activeAsk), 0);
+        boolean syntheticDone = false;
+        for (Map<String, Object> e : buffered) {
+            if ("done".equals(e.get("type"))) {
+                syntheticDone = true;
+            }
+        }
+        assertFalse(syntheticDone, "活跃 ask 不应补发合成 done（缓冲无 done），实际：" + buffered);
     }
 
     // ------------------------------------------------------------------

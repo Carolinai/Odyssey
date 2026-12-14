@@ -122,7 +122,8 @@ let curAsk = null;        // 进行中的提问状态：{askId, sessionId, since
 let currentUser = null;       // 当前登录账号（/api/auth/me）
 let userNames = {};           // 账号→中文姓名映射（/api/support/users/names），缺失时前端按账号回显
 let modelOptions = [];        // 每次提问可选模型（/api/support/model-options），≤1 个时隐藏切换器
-let selectedModel = '';       // 模型切换器当前选中值（默认取第一个选项）
+let selectedModel = '';       // 模型切换器当前选中值（默认取上一次 AI 回答所用模型，无则取第一个选项）
+let lastAnswerModel = '';     // 当前会话最后一条 AI 回答所用模型（页面刷新后恢复默认选中的依据）
 let statusSnapshot = null;    // 轮询 diff 基准 {id: 'status|owner|title'}
 let lastListSig = null;       // 会话列表内容签名（轮询无变化时跳过重渲染，防交互卡顿）
 let lastMsgCount = 0;         // 当前会话最近一次渲染的消息条数（轮询比对新消息用）
@@ -755,6 +756,13 @@ function attributeSenders(messages) {
 async function loadMessages(id, prefetched) {
     const data = prefetched || await api('/api/support/sessions/' + id + '/messages');
     const messages = data.messages || [];
+    // 记录最后一条 AI 回答所用模型：页面刷新后模型切换器默认选中它（无则回退第一个选项）
+    for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role === 'assistant' && messages[i].model) {
+            lastAnswerModel = messages[i].model;
+            break;
+        }
+    }
     attributeSenders(messages);
     msgsEl.className = 'support-messages';
     msgsEl.innerHTML = '';
@@ -1746,7 +1754,7 @@ draftCopyBtn.addEventListener('click', () => { if (curDraft) copyText(curDraft);
 draftCloseBtn.addEventListener('click', () => { draftMask.style.display = 'none'; });
 draftMask.addEventListener('click', e => { if (e.target === draftMask) draftMask.style.display = 'none'; });
 
-/** 回填关联工单号：后端校验存在（400=无效/不存在），成功后重拉消息刷新顶部关联徽标 */
+/** 回填关联工单号：后端校验存在（400=无效/不存在），成功后局部刷新头部关联徽标 */
 linkTicketBtn.addEventListener('click', async () => {
     const raw = ticketNoEl.value.trim();
     if (!raw) { toast('请先输入工单号'); return; }
@@ -1760,7 +1768,11 @@ linkTicketBtn.addEventListener('click', async () => {
         });
         ticketNoEl.value = '';
         toast('已关联工单 #' + raw);
-        await loadMessages(currentId); // linkedTicket 快照随 messages 返回，重拉刷新徽标
+        // 关联徽标在头部：本地置最小快照 + renderHeader 局部更新即可。
+        // 流式期间不动消息区（直播气泡未落库，重渲染会丢失直播画面）——
+        // 流式结束 finishStream → loadMessages 会带回完整 linkedTicket 快照
+        curLinkedTicket = { number: raw, name: null, status_name: null, customer_name: null };
+        renderHeader();
     } catch (e) {
         toast('回填失败：' + e.message);
     } finally {
@@ -1799,7 +1811,8 @@ function renderModelSelect() {
     }
     // 默认/兜底选中第一个选项（与后端 allowed 集合口径一致）
     if (!selectedModel || !modelOptions.includes(selectedModel)) {
-        selectedModel = modelOptions[0];
+        // 刷新后恢复：优先取上次 AI 回答所用模型；不在可选列表/历史无记录时回退第一个
+        selectedModel = modelOptions.includes(lastAnswerModel) ? lastAnswerModel : modelOptions[0];
     }
     modelOptions.forEach(m => {
         const row = document.createElement('div');

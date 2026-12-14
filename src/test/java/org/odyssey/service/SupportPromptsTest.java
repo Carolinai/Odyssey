@@ -63,6 +63,10 @@ class SupportPromptsTest {
         // 基座条款关键字样
         assertTrue(p.contains("一轮多查"), "应含工作方法「一轮多查」");
         assertTrue(p.contains("查够就停"), "应含工作方法「查够就停」");
+        assertTrue(p.contains("回答以最小充分集呈现"), "应含简洁性条款（最小充分集）");
+        assertTrue(p.contains("完整脚本仅在用户要求或确有必要时展开"), "应含简洁性条款（脚本展开口径）");
+        assertTrue(p.contains("向用户索取现场数据"), "应含用户数据索取纪律条款");
+        assertTrue(p.contains("的请求累计不超过 2 次"), "应含索取纪律（累计不超过 2 次）");
         assertTrue(p.contains("ask_user_question"), "应含反问工具 ask_user_question 引导");
         assertTrue(p.contains("请到客户环境取以下信息"), "应含客户环境信息清单字样");
         assertTrue(p.contains("路径:行号"), "应含证据链「路径:行号」");

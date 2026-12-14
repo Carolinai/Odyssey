@@ -2,6 +2,7 @@ package org.odyssey.service;
 
 import org.odyssey.store.ChatStore;
 import org.odyssey.store.SupportKnowledgeStore;
+import org.odyssey.util.MdUtil;
 import org.springframework.stereotype.Service;
 
 import java.util.Collections;
@@ -106,11 +107,13 @@ public class SupportKnowledgeService {
             title = truncate(firstLine(session == null || session.get("title") == null
                     ? "" : String.valueOf(session.get("title"))), TITLE_MAX);
         }
-        long id = knowledgeStore.create(sessionId, title, content.trim(), SOURCE_SESSION, user);
+        // 落库守卫（围栏平衡第二道闸）：AI 产物围栏为奇则补闭合，渲染不塌方
+        content = MdUtil.balanceFences(content.trim());
+        long id = knowledgeStore.create(sessionId, title, content, SOURCE_SESSION, user);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
         result.put("title", title);
-        result.put("contentMd", content.trim());
+        result.put("contentMd", content);
         return result;
     }
 

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.odyssey.store.TicketReportStore;
 import org.odyssey.store.TicketStatsStore;
 import org.odyssey.store.UserConfigStore;
+import org.odyssey.util.MdUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -111,6 +112,8 @@ public class TicketReportService {
         try {
             String content = generate(ctx, user, filter, filterParams, startAt,
                     includeImages, imageCap);
+            // 落库守卫（围栏平衡第二道闸）：AI 产物围栏为奇则补闭合，渲染不塌方
+            content = MdUtil.balanceFences(content);
             reportStore.markDone(reportId, content);
             ctx.progress(100, "完成");
             log.info("AI 报告生成完成 reportId={} user={} 耗时 {}ms",

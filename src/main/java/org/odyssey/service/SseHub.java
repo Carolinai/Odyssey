@@ -127,16 +127,26 @@ public class SseHub {
                 }
             }
         }
+        // 回调先注册再发送/complete：complete 会触发 onCompletion（摘除订阅者），
+        // 后注册会漏掉本次完成事件
+        Runnable remove = () -> removeEmitter(askId, emitter);
+        emitter.onCompletion(remove);
+        emitter.onTimeout(remove);
+        emitter.onError(e -> remove.run());
         for (Map<String, Object> event : backlog) {
             send(askId, emitter, event);
         }
         if (synthetic != null) {
             send(askId, emitter, synthetic);
         }
-        Runnable remove = () -> removeEmitter(askId, emitter);
-        emitter.onCompletion(remove);
-        emitter.onTimeout(remove);
-        emitter.onError(e -> remove.run());
+        if (syntheticDoneOk != null) {
+            // 终态 ask 统一口径：回放（含补发）发完即关——活跃 ask 才保持长连；
+            // 重复 complete / 未初始化完成等异常防御性忽略
+            try {
+                emitter.complete();
+            } catch (Exception ignored) {
+            }
+        }
         return emitter;
     }
 

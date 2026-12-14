@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.odyssey.model.GlobalConfig;
 import org.odyssey.store.GlobalConfigStore;
+import org.odyssey.util.MdUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -126,6 +127,10 @@ public class AiGatewayClient {
             JsonNode resp = postMessages(cfg, system, messages, maxTokens);
             String part = joinText(resp);
             all.append(part);
+            // 围栏平衡保底（第一道闸，全局 choke point）：每轮拼接后修正未闭合代码块——
+            // 续写模型自起新标题/重开围栏（生产 msg#57 乱版根因）时渲染不塌方；
+            // 最终返回前的最后一次拼接即终止轮，此处一并覆盖
+            MdUtil.balanceFences(all);
             inTokens += resp.path("usage").path("input_tokens").asLong(0);
             outTokens += resp.path("usage").path("output_tokens").asLong(0);
             String stop = resp.path("stop_reason").asText("");
@@ -177,6 +182,8 @@ public class AiGatewayClient {
             JsonNode resp = postMessages(cfg, system, messages, maxTokens, extraBody);
             String part = joinText(resp);
             all.append(part);
+            // 围栏平衡保底（第一道闸，全局 choke point，与基础版同口径）
+            MdUtil.balanceFences(all);
             inTokens += resp.path("usage").path("input_tokens").asLong(0);
             outTokens += resp.path("usage").path("output_tokens").asLong(0);
             String stop = resp.path("stop_reason").asText("");
