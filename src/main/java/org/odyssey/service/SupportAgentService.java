@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import javax.annotation.PreDestroy;
+import org.odyssey.security.SensitiveDataSanitizer;
 import org.odyssey.service.tools.AskUserTool;
 import org.odyssey.store.ChatStore;
 import org.odyssey.store.GlobalConfigStore;
@@ -617,6 +618,8 @@ public class SupportAgentService implements AnswerBridge {
             Map<String, Object> row = rows.get(i);
             String role = String.valueOf(row.get("role"));
             String text = row.get("content_md") == null ? "" : String.valueOf(row.get("content_md"));
+            // 历史消息也进 AI（IT 整改）：存量行可能含客户明文凭据，注入前先脱敏
+            text = SensitiveDataSanitizer.redact(text);
             if (text.isEmpty()) {
                 continue;
             }

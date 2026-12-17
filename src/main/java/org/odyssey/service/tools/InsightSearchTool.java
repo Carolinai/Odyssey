@@ -1,5 +1,6 @@
 package org.odyssey.service.tools;
 
+import org.odyssey.security.SensitiveDataSanitizer;
 import org.odyssey.service.SupportTool;
 import org.odyssey.store.InsightStore;
 import org.springframework.stereotype.Service;
@@ -90,7 +91,8 @@ public class InsightSearchTool implements SupportTool {
                         .append(' ').append(row.get("ticket_name")).append('\n');
                 sb.append(content.isEmpty() ? "（正文为空）" : truncate(content, CONTENT_MAX)).append('\n');
             }
-            return sb.toString().trim();
+            // 工具结果也进 AI（IT 整改）：经验正文先脱敏再返回
+            return SensitiveDataSanitizer.redact(sb.toString().trim());
         } catch (Exception e) {
             // 工具异常不外抛，转文本交给模型处理
             return "工具执行失败：" + (e.getMessage() == null ? e.toString() : e.getMessage());

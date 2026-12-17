@@ -15,6 +15,7 @@ import org.odyssey.model.GitCommit;
 import org.odyssey.model.GitFileDiff;
 import org.odyssey.model.GitLabProject;
 import org.odyssey.model.PreRepair;
+import org.odyssey.security.SensitiveDataSanitizer;
 import org.odyssey.store.EnvironmentStore;
 import org.odyssey.store.PreRepairStore;
 import org.odyssey.store.TicketStore;
@@ -223,15 +224,17 @@ public class PreRepairService {
                     loadDescriptionImages(user, pr.getTicketUuid(), ticket);
             // 生成调用同样套摘要模型覆盖：密集语料下 glm 系主模型易思考失控（正文为空），
             // 与空正文守卫的提示保持一致——用户配置摘要模型后重试须真实生效
-            String md = ai.chat(user, SYSTEM_PROMPT, corpus.toString(), images, CHAT_MAX_TOKENS,
-                    extraBodyFor(user));
+            // AI 语料脱敏（IT 整改）：工单描述/评论含客户明文凭据，进 AI 前先脱敏
+            String md = ai.chat(user, SYSTEM_PROMPT, SensitiveDataSanitizer.redact(corpus.toString()),
+                    images, CHAT_MAX_TOKENS, extraBodyFor(user));
             if (md == null || md.trim().isEmpty()) {
                 // 思考失控（输出 token 全耗在思考上，正文为空）不应标 done 留空正文，明确提示换模型
                 store.markFailed(id, "AI 返回空正文（疑似模型思考失控）。"
                         + "请到「个人中心 → 工单助手配置」把摘要模型设为 doubao-seed-2.1-lite 后重试，或更换主模型");
                 return;
             }
-            store.markDone(id, md);
+            // 落库脱敏：预修复单正文不落凭据值
+            store.markDone(id, SensitiveDataSanitizer.redact(md));
             ctx.progress(100, "完成");
             log.info("预修复单生成完成：id={} 工单#{} 模式={} 图片={} 张",
                     id, ticket.get("number"), paste ? "paste" : "api", images.size());

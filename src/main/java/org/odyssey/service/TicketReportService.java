@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.odyssey.store.TicketReportStore;
 import org.odyssey.store.TicketStatsStore;
 import org.odyssey.store.UserConfigStore;
+import org.odyssey.security.SensitiveDataSanitizer;
 import org.odyssey.util.MdUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -112,8 +113,8 @@ public class TicketReportService {
         try {
             String content = generate(ctx, user, filter, filterParams, startAt,
                     includeImages, imageCap);
-            // 落库守卫（围栏平衡第二道闸）：AI 产物围栏为奇则补闭合，渲染不塌方
-            content = MdUtil.balanceFences(content);
+            // 落库守卫：围栏平衡（渲染不塌方）+ 产物脱敏（报告正文不落凭据值）
+            content = MdUtil.balanceFences(SensitiveDataSanitizer.redact(content));
             reportStore.markDone(reportId, content);
             ctx.progress(100, "完成");
             log.info("AI 报告生成完成 reportId={} user={} 耗时 {}ms",
@@ -140,7 +141,8 @@ public class TicketReportService {
         if (tickets.isEmpty()) {
             throw new IllegalArgumentException("筛选范围内没有工单，请调整时间范围或筛选条件后重试");
         }
-        String statsText = buildStatsText(cards, trend, products, modules, customers, assignees, priorities);
+        String statsText = SensitiveDataSanitizer.redact(
+                buildStatsText(cards, trend, products, modules, customers, assignees, priorities));
         log.info("AI 报告语料就绪 user={}：工单 {} 张", user, tickets.size());
 
         // ---- 章节生成 ----

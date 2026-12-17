@@ -72,7 +72,7 @@ class TicketSyncServiceTest {
         org.odyssey.store.GlobalConfigStore aiConfigStore = new org.odyssey.store.GlobalConfigStore(tempDir);
         InsightService insightService = new InsightService(
                 new InsightStore(jdbc), new AiGatewayClient(aiConfigStore), configStore,
-                new TicketImageStore(tempDir, client), client);
+                new TicketImageStore(tempDir, client), client, tempDir);
         PreRepairService preRepairService = new PreRepairService(
                 new org.odyssey.store.PreRepairStore(jdbc), store,
                 new org.odyssey.store.EnvironmentStore(tempDir.resolve("envs")),

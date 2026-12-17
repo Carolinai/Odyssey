@@ -2,6 +2,7 @@ package org.odyssey.api;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.odyssey.config.OdysseyProperties;
+import org.odyssey.security.SensitiveDataSanitizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.odyssey.service.AiGatewayClient;
@@ -356,6 +357,9 @@ public class SupportController {
             result.put("message", "提问内容不能为空");
             return result;
         }
+        // AI 语料脱敏（IT 整改）：提问可能粘贴含客户凭据的工单/日志文本——脱敏后再落库
+        // 与交给 agent 循环（首条 user 消息），凭据值不进 AI 网关、不入库
+        question = SensitiveDataSanitizer.redact(question);
         if (!ai.isConfigured()) {
             result.put("answered", false);
             result.put("need_ai_config", true);

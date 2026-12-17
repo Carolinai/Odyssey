@@ -1,5 +1,6 @@
 package org.odyssey.service;
 
+import org.odyssey.security.SensitiveDataSanitizer;
 import org.odyssey.store.ChatStore;
 import org.odyssey.store.SupportKnowledgeStore;
 import org.odyssey.util.MdUtil;
@@ -92,7 +93,8 @@ public class SupportKnowledgeService {
         }
 
         // AI 提炼：走摘要模型兜底（密集语料防 glm 思考失控，见 summaryModelBody）
-        String content = ai.chat(user, SYSTEM_PROMPT_KNOWLEDGE, corpus.toString(),
+        // AI 语料脱敏（IT 整改）：会话消息可能含客户明文凭据，进 AI 前先脱敏
+        String content = ai.chat(user, SYSTEM_PROMPT_KNOWLEDGE, SensitiveDataSanitizer.redact(corpus.toString()),
                 Collections.<AiGatewayClient.AiImage>emptyList(), CHAT_MAX_TOKENS, ai.summaryModelBody());
         if (content == null || content.trim().isEmpty()) {
             throw new IllegalStateException("AI 提炼失败（疑似思考失控或返回为空），请手动编辑知识条目");
@@ -107,8 +109,8 @@ public class SupportKnowledgeService {
             title = truncate(firstLine(session == null || session.get("title") == null
                     ? "" : String.valueOf(session.get("title"))), TITLE_MAX);
         }
-        // 落库守卫（围栏平衡第二道闸）：AI 产物围栏为奇则补闭合，渲染不塌方
-        content = MdUtil.balanceFences(content.trim());
+        // 落库守卫：围栏平衡（渲染不塌方）+ 产物脱敏（知识正文不落凭据值）
+        content = MdUtil.balanceFences(SensitiveDataSanitizer.redact(content.trim()));
         long id = knowledgeStore.create(sessionId, title, content, SOURCE_SESSION, user);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);

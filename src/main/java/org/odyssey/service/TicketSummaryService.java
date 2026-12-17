@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.odyssey.store.TicketReportStore;
 import org.odyssey.store.TicketStore;
 import org.odyssey.store.UserConfigStore;
+import org.odyssey.security.SensitiveDataSanitizer;
 import org.odyssey.util.MdUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -117,15 +118,16 @@ public class TicketSummaryService {
             String corpus = buildCorpus(since, until);
 
             ctx.progress(50, "调用 AI 生成摘要");
-            String md = ai.chat(user, SYSTEM_PROMPT, corpus,
+            // AI 语料脱敏（IT 整改）：工单上下文含客户明文凭据，进 AI 前先脱敏
+            String md = ai.chat(user, SYSTEM_PROMPT, SensitiveDataSanitizer.redact(corpus),
                     java.util.Collections.emptyList(), CHAT_MAX_TOKENS, extraBodyFor(user));
             if (md.trim().isEmpty()) {
                 throw new IllegalStateException("模型未输出正文（输出预算被 thinking 消耗殆尽）。"
                         + "请在「系统管理 → 全局配置」的摘要模型填 " + RECOMMENDED_SUMMARY_MODEL
                         + " 后重试");
             }
-            // 落库守卫（围栏平衡第二道闸）：AI 产物围栏为奇则补闭合，渲染不塌方
-            reportStore.markDone(id, MdUtil.balanceFences(md));
+            // 落库守卫：围栏平衡（渲染不塌方）+ 产物脱敏（摘要正文不落凭据值）
+            reportStore.markDone(id, MdUtil.balanceFences(SensitiveDataSanitizer.redact(md)));
             ctx.progress(100, "完成");
             log.info("定时摘要生成完成：报告 {} user={}", id, user);
         } catch (AiGatewayClient.AiConfigException e) {

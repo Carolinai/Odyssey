@@ -1,5 +1,6 @@
 package org.odyssey.service;
 
+import org.odyssey.security.SensitiveDataSanitizer;
 import org.odyssey.store.InsightStore;
 import org.odyssey.store.UserConfigStore;
 import org.odyssey.util.MdUtil;
@@ -7,9 +8,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -41,6 +47,10 @@ public class InsightService {
     private static final int CHAT_MAX_TOKENS = 2048;
     /** 单张工单进语料的截图上限（防 token 爆炸） */
     private static final int MAX_IMAGES = 4;
+    /** 语料快照目录（相对 dataDir）：<dataDir>/ai_corpus_snapshot/ */
+    private static final String SNAPSHOT_DIR = "ai_corpus_snapshot";
+    /** 快照保留期：30 天（每次写入前清理过期快照，防堆积） */
+    private static final long SNAPSHOT_TTL_MS = 30L * 24 * 60 * 60 * 1000;
 
     private static final String SYSTEM_PROMPT =
             "你是质量部门的工单知识管理专家。输入是一张已解决工单的标题、描述与评论记录，"
@@ -55,6 +65,8 @@ public class InsightService {
     private final UserConfigStore configStore;
     private final TicketImageStore imageStore;
     private final OnesClient onesClient;
+    /** 数据根目录（语料快照落盘用：<dataDir>/ai_corpus_snapshot/） */
+    private final Path dataRoot;
 
     /** 终止请求（协作式）：任务在下一张工单开始前检查到即提前收尾，当前这张跑完不浪费 */
     private final java.util.Set<Long> stopRequests = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -65,12 +77,13 @@ public class InsightService {
     }
 
     public InsightService(InsightStore store, AiGatewayClient ai, UserConfigStore configStore,
-                          TicketImageStore imageStore, OnesClient onesClient) {
+                          TicketImageStore imageStore, OnesClient onesClient, Path dataRoot) {
         this.store = store;
         this.ai = ai;
         this.configStore = configStore;
         this.imageStore = imageStore;
         this.onesClient = onesClient;
+        this.dataRoot = dataRoot;
     }
 
     /**
@@ -119,13 +132,16 @@ public class InsightService {
             String uuid = (String) t.get("uuid");
             ctx.progress(100 * i / n, "提炼经验 " + (i + 1) + "/" + n + "（#" + t.get("number") + "）");
             try {
-                String text = buildTicketText(t);
+                // AI 语料脱敏（IT 整改）：工单描述/评论含客户明文凭据，进 AI 前先脱敏
+                String text = SensitiveDataSanitizer.redact(buildTicketText(t));
                 List<AiGatewayClient.AiImage> images = loadDescriptionImages(user, uuid, t);
+                // 语料快照（观测需求）：redact 之后、ai.chat 之前的最终发送内容落盘留档
+                writeCorpusSnapshot(uuid, text);
                 String content = images.isEmpty()
                         ? ai.chat(user, SYSTEM_PROMPT, text, CHAT_MAX_TOKENS)
                         : ai.chat(user, SYSTEM_PROMPT, text, images, CHAT_MAX_TOKENS);
-                // 落库守卫（围栏平衡第二道闸）：AI 产物围栏为奇则补闭合，渲染不塌方
-                content = MdUtil.balanceFences(content);
+                // 落库守卫：围栏平衡（渲染不塌方）+ 产物脱敏（经验正文不落凭据值）
+                content = MdUtil.balanceFences(SensitiveDataSanitizer.redact(content));
                 store.upsert(uuid, (String) t.get("customer_name"), (String) t.get("products"),
                         content, model);
                 ok++;
@@ -137,6 +153,46 @@ public class InsightService {
         stopRequests.remove(ctx.taskId()); // 清残留（终止请求在最后一轮检查之后才到的场景）
         log.info("经验提炼{}：成功 {}/{} 张（user={}）", stopped ? "被终止" : "完成", ok, n, user);
         return ok;
+    }
+
+    /**
+     * 语料快照（观测需求）：把实际发送给 AI 的完整语料写入
+     * <dataDir>/ai_corpus_snapshot/extract_<ticketUuid>_<时间戳>.txt——
+     * 调用点在 redact 之后、ai.chat 之前，快照即最终发送内容（已脱敏、可留档）。
+     * 文件头一行元信息：ticketUuid + 时间 + 语料长度；每次写入前清理 30 天前的
+     * 旧快照防堆积；快照失败仅记日志，不影响提炼主流程。
+     */
+    private void writeCorpusSnapshot(String ticketUuid, String corpus) {
+        try {
+            Path dir = dataRoot.resolve(SNAPSHOT_DIR);
+            Files.createDirectories(dir);
+            cleanupExpiredSnapshots(dir);
+            Date now = new Date();
+            String fileTs = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS").format(now);
+            Path file = dir.resolve("extract_" + ticketUuid + "_" + fileTs + ".txt");
+            String header = "ticketUuid=" + ticketUuid
+                    + " time=" + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS").format(now)
+                    + " length=" + corpus.length();
+            String snapshot = header + "\n" + corpus;
+            Files.write(file, snapshot.getBytes(StandardCharsets.UTF_8));
+            log.info("提炼语料快照已写入：{}", file);
+        } catch (Exception e) {
+            log.warn("提炼语料快照写入失败（不影响提炼）：uuid={}：{}", ticketUuid, e.getMessage());
+        }
+    }
+
+    /** 清理超过保留期（30 天）的旧快照文件（尽力而为，单个删除失败不影响其余） */
+    private void cleanupExpiredSnapshots(Path dir) {
+        long cutoff = System.currentTimeMillis() - SNAPSHOT_TTL_MS;
+        java.io.File[] files = dir.toFile().listFiles();
+        if (files == null) {
+            return;
+        }
+        for (java.io.File f : files) {
+            if (f.isFile() && f.lastModified() < cutoff && f.delete()) {
+                log.info("提炼语料快照清理：{}（超 30 天）", f.getName());
+            }
+        }
     }
 
     /**

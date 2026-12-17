@@ -2,6 +2,7 @@ package org.odyssey.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.odyssey.security.SensitiveDataSanitizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -142,7 +143,8 @@ public class SupportTopicClusterService {
             ctx.progress(30 + 40 * (batchNo - 1) / batches, "AI 分批聚类 " + batchNo + "/" + batches + " 批");
             try {
                 // 聚类调用带聚类模型覆盖（glm/deepseek/kimi 对 JSON 归并语料思考失控时切 doubao）
-                String resp = ai.chat(user, SYSTEM_PROMPT, batchPrompt(batch),
+                // AI 语料脱敏（IT 整改）：历史提问可能含客户明文凭据（存量行），进 AI 前先脱敏
+                String resp = ai.chat(user, SYSTEM_PROMPT, SensitiveDataSanitizer.redact(batchPrompt(batch)),
                         Collections.emptyList(), CHAT_MAX_TOKENS, ai.clusterModelBody());
                 raw.addAll(parseClusters(resp, knownIds));
             } catch (Exception e) {
@@ -162,7 +164,7 @@ public class SupportTopicClusterService {
                     raw.subList(0, Math.min(raw.size(), MERGE_MAX_CLUSTERS)));
             ctx.progress(80, "主题簇二次归并");
             try {
-                String resp = ai.chat(user, SYSTEM_PROMPT, mergePrompt(toMerge),
+                String resp = ai.chat(user, SYSTEM_PROMPT, SensitiveDataSanitizer.redact(mergePrompt(toMerge)),
                         Collections.emptyList(), CHAT_MAX_TOKENS, ai.clusterModelBody());
                 List<Cluster> parsed = parseClusters(resp, knownIds);
                 if (!parsed.isEmpty()) {

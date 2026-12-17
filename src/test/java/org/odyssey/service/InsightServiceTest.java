@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Base64;
@@ -30,6 +31,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -65,7 +68,7 @@ class InsightServiceTest {
         FakeOnes ones = new FakeOnes();
         UserConfigStore configStore = new UserConfigStore(tempDir);
         service = new InsightService(store, new AiGatewayClient(new GlobalConfigStore(tempDir)), configStore,
-                new TicketImageStore(tempDir, ones), ones);
+                new TicketImageStore(tempDir, ones), ones, tempDir);
         TaskExecutor taskExecutor = new TaskExecutor(new TaskStore(jdbc));
         ctx = taskExecutor.new TaskContext(1);
         insertTickets();
@@ -218,6 +221,45 @@ class InsightServiceTest {
         assertEquals(0, hits.get());
         // 待提炼队列原封不动，下次正常跑
         assertEquals(2, store.pendingTickets(10).size());
+    }
+
+    /**
+     * 语料快照（观测需求）：提炼后 <dataDir>/ai_corpus_snapshot/ 应有该工单的快照文件——
+     * 快照点在 redact 之后、ai.chat 之前，故内容 = 最终发送语料（含标题/描述语料段与
+     * 文件头元信息），且无明文凭据（带凭据样例工单）。
+     */
+    @Test
+    void 语料快照落盘且已脱敏() throws Exception {
+        insertTicket("t4", 104, "堡垒机无法登录",
+                "通过vpn进堡垒机远程测试环境\n堡垒机: https://192.168.10.242 账号: tms 密码: 6Yi1Vr9$Sp9il\n登录超时",
+                "赛孚士", "QMS");
+        startGateway("200:" + reply("## 解决方式\n方式"));
+
+        int ok = service.run(ctx, TEST_USER, Arrays.asList("t4"), null);
+        assertEquals(1, ok);
+
+        java.io.File snapDir = tempDir.resolve("ai_corpus_snapshot").toFile();
+        assertTrue(snapDir.isDirectory(), "快照目录应自动创建");
+        java.io.File[] files = snapDir.listFiles(
+                (d, n) -> n.startsWith("extract_t4_") && n.endsWith(".txt"));
+        assertNotNull(files, "快照目录应可列出");
+        assertEquals(1, files.length, "t4 应恰好一份语料快照");
+
+        String snapshot = new String(java.nio.file.Files.readAllBytes(files[0].toPath()),
+                StandardCharsets.UTF_8);
+        // 文件头元信息：ticketUuid + 时间 + 语料长度
+        String firstLine = snapshot.split("\n", -1)[0];
+        assertTrue(firstLine.startsWith("ticketUuid=t4 time="), "文件头应含 ticketUuid 与时间，实际：" + firstLine);
+        assertTrue(firstLine.contains(" length="), "文件头应含语料长度，实际：" + firstLine);
+        // 快照即最终发送内容：含脱敏后的语料段
+        assertTrue(snapshot.contains("【标题】堡垒机无法登录"), "快照应含语料标题段");
+        assertTrue(snapshot.contains("【描述】"), "快照应含描述段");
+        assertTrue(snapshot.contains("[已脱敏]"), "脱敏占位应在快照中");
+        // 无明文凭据（redact 之后才快照）
+        assertFalse(snapshot.contains("192.168.10.242"), "内网地址应已脱敏");
+        assertFalse(snapshot.contains("https://192.168.10.242"), "堡垒机 URL 应已脱敏");
+        assertFalse(snapshot.contains("6Yi1Vr9$Sp9il"), "密码值应已脱敏");
+        assertFalse(snapshot.contains("tms"), "账号值应已脱敏");
     }
 
     /** 假 ONES 客户端：附件列表恒返回一张 PNG（同 PreRepairServiceTest 模式） */

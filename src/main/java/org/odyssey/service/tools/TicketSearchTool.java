@@ -1,5 +1,6 @@
 package org.odyssey.service.tools;
 
+import org.odyssey.security.SensitiveDataSanitizer;
 import org.odyssey.service.QaService;
 import org.odyssey.service.SupportTool;
 import org.odyssey.store.InsightStore;
@@ -90,7 +91,8 @@ public class TicketSearchTool implements SupportTool {
                     sb.append("经验：").append(truncate(oneLine(insight), INSIGHT_MAX)).append('\n');
                 }
             }
-            return sb.toString().trim();
+            // 工具结果也进 AI（IT 整改）：工单描述/评论含客户明文凭据，返回前先脱敏
+            return SensitiveDataSanitizer.redact(sb.toString().trim());
         } catch (Exception e) {
             // 工具异常不外抛，转文本交给模型处理
             return "工具执行失败：" + (e.getMessage() == null ? e.toString() : e.getMessage());

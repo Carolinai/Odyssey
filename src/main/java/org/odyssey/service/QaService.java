@@ -5,6 +5,7 @@ import org.odyssey.model.Environment;
 import org.odyssey.store.ChatStore;
 import org.odyssey.store.EnvironmentStore;
 import org.odyssey.store.InsightStore;
+import org.odyssey.security.SensitiveDataSanitizer;
 import org.odyssey.store.TicketStore;
 import org.odyssey.store.UserConfigStore;
 import org.odyssey.util.MdUtil;
@@ -160,7 +161,8 @@ public class QaService {
         try {
             // 密集语料下 glm 系主模型易思考失控（输出 token 全耗在思考上、正文为空），
             // 与预修复单生成一致：套摘要模型覆盖 + 空正文守卫，不落空回答
-            String md = ai.chat(user, SYSTEM_PROMPT, userText.toString(), images,
+            // AI 语料脱敏（IT 整改）：检索语料（工单描述/评论）含客户明文凭据，进 AI 前先脱敏
+            String md = ai.chat(user, SYSTEM_PROMPT, SensitiveDataSanitizer.redact(userText.toString()), images,
                     CHAT_MAX_TOKENS, ai.summaryModelBody());
             if (md == null || md.trim().isEmpty()) {
                 answer = "AI 返回空正文（疑似模型思考失控）。"
@@ -173,8 +175,8 @@ public class QaService {
             answer = "回答生成失败：" + (e.getMessage() == null ? e.toString() : e.getMessage());
         }
 
-        // 落库守卫（围栏平衡第二道闸）：AI 产物围栏为奇则补闭合，渲染不塌方
-        answer = MdUtil.balanceFences(answer);
+        // 落库守卫：围栏平衡（渲染不塌方）+ 产物脱敏（回答正文不落凭据值）
+        answer = MdUtil.balanceFences(SensitiveDataSanitizer.redact(answer));
         chatStore.insertMessage(sessionId, "assistant", answer, refs);
         chatStore.touch(sessionId);
 
