@@ -89,7 +89,7 @@ class RetrievalToolsTest {
 
     @Test
     void searchTickets关键词兜底命中描述() {
-        // 关键词兜底要求工单描述精确包含问题全文（LIKE %query%）
+        // 关键词兜底：分词 AND 匹配描述（本用例单词，等价于 LIKE %query%）
         insertTicket("uuid-t2", 380234, "采集数据缺失",
                 "故障现象：采集代理连接超时，重试三次后恢复上传。", "已解决");
 

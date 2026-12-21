@@ -175,6 +175,82 @@ class SensitiveDataSanitizerTest {
         assertEquals(in, SensitiveDataSanitizer.redact(in), "无凭据上下文的段落应原样返回");
     }
 
+    /** IT 侧新截图 img_2 真实行：无分隔符账密（密码Aa123456/账号md2）+「账号密码」组合标签 */
+    @Test
+    void 无分隔符与组合标签形态脱敏() {
+        String in = "vpn账号[已脱敏] 账号md2 密码Aa123456 生产地址 [已脱敏] 账号密码 shimin AAa 123456 登录";
+        String out = SensitiveDataSanitizer.redact(in);
+        // 凭据值全部消失
+        assertFalse(out.contains("md2"), "无分隔符账号值应脱敏（账号md2）");
+        assertFalse(out.contains("Aa123456"), "无分隔符密码值应脱敏（密码Aa123456）");
+        assertFalse(out.contains("shimin"), "组合标签后的账号应脱敏");
+        assertFalse(out.contains("123456"), "组合标签后的密码（含空格）应整段脱敏");
+        // 标签保留、值替换
+        assertTrue(out.contains("vpn账号[已脱敏]"), "既有脱敏占位与 VPN 账号标签保留");
+        assertTrue(out.contains("账号[已脱敏]"), "无分隔符账号：标签保留值脱敏");
+        assertTrue(out.contains("密码[已脱敏]"), "无分隔符密码：标签保留值脱敏");
+        assertTrue(out.contains("账号密码 [已脱敏]"), "组合标签保留、值整段替换（含空格密码）");
+        // 幂等
+        assertEquals(out, SensitiveDataSanitizer.redact(out), "已脱敏文本再跑不变");
+    }
+
+    /** 误伤对照：密码本/密码锁/账号体系/账号权限 等中文词组合原样保留 */
+    @Test
+    void 中文词组合不误伤() {
+        String in = "密码本与密码锁采购需求已提交；账号体系升级中，账号权限已回收；"
+                + "密码学研究报告待评审。";
+        assertEquals(in, SensitiveDataSanitizer.redact(in),
+                "中文词组合（密码本/密码锁/账号体系/账号权限等）不应误伤");
+    }
+
+    /**
+     * 生产快照实测行（12-21 11:12 提炼，规则 IV 部署后仍漏的缺口 2）：
+     * 「账号密码」与值之间是**全角空格**（U+3000）——Java \s 不覆盖全角空格，
+     * 组合标签规则漏触发。修复后：全角/不间断空格纳入空白类，组合标签命中、
+     * 其后到行尾（含 堡垒机： 段）整段替换。
+     */
+    @Test
+    void 生产快照实测行_全角空格分隔也脱敏() {
+        String fw = "　";  // 全角空格 U+3000（生产实测语料原样）
+        String in = "vpn下载地址 [已脱敏] 账户md2 密码[已脱敏] 生产地址 [已脱敏] "
+                + "账号密码" + fw + "shimin    AAa123456 堡垒机： [已脱敏] md/Md@123456";
+        String out = SensitiveDataSanitizer.redact(in);
+        assertFalse(out.contains("md2"), "账户 变体值应脱敏");
+        assertFalse(out.contains("shimin"), "组合标签值应脱敏（全角空格分隔也命中）");
+        assertFalse(out.contains("AAa123456"), "组合标签密码应脱敏");
+        assertFalse(out.contains("md/Md@123456"), "组合标签后到行尾整段替换（含堡垒机段）");
+        assertFalse(out.contains("192.168.10.242"), "URL 应脱敏");
+        assertEquals("vpn下载地址 [已脱敏] 账户[已脱敏] 密码[已脱敏] 生产地址 [已脱敏] 账号密码 [已脱敏]",
+                out, "标签保留、值/地址整段替换");
+        // 全角空格在冒号后：空白保留（结构不破坏）、值脱敏
+        assertEquals("账号：" + fw + "[已脱敏]  密码：[已脱敏]",
+                SensitiveDataSanitizer.redact("账号：" + fw + "tms  密码：[已脱敏]"),
+                "全角空格保留、值脱敏");
+        // 幂等
+        assertEquals(out, SensitiveDataSanitizer.redact(out), "已脱敏文本再跑不变");
+    }
+
+    /** 生产快照实测行（规则 IV 缺口端到端）：账户变体 + 组合标签在行中段且有其他标签尾随 */
+    @Test
+    void 生产快照实测行_账户变体与组合标签任意位置() {
+        String in = "vpn下载地址 [已脱敏] 账户md2 密码[已脱敏] 生产地址 [已脱敏] "
+                + "账号密码 shimin    AAa123456 堡垒机： [已脱敏] md/Md@123456";
+        String out = SensitiveDataSanitizer.redact(in);
+        // 缺口 1：账户 变体（账户md2）→ 标签保留值脱敏
+        assertFalse(out.contains("md2"), "账户 变体的无分隔符账号值应脱敏");
+        assertTrue(out.contains("账户[已脱敏]"), "账户 标签保留值脱敏");
+        // 缺口 2：组合标签行内任意位置——其后到行尾（含 堡垒机： 段）全部整段替换
+        assertFalse(out.contains("shimin"), "组合标签后的账号应脱敏");
+        assertFalse(out.contains("AAa123456"), "组合标签后的密码（含空格）应脱敏");
+        assertFalse(out.contains("md/Md@123456"), "组合标签后的堡垒机值段应一并脱敏");
+        assertTrue(out.contains("账号密码 [已脱敏]"), "组合标签保留、值整段替换");
+        // 已有脱敏占位保留（组合标签之前的行首段不受影响）
+        assertTrue(out.startsWith("vpn下载地址 [已脱敏] "), "组合标签前的内容不受影响");
+        assertTrue(out.contains("密码[已脱敏]"), "既有无分隔符密码脱敏占位保留");
+        // 幂等
+        assertEquals(out, SensitiveDataSanitizer.redact(out), "已脱敏文本再跑不变");
+    }
+
     /** 空行分块边界：空行结束凭据块，块后正常行（含链接）不再脱敏 */
     @Test
     void 空行结束凭据块_块后正常行不脱敏() {

@@ -22,6 +22,11 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!-- BouncyCastle 独立管理版本，用于解析 PEM 私钥（RSA 工具页） -->
         <bouncycastle.version>1.70</bouncycastle.version>
+        <!-- 测试依赖版本（仅测试域）：JUnit 5.9.3 起 @TempDir 支持 CleanupMode，
+             配合 src/test/resources/junit-platform.properties 的
+             junit.jupiter.tempdir.cleanup.mode.default=NEVER，永久规避 Windows 上
+             SQLite 连接未释放导致的临时目录清理失败（偶发基建问题，三次复现） -->
+        <junit-jupiter.version>5.9.3</junit-jupiter.version>
     </properties>
 
     <dependencies>

@@ -33,15 +33,25 @@ import sqlite3
 
 MASK = "[已脱敏]"
 
-# 与后端 SensitiveDataSanitizer 同规则（正则逐字对齐，块级上下文脱敏 v2）
-BLOCK_GATE = re.compile(r'密码|口令|pwd|passwd|password|vpn|堡垒机|账号|用户名|租户',
+# 与后端 SensitiveDataSanitizer 同规则（正则逐字对齐，块级上下文脱敏 v4：账户变体+组合标签任意位置）
+BLOCK_GATE = re.compile(r'密码|口令|pwd|passwd|password|vpn|堡垒机|账户|账号|用户名|租户',
                         re.IGNORECASE)
 URL_VALUE = re.compile(r'https?://[^\s|｜]+')
 IP_VALUE = re.compile(r'\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?')
 BLOCK_LABEL = re.compile(
-    r'(?i)(?:(?:vpn|堡垒机)?(?:账号|用户名|租户)|(?:密码|口令|pwd|passwd|password))'
-    r'\d*\s*[:：=][ \t]*')
+    r'(?i)(?:(?:vpn|堡垒机)?(?:账户|账号|用户名|租户)|(?:密码|口令|pwd|passwd|password))'
+    r'\d*\s*[:：=][ \t　 ]*')
 TABLE_DELIMS = "|｜"
+# 无分隔符凭据值字符集（不含中文——「密码本/账号体系」等中文词组合天然不匹配）
+NOSEP_CHARS = r'[A-Za-z0-9@#$%^&!~_\-]'
+# 「账号密码」组合标签（密码本身含空格）：行内任意位置，标签后到行尾/竖线整段替换
+# 空白类含全角空格/不间断空格（python \s 虽已覆盖，显式写出与 Java 对齐）
+ACCOUNT_PASSWORD_COMBO = re.compile(r'账号密码[\s　 ]+([^|｜]*)')
+# 无分隔符密码/账户·账号（值须字母+数字混合，后置过滤）
+# （值段切分/标签锚定的空白类均含全角空格——与后端一致，生产快照实测教训）
+PASSWORD_NOSEP = re.compile(r'((?:密码|口令|pwd|passwd|password))(' + NOSEP_CHARS + r'{6,})',
+                            re.IGNORECASE)
+ACCOUNT_NOSEP = re.compile(r'((?:账户|账号|用户名))(' + NOSEP_CHARS + r'{3,})')
 
 # 扫描目标：(表, 主键列, 内容列, 附加 WHERE)
 TARGETS = [
@@ -85,9 +95,44 @@ def redact_block_part(part):
     return "".join(out)
 
 
+def mixed_alnum(value):
+    """值 token 是否字母与数字混合（无分隔符凭据的误伤防线：纯数字/纯字母不脱）。"""
+    has_letter = any(ch.isalpha() for ch in value)
+    has_digit = any(ch.isdigit() for ch in value)
+    return has_letter and has_digit
+
+
+def apply_mixed_token(line, pattern):
+    """逐匹配应用：值 token 须字母+数字混合才替换（标签 group(1) 保留），否则原样跳过。"""
+    out, last, replaced = [], 0, False
+    for m in pattern.finditer(line):
+        if not mixed_alnum(m.group(2)):
+            continue
+        out.append(line[last:m.start()])
+        out.append(m.group(1))
+        out.append(MASK)
+        last = m.end()
+        replaced = True
+    if not replaced:
+        return line
+    out.append(line[last:])
+    return "".join(out)
+
+
+def apply_no_sep_credential(part):
+    """无分隔符形态（img_2 漏网）：账号/用户名紧跟 ≥3 位、密码类紧跟 ≥6 位
+    字母数字混合 token（如 账号md2 / 密码Aa123456）→ 标签保留、值脱敏。"""
+    r = apply_mixed_token(part, ACCOUNT_NOSEP)
+    return apply_mixed_token(r, PASSWORD_NOSEP)
+
+
 def redact_block_line(line):
-    """凭据块内单行：URL/IP 整体替换 → 按表格竖线切分（保留分隔符）→ 逐段标签值脱敏。"""
-    r = URL_VALUE.sub(MASK, line)
+    """凭据块内单行：「账号密码」组合标签（行内任意位置，最先执行）→ URL/IP →
+    竖线切分逐段标签值脱敏 → 无分隔符形态。"""
+    # 「账号密码」组合标签最先执行且行内任意位置匹配（生产实测缺口：组合标签后还
+    # 跟着 堡垒机： 等其他标签时会漏触发）：标签保留、其后到行尾/竖线整段替换
+    r = ACCOUNT_PASSWORD_COMBO.sub("账号密码 " + MASK, line)
+    r = URL_VALUE.sub(MASK, r)
     r = IP_VALUE.sub(MASK, r)
     parts = re.split(r'((?<=[|｜])|(?=[|｜]))', r)
     out = []
@@ -95,7 +140,7 @@ def redact_block_line(line):
         if p in (TABLE_DELIMS[0], TABLE_DELIMS[1]):
             out.append(p)
         else:
-            out.append(redact_block_part(p))
+            out.append(apply_no_sep_credential(redact_block_part(p)))
     return "".join(out)
 
 

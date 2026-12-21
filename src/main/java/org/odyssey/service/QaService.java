@@ -26,7 +26,8 @@ import java.util.regex.Pattern;
 /**
  * 工单问答服务（spec-phase2 §4.2）：检索式喂料的多轮问答。
  *
- * 链路：问题 → 提取检索信号（工单号/客户名含别名/产品线/状态/关键词）
+ * 链路：问题 → 提取检索信号（工单号/客户名含别名/评论人/产品线/状态/语义/关键词，
+ * 语义与关键词合并去重）
  * → 检索 ticket + ticket_comment + ticket_history + insight → 语料 + 多轮历史
  * → AI 回答 → user/assistant 消息落 chat_message（refs_json 记录引用工单）。
  *
@@ -190,8 +191,11 @@ public class QaService {
     // ---- 检索 ----
 
     /**
-     * 从问题提取信号并检索命中工单（去重，上限 {@link #MAX_HIT_TICKETS}）：
-     * 工单号 → 客户名（环境主键/别名）→ 产品线 → 状态 → 语义（用户个人 AI 配置嵌入）→ 关键词模糊。
+     * 从问题提取信号并检索命中工单（去重合并，上限 {@link #MAX_HIT_TICKETS}）：
+     * 工单号 → 客户名（环境主键/别名）→ 评论人（评论过的工单全部纳入候选）→ 产品线
+     * → 状态 → 语义（用户个人 AI 配置嵌入）→ 关键词模糊（空格分词 AND）。
+     * 语义与关键词不再互斥——两者结果合并去重后按上限截断（防语义凑满低相关工单时
+     * 挤掉关键词命中的真正目标）。
      *
      * <p>public 供检索工具 {@link org.odyssey.service.tools.TicketSearchTool} 复用
      * （spec-smart-support-m1）；逻辑与原 private hitTickets 完全一致，仅改名与可见性调整。</p>
@@ -224,6 +228,19 @@ public class QaService {
             }
         }
 
+        // 3.5) 评论人：评论人姓名（ticket_comment 去重清单）出现在问题中 → 该人评论过的
+        //      工单全部纳入候选（用户实测：#387074 的关键信息只在吴志林的评论里——
+        //      描述不含「权限/迁移」，仅评论含「所有者不匹配…没权限查询」）。姓名长度
+        //      <2 跳过（防超长问题误匹配短姓名）；清单每次提问实时查询不缓存——评论随
+        //      工单同步持续变化，缓存会过期错检（表量级小、DISTINCT 毫秒级）
+        for (String commenter : ticketStore.listCommenters()) {
+            String name = commenter == null ? "" : commenter.trim();
+            if (name.length() < 2 || !question.contains(name)) {
+                continue;
+            }
+            putAll(hits, ticketStore.searchByCommenter(name, MAX_HIT_TICKETS));
+        }
+
         // 3) 产品线：库中出现过的产品线名出现在问题中
         for (String product : ticketStore.listProductNames()) {
             if (product != null && !product.isEmpty() && question.contains(product)) {
@@ -241,16 +258,19 @@ public class QaService {
 
         // 5) 语义检索兜底（issue 27）：问题向量 vs 全库余弦，措辞不同也能按语义命中
         //    （如「飞书不能收到通知」命中「飞书收不到系统推送的通知」）；网关不可用/未配置时
-        //    退回原关键词全文模糊
-        if (hits.isEmpty() && searchSemantic(user, question, hits)) {
-            return new ArrayList<>(hits.values());
-        }
+        //    退回原关键词全文模糊。不再提前 return——语义凑满低相关工单时会把关键词
+        //    能命中的真正目标挤掉，改为与第 6 步合并去重
+        searchSemantic(user, question, hits);
 
-        // 6) 关键词兜底：问题全文模糊匹配标题/描述/评论/经验（语义不可用时的最后防线，防噪声）
+        // 6) 关键词兜底：问题分词模糊匹配标题/描述/评论/经验——与语义结果合并去重
+        //    （putAll 按 uuid 去重；语义不可用/无命中时本步仍是最后防线）
         String keyword = question.replaceAll("\\s+", " ").trim();
-        if (hits.isEmpty() && keyword.length() >= 4 && keyword.length() <= 50) {
+        if (keyword.length() >= 4 && keyword.length() <= 50) {
             putAll(hits, ticketStore.searchKeyword(keyword, MAX_HIT_TICKETS));
         }
+
+        // 合并后按上限截断（LinkedHashMap 保序：信号优先级靠前的命中保留）
+        truncateHits(hits);
 
         return new ArrayList<>(hits.values());
     }
@@ -320,6 +340,17 @@ public class QaService {
                                List<Map<String, Object>> tickets) {
         for (Map<String, Object> t : tickets) {
             hits.putIfAbsent(String.valueOf(t.get("uuid")), t);
+        }
+    }
+
+    /** 合并结果按上限截断（LinkedHashMap 保序：保留信号优先级靠前的命中） */
+    private static void truncateHits(Map<String, Map<String, Object>> hits) {
+        if (hits.size() <= MAX_HIT_TICKETS) {
+            return;
+        }
+        List<String> keys = new ArrayList<>(hits.keySet());
+        for (int i = MAX_HIT_TICKETS; i < keys.size(); i++) {
+            hits.remove(keys.get(i));
         }
     }
 

@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -188,6 +189,77 @@ class QaServiceTest {
         long s = chatStore.createSession(USER, null);
         service.ask(USER, s, "BPM 产品线最近有什么问题？");
         assertTrue(String.valueOf(ai.prompts.get(0)).contains("审批流卡住"));
+    }
+
+    // ---- 评论人信号 + 语义/关键词合并（用户实测反馈：#387074 关键信息只在评论里） ----
+
+    /** 插入吴志林的评论到指定工单（评论人信号测试数据） */
+    private void insertWzlComment(String ticketUuid) {
+        jdbc.update("INSERT INTO ticket_comment(uuid, ticket_uuid, from_uuid, from_name,"
+                        + " send_time, text) VALUES (?, ?, 'u-wzl', '吴志林', 1000, ?)",
+                "cmt-wzl-" + ticketUuid, ticketUuid,
+                "写入的所有者不匹配不是usercode是account导入写入的部门也不对，最终数据没权限查询；[image]");
+    }
+
+    /** 目标工单 A：描述不含「权限」「迁移」，关键信息只在吴志林的评论里 */
+    private void insertTicketA() {
+        insertTicket("ta", 387074, "导入后功能异常", "导入完成后部分功能异常", "赛孚士", "TMS", null);
+        insertWzlComment("ta");
+    }
+
+    /** 干扰工单 B：描述含「权限」，评论 by 别人（李四） */
+    private void insertTicketB() {
+        insertTicket("tb", 387075, "权限配置异常", "用户权限配置有误导致查询失败", "另一客户", null, null);
+        jdbc.update("INSERT INTO ticket_comment(uuid, ticket_uuid, from_uuid, from_name,"
+                        + " send_time, text) VALUES ('cmt-b', 'tb', 'u-other', '李四', 1000,"
+                        + " '权限已重新配置')");
+    }
+
+    /** 用例①：问题含评论人姓名 → 评论人信号命中该人评论过的工单 A */
+    @Test
+    void 评论人信号命中其评论过的工单() {
+        insertTicketA();
+        insertTicketB();
+        QaService service = newService();
+        long s = chatStore.createSession(USER, null);
+        Map<String, Object> answer = service.ask(USER, s, "吴志林评论过的数据迁移导致用户权限的工单");
+
+        assertTrue(String.valueOf(ai.prompts.get(0)).contains("所有者不匹配"),
+                "评论人信号应命中吴志林评论过的工单 A（语料含评论正文）");
+        assertTrue(((List<?>) answer.get("refs")).contains("ta"), "refs 应含工单 A");
+        assertFalse(((List<?>) answer.get("refs")).contains("tb"),
+                "干扰工单 B（评论人不是吴志林）不应命中");
+    }
+
+    /** 用例②：关键词兜底空格分词 AND——两词分别命中 A 评论的不同位置 */
+    @Test
+    void 关键词分词兜底命中评论内容() {
+        insertTicketA();
+        QaService service = newService();
+        long s = chatStore.createSession(USER, null);
+        Map<String, Object> answer = service.ask(USER, s, "导入 所有者不匹配");
+
+        assertTrue(((List<?>) answer.get("refs")).contains("ta"),
+                "关键词分词 AND（导入 + 所有者不匹配）应命中评论含两词的工单 A");
+    }
+
+    /** 用例③：语义命中干扰工单 B 后不再提前 return——关键词命中的 A 合并进 hits 不被挤掉 */
+    @Test
+    void 语义命中不挤掉关键词与评论人结果_合并去重() {
+        insertTicketA();
+        insertTicketB();
+        QaService service = newService();
+        // 语义把干扰工单 B 带进候选（B 向量与问题向量同向，余弦 ≈ 1 ≥ 阈值）
+        //（ai 由 newService() 装配，stubbing 必须在其之后）
+        embedTicket("tb", new float[]{1, 0});
+        ai.embedReplies.add(new float[]{0.9f, 0.1f});
+
+        long s = chatStore.createSession(USER, null);
+        Map<String, Object> answer = service.ask(USER, s, "吴志林评论过的 导入 所有者不匹配");
+
+        List<?> refs = (List<?>) answer.get("refs");
+        assertTrue(refs.contains("tb"), "语义命中的干扰工单 B 仍在候选（合并去重）");
+        assertTrue(refs.contains("ta"), "评论人与关键词命中的目标工单 A 不被语义挤掉");
     }
 
     // ---- 约束与兜底 ----

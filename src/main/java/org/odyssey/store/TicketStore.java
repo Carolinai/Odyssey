@@ -6,6 +6,7 @@ import org.odyssey.model.OnesTicket;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -176,16 +177,57 @@ public class TicketStore {
                 + " ORDER BY create_time DESC LIMIT ?", statusCategory, limit);
     }
 
-    /** 关键词模糊检索：命中工单标题/描述/评论/解决经验（时间倒序，去重，限条数） */
+    /**
+     * 按评论人姓名查其评论过的工单（问答「评论人信号」：问题提到某人 → 该人评论过的
+     * 工单全部纳入候选，如 #387074 的关键信息只在吴志林的评论里）。时间倒序，限条数。
+     */
+    public List<Map<String, Object>> searchByCommenter(String fromName, int limit) {
+        return jdbc.queryForList("SELECT DISTINCT t.* FROM ticket_comment c"
+                + " JOIN ticket t ON t.uuid = c.ticket_uuid"
+                + " WHERE c.from_name = ?"
+                + " ORDER BY t.create_time DESC LIMIT ?", fromName, limit);
+    }
+
+    /** 评论人姓名清单（去重；问答「评论人信号」按问题包含评论人姓名匹配用） */
+    public List<String> listCommenters() {
+        return jdbc.queryForList(
+                "SELECT DISTINCT from_name FROM ticket_comment WHERE from_name IS NOT NULL",
+                String.class);
+    }
+
+    /**
+     * 关键词模糊检索：命中工单标题/描述/评论/解决经验（时间倒序，限条数）。
+     * 空格分词后逐词 AND 匹配（如「导入 所有者不匹配」两词都要命中才纳入候选）——
+     * 整串 LIKE 会因措辞/空格差异漏掉评论里分处两处的关键词。
+     */
     public List<Map<String, Object>> searchKeyword(String keyword, int limit) {
-        String like = "%" + keyword + "%";
-        return jdbc.queryForList("SELECT DISTINCT t.* FROM ticket t"
-                + " LEFT JOIN ticket_comment c ON c.ticket_uuid = t.uuid"
-                + " LEFT JOIN insight i ON i.ticket_uuid = t.uuid"
-                + " WHERE t.name LIKE ? OR t.description_text LIKE ?"
-                + " OR c.text LIKE ? OR i.content_md LIKE ?"
-                + " ORDER BY t.create_time DESC LIMIT ?",
-                like, like, like, like, limit);
+        List<String> tokens = new ArrayList<>();
+        for (String token : keyword.split("\\s+")) {
+            if (!token.trim().isEmpty()) {
+                tokens.add("%" + token.trim() + "%");
+            }
+        }
+        if (tokens.isEmpty()) {
+            return new ArrayList<>();
+        }
+        StringBuilder sql = new StringBuilder(
+                "SELECT DISTINCT t.* FROM ticket t"
+                        + " LEFT JOIN ticket_comment c ON c.ticket_uuid = t.uuid"
+                        + " LEFT JOIN insight i ON i.ticket_uuid = t.uuid WHERE ");
+        List<String> conds = new ArrayList<>();
+        List<Object> args = new ArrayList<>();
+        for (String like : tokens) {
+            conds.add("(t.name LIKE ? OR t.description_text LIKE ?"
+                    + " OR c.text LIKE ? OR i.content_md LIKE ?)");
+            args.add(like);
+            args.add(like);
+            args.add(like);
+            args.add(like);
+        }
+        sql.append(String.join(" AND ", conds));
+        sql.append(" ORDER BY t.create_time DESC LIMIT ?");
+        args.add(limit);
+        return jdbc.queryForList(sql.toString(), args.toArray());
     }
 
     /** 库里出现过的产品线名（去重；问答从问题中匹配产品线信号用） */
