@@ -58,9 +58,11 @@ public final class SensitiveDataSanitizer {
     private static final Pattern FTP_URL = Pattern.compile(
             "(?i)((?:ftp|sftp|smb)://)[^/\\s|｜]*");
 
-    /** 斜杠分隔的用户/密码对（FTP 语料实测 jinmanli/abc123456；密码须字母+数字混合，后置过滤） */
+    /** 斜杠分隔的用户/密码对（金墁丽 jinmanli/abc123456、顺欣 sciwind/Sciwind@20260714 实测；
+     *  密码须字母+数字混合，后置过滤；(?<![A-Za-z0-9_/]) 要求账密对前缀是空白/行首——
+     *  URL/文件路径段（ONES 链接 project/#/team/3HHnQbuG）与单词中段回溯匹配都不误伤 */
     private static final Pattern SLASH_PAIR = Pattern.compile(
-            "([A-Za-z0-9.\\-]{2,})/([A-Za-z0-9.\\-!@#$%^&]{3,})");
+            "(?<![A-Za-z0-9_/])([A-Za-z0-9.\\-]{2,})/([A-Za-z0-9.\\-!@#$%^&]{3,})");
 
     /**
      * 块内标签 + 分隔符：账户·账号/用户名/租户（可带 VPN/堡垒机 前缀与编号，如 VPN账号2）与
@@ -113,6 +115,19 @@ public final class SensitiveDataSanitizer {
             "(?<![A-Za-z0-9@#$%^&!~_\\-.])[" + "A-Za-z0-9@#$%^&!~_\\-." + "]{8,}"
                     + "(?![A-Za-z0-9@#$%^&!~_\\-.])");
 
+    /**
+     * 裸账密对（安士/甘李实测：az abc123456、ganlee-dtms abc12345678——无标签、
+     * 无门卫词、空格分隔的「账号 密码」对，整行没有任何凭据关键字导致块级规则全部失效）：
+     * 账号段（token1）2~20 位凭据字符集且须含字母；密码段（token2）≥8 位、字母数字混合、
+     * 且不含 ._（SQL 标识符 utf8mb4_general_ci/表名、版本号 1.2.3.4、日期 2026-12-22
+     * 天然不进 token2 字符集，不误伤）。**任意行生效**（不限凭据块），整对替换为一个
+     * [已脱敏]。已在凭据块内的行同样幂等执行（剩余裸值兜底）。
+     */
+    private static final Pattern BARE_PAIR = Pattern.compile(
+            "(?<![A-Za-z0-9@#$%^&!~_\\-.])([A-Za-z0-9@#$%^&!~_\\-.]{2,20})"
+                    + "[ \\t\\u3000\\u00A0]+"
+                    + "([A-Za-z0-9@#$%^&!~*]{8,})(?![A-Za-z0-9@#$%^&!~_\\-.])");
+
     private SensitiveDataSanitizer() {
     }
 
@@ -146,7 +161,7 @@ public final class SensitiveDataSanitizer {
                 if (!redacted.equals(line)) {
                     log.info("敏感信息脱敏：凭据块内值/地址已替换为 {}（标签保留）", MASK);
                 }
-                out.append(redacted);
+                out.append(maskBarePairs(redacted));
             } else if (FTP_GATE.matcher(line).find()) {
                 // 非块行（行内只有 ftp/sftp/smb/共享 语义、无账密标签）：仅做 FTP 最小脱敏
                 //（地址 authority 与斜杠对），不启用块级标签值段（避免误伤）
@@ -154,9 +169,11 @@ public final class SensitiveDataSanitizer {
                 if (!redacted.equals(line)) {
                     log.info("敏感信息脱敏：FTP 地址/斜杠账密已替换为 {}", MASK);
                 }
-                out.append(redacted);
+                out.append(maskBarePairs(redacted));
             } else {
-                out.append(line);
+                // 普通行：裸账密对（空格分隔）+ 斜杠账密对（sciwind/Sciwind@20260714 实测——
+                // 无门卫词行此前全链路失效）都不限凭据块执行
+                out.append(maskBarePairs(maskSlashPairs(line)));
             }
         }
         return out.toString();
@@ -344,6 +361,42 @@ public final class SensitiveDataSanitizer {
             }
         }
         return letter && digit;
+    }
+
+    /**
+     * 裸账密对（任意行，不限凭据块）：账号段须含字母、密码段 ≥8 位且字母数字混合，
+     * 整对替换为一个 [已脱敏]。已脱敏行再跑：占位符含中文不进 token 字符集，天然幂等。
+     */
+    private static String maskBarePairs(String line) {
+        Matcher m = BARE_PAIR.matcher(line);
+        StringBuilder out = new StringBuilder(line.length());
+        int last = 0;
+        boolean replaced = false;
+        while (m.find()) {
+            String pwd = m.group(2);
+            String acct = m.group(1);
+            if (!mixedAlnum(pwd) || !hasLetter(acct)) {
+                continue; // 密码段非字母数字混合，或账号段不含字母：原样保留
+            }
+            out.append(line, last, m.start()).append(MASK);
+            last = m.end();
+            replaced = true;
+        }
+        if (!replaced) {
+            return line;
+        }
+        out.append(line.substring(last));
+        return out.toString();
+    }
+
+    /** 账号段是否含字母（纯数字/纯符号不算账号） */
+    private static boolean hasLetter(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isLetter(value.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -49,9 +49,15 @@ BLOCK_GATE = re.compile(r'密码|口令|pwd|passwd|password|vpn|堡垒机|账户
 URL_VALUE = re.compile(r'https?://[^\s|｜]+')
 IP_VALUE = re.compile(r'\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?')
 EMAIL_VALUE = re.compile(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}')
+# 裸账密对（任意行，不限凭据块；安士/甘李实测：az abc123456、ganlee-dtms abc12345678）：
+# 账号段 2~20 位凭据字符集且须含字母；密码段 ≥8 位、字母数字混合、且不含 ._（SQL 标识符/
+# 版本号/日期天然不进字符集，不误伤）；空白分隔含全角/不间断空格
+BARE_PAIR = re.compile(
+    r'(?<![A-Za-z0-9@#$%^&!~_\-.])([A-Za-z0-9@#$%^&!~_\-.]{2,20})'
+    r'[ \t　 ]+([A-Za-z0-9@#$%^&!~*]{8,})(?![A-Za-z0-9@#$%^&!~_\-.])')
 FTP_GATE = re.compile(r'(?i)ftp|sftp|smb|共享')
 FTP_URL = re.compile(r'(?i)((?:ftp|sftp|smb)://)[^/\s|｜]*')
-SLASH_PAIR = re.compile(r'([A-Za-z0-9.\-]{2,})/([A-Za-z0-9.\-!@#$%^&]{3,})')
+SLASH_PAIR = re.compile(r'(?<![A-Za-z0-9_/])([A-Za-z0-9.\-]{2,})/([A-Za-z0-9.\-!@#$%^&]{3,})')
 BLOCK_LABEL = re.compile(
     r'(?i)(?:(?:VPN|堡垒机)?(?:账户|账号|用户名|租户)'
     r'|(?:学员|管理员|讲师|教师|操作员|经销商|联系人|负责人)'
@@ -247,8 +253,32 @@ def redact_ftp_line(line):
     return mask_slash_pairs(r)
 
 
+def has_letter(value):
+    """账号段是否含字母（纯数字/纯符号不算账号）。"""
+    return any(ch.isalpha() for ch in value)
+
+
+def mask_bare_pairs(line):
+    """裸账密对（任意行，不限凭据块）：账号段须含字母、密码段 ≥8 位且字母数字混合，
+    整对替换为一个 [已脱敏]；已脱敏行再跑：占位符含中文不进 token 字符集，天然幂等。"""
+    out, last, replaced = [], 0, False
+    for m in BARE_PAIR.finditer(line):
+        pwd, acct = m.group(2), m.group(1)
+        if not mixed_alnum(pwd) or not has_letter(acct):
+            continue
+        out.append(line[last:m.start()])
+        out.append(MASK)
+        last = m.end()
+        replaced = True
+    if not replaced:
+        return line
+    out.append(line[last:])
+    return "".join(out)
+
+
 def redact(text):
-    """块级上下文脱敏入口：逐行 walk + 凭据块状态机；null/空归一为空串；幂等。"""
+    """块级上下文脱敏入口：逐行 walk + 凭据块状态机 + 裸账密对兜底（任意行）；
+    null/空归一为空串；幂等。"""
     if not text:
         return ""
     in_block = False
@@ -261,12 +291,14 @@ def redact(text):
         if not in_block and BLOCK_GATE.search(line):
             in_block = True
         if in_block:
-            out.append(redact_block_line(line))
+            out.append(mask_bare_pairs(redact_block_line(line)))
         elif FTP_GATE.search(line):
             # 非块行（行内只有 ftp/sftp/smb/共享 语义、无账密标签）：仅做 FTP 最小脱敏
-            out.append(redact_ftp_line(line))
+            out.append(mask_bare_pairs(redact_ftp_line(line)))
         else:
-            out.append(line)
+            # 普通行：裸账密对（空格分隔）+ 斜杠账密对（sciwind/Sciwind@20260714 实测——
+            # 无门卫词行此前全链路失效）都不限凭据块执行
+            out.append(mask_bare_pairs(mask_slash_pairs(line)))
     return "\n".join(out)
 
 
@@ -303,6 +335,11 @@ def strong_hit(text):
         for m in BARE_TOKEN.finditer(text):
             if mixed_alnum(m.group()):
                 return True
+    # ⑥裸账密对（空格分隔、无标签，任意行生效；安士 az abc123456、甘李 ganlee-dtms
+    #   abc12345678 实测——账号段含字母、密码段 ≥8 位字母数字混合）
+    for m in BARE_PAIR.finditer(text):
+        if mixed_alnum(m.group(2)) and has_letter(m.group(1)):
+            return True
     return False
 
 

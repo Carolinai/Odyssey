@@ -367,4 +367,54 @@ class SensitiveDataSanitizerTest {
         assertEquals("账号：[已脱敏]\n管理员权限不足，请检查配置", out,
                 "角色词后无分隔符/无值的 prose 不触发标签值段规则");
     }
+
+    /** 12-22 新规则快照实测：裸账密对（无标签、无门卫词、空格分隔）——任意行生效 */
+    @Test
+    void 裸账密对_无门卫词行也脱敏() {
+        // 安士制药实测：URL 后空格裸账密对，整行无凭据关键字
+        String in1 = "安士测试环境：http://dms-test.example.com:8267/platform/#/login  az abc123456 "
+                + "文件起草人发起文件审批时选择批准人的职位";
+        String out1 = SensitiveDataSanitizer.redact(in1);
+        assertFalse(out1.contains("abc123456"), "裸账密对的密码段应脱敏（任意行生效）");
+        assertFalse(out1.contains(" az "), "裸账密对的账号段应随对脱敏");
+        assertTrue(out1.contains("http://dms-test.example.com:8267"), "环境地址（非凭据）保留");
+        assertTrue(out1.contains("文件起草人发起文件审批时"), "裸账密对后的正常叙述保留");
+        // 甘李实测：整行就是 账号 密码 + 图片占位
+        String in2 = "ganlee-dtms     abc12345678[image]";
+        String out2 = SensitiveDataSanitizer.redact(in2);
+        assertFalse(out2.contains("ganlee-dtms"), "裸账密对整行形态应脱敏");
+        assertFalse(out2.contains("abc12345678"), "裸账密对密码段应脱敏");
+        assertTrue(out2.contains("[image]"), "图片占位保留");
+        // 幂等
+        assertEquals(out1, SensitiveDataSanitizer.redact(out1), "已脱敏文本再跑不变");
+        assertEquals(out2, SensitiveDataSanitizer.redact(out2), "已脱敏文本再跑不变");
+    }
+
+    /** 裸账密对不误伤：SQL 标识符/版本号/日期（含 ._ 的 token 不进密码段字符集） */
+    @Test
+    void 裸账密对_SQL与版本不误伤() {
+        String in = "SELECT df.*, d.code dcr_code FROM qd_dcr_file df LEFT JOIN qd_dcr d ON d.id=df.dcr_id\n"
+                + "collate utf8mb4_general_ci null;\n"
+                + "当前版本 1.2.3.4 已发布，2026-12-22 完成";
+        String out = SensitiveDataSanitizer.redact(in);
+        assertEquals(in, out, "SQL 标识符/版本号/日期（token 含 ._）不应误伤");
+    }
+
+    /** 12-22 全量审计实测：无门卫词行的斜杠账密对（顺欣环境）——任意行脱敏；ONES 链接路径不误伤 */
+    @Test
+    void 斜杠账密对_任意行生效且链接路径不误伤() {
+        // 顺欣实测：URL 后斜杠账密对，整行无凭据关键字
+        String in1 = "李黎明：http://qdt.sciwind.example.com/platform/#/ sciwind/Sciwind@20260714";
+        String out1 = SensitiveDataSanitizer.redact(in1);
+        assertFalse(out1.contains("Sciwind@20260714"), "无门卫词行的斜杠账密对应脱敏");
+        assertFalse(out1.contains("sciwind/"), "斜杠对账号段应随对脱敏");
+        assertTrue(out1.contains("http://qdt.sciwind.example.com/platform/#/"), "环境地址保留");
+        // ONES 链接路径段（前缀 / 的混合 token）不误伤
+        String in2 = "余欢：同工单，代码已合并，待发布 #351312 "
+                + "http://10.10.191.213/project/#/team/3HHnQbuG/task/NrHb1FjELXQum5BL";
+        String out2 = SensitiveDataSanitizer.redact(in2);
+        assertEquals(in2, out2, "ONES 链接路径段（/ 前缀）不应误伤");
+        // 幂等
+        assertEquals(out1, SensitiveDataSanitizer.redact(out1), "已脱敏文本再跑不变");
+    }
 }
