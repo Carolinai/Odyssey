@@ -317,10 +317,12 @@ def strong_hit(text):
                 return True
         elif glued and mixed_alnum(glued):
             return True
-    # ②VPN/堡垒机/账户 + [:：=] 值（已脱敏占位除外）
+    # ②VPN/堡垒机/账户 + [:：=] 值（已脱敏占位除外；产品名排除——生产实测
+    # 「VPN:easy connect 账号：[已脱敏]」中 easy 为深信服 EasyConnect 产品名非凭据）
     for m in STRONG_ACCOUNT_COLON.finditer(text):
         v = m.group(1)
-        if v and "已脱敏" not in v:
+        if v and "已脱敏" not in v and v.lower().strip('.') not in (
+                'easy', 'easyconnect', 'connect', 'client', 'vpn'):
             return True
     # ③角色词/账户·账号/用户名 无分隔粘连（值：混合/@/纯字母 ≥6）
     for m in ACCOUNT_NOSEP.finditer(text):

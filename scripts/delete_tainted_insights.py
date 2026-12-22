@@ -58,8 +58,12 @@ def _valid_password_value(value):
 
 
 def _valid_account_value(value):
-    """账户/堡垒机值校验：已脱敏占位除外。"""
-    return bool(value) and "已脱敏" not in value
+    """账户/堡垒机值校验：已脱敏占位除外；产品名排除（生产实测
+    「VPN:easy connect 账号：[已脱敏]」中 easy 为深信服 EasyConnect 产品名非凭据）。"""
+    if not value or "已脱敏" in value:
+        return False
+    return value.lower().strip('.') not in (
+        'easy', 'easyconnect', 'connect', 'client', 'vpn')
 
 
 def strong_hit(text):
