@@ -168,36 +168,34 @@ body.sidebar-collapsed .menu-link { justify-content: center; padding: 9px 4px; }
     padding: 1px 5px;
     font-size: 12px;
 }
-/* 详情页左侧锚点 tab 导航 */
-.detail-layout { display: flex; gap: 16px; align-items: flex-start; }
+/* 详情页左侧锚点 tab 导航：安静文字导航（去卡片盒），选中项品牌蓝文字 */
+.detail-layout { display: flex; gap: 20px; align-items: flex-start; }
 .detail-nav {
     position: sticky;
-    top: 16px;
-    flex: 0 0 104px;
+    top: 20px;
+    flex: 0 0 96px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
 }
 .detail-nav a {
     display: block;
-    padding: 9px 12px;
+    padding: 7px 10px;
     font-size: 13px;
-    color: #666;
+    color: #5f6b76;
     text-decoration: none;
-    background: #fff;
-    border: 1px solid #e3e6ea;
-    border-left: 3px solid transparent;
-    border-radius: 6px;
+    border-left: 2px solid transparent;
+    border-radius: 0 6px 6px 0;
 }
-.detail-nav a:hover { color: #2980b9; }
+.detail-nav a:hover { color: #1f2d3d; background: #eef2f6; }
 .detail-nav a.active {
-    color: #2980b9;
-    font-weight: bold;
-    border-left-color: #2980b9;
-    background: #eaf4fb;
+    color: #1d5fa8;
+    font-weight: 600;
+    border-left-color: #2a78d6;
+    background: #e8f0fa;
 }
 .detail-body { flex: 1; min-width: 0; }
-#sec-basic, #sec-files, #sec-env { scroll-margin-top: 12px; }
+#sec-basic, #sec-files, #sec-env, #sec-audit { scroll-margin-top: 12px; }
 
 /* RSA 解密工具红色提示 */
 .decrypt-tip { color: #e74c3c; font-size: 13px; font-weight: bold; margin: 0 0 10px; }
@@ -257,21 +255,19 @@ body {
 
 .container { max-width: 960px; margin: 24px auto; padding: 0 16px; }
 
-/* 详情页标题下方的更新时间小字 */
-.page-subtitle { color: #999; font-size: 13px; margin: -12px 0 16px; }
+/* 详情页标题下方的更新时间小字（灰字保证 4.5:1 对比度） */
+.page-subtitle { color: #6b7280; font-size: 13px; margin: -8px 0 20px; }
 
-/* 详情页左上角返回按钮（主题蓝实底，醒目） */
+/* 详情页左上角返回链接：安静的文字链（去实底胶囊，品牌蓝只落在文字上） */
 .back-link {
     display: inline-block;
-    background: #2980b9;
-    color: #fff;
+    color: #1d5fa8;
     font-size: 13px;
     text-decoration: none;
-    padding: 6px 16px;
-    border-radius: 6px;
-    margin-bottom: 12px;
+    padding: 2px 0;
+    margin-bottom: 14px;
 }
-.back-link:hover { background: #21688c; color: #fff; }
+.back-link:hover { color: #164e8c; text-decoration: underline; }
 
 .search-row { display: flex; gap: 12px; margin-bottom: 20px; }
 
@@ -307,6 +303,101 @@ body {
 #env-list.cols-2 { grid-template-columns: repeat(2, 1fr); }
 #env-list.cols-3 { grid-template-columns: repeat(3, 1fr); }
 #env-list .env-card { margin-bottom: 0; }
+/* 表格视图下隐藏卡片容器：ID 选择器优先级高于 .hidden，需显式覆盖 */
+#env-list.hidden { display: none; }
+
+/* 「列表」按钮已改为与 1/2/3 列按钮同风格的 SVG 图标按钮，无需额外宽度规则 */
+
+/* 客户页表格视图（默认视图）：9 列客户信息表，沿用现有表格视觉（浅灰表头 + 蓝色悬停） */
+#env-table {
+    background: #fff;
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+    padding: 6px 10px;
+    overflow-x: auto;
+}
+.env-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.env-table th, .env-table td { padding: 9px 10px; text-align: left; border-bottom: 1px solid #e3e6ea; }
+.env-table th { background: #f6f8fa; color: #66707c; font-weight: 600; white-space: nowrap; user-select: none; }
+.env-table td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.env-table tbody tr:hover { background: #f8fafc; }
+.env-table td a { color: #2980b9; text-decoration: none; }
+.env-table td a:hover { text-decoration: underline; }
+.env-table td.cell-empty { color: #a6adb6; }
+/* 可排序列头：悬停与当前排序列高亮主色 */
+.env-table th.th-sortable { cursor: pointer; }
+.env-table th.th-sortable:hover { color: #2980b9; }
+.env-table th.th-sortable.th-sorted { color: #2980b9; }
+/* 项目分支列：环境块分支直展，多值多行；每行独立省略号截断，td.title 悬浮看全部 */
+.env-table td.cell-branch .branch-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    min-width: 0;
+}
+.env-table td.cell-branch .branch-text {
+    color: #555;
+    font-family: Consolas, monospace;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.env-table td.cell-branch .branch-env { flex-shrink: 0; }
+
+/* 查询条件区：与工单看板筛选条同款视觉——dash-field 复合字段（label 灰底内嵌左侧、
+   聚焦整框变蓝 #2a78d6）+ 一行四个的网格；仅列表视图显示（卡片视图加 .hidden 隐藏）。
+   字段与重置按钮直接复用看板已有的 .dash-field/.dash-field-label/.dash-reset 类
+   （feedback、ticket-insights 等页同样复用，规则为全局通用），此处只定义容器网格
+   与多选面板在字段内的铺满形态，不改看板本身的样式 */
+#filter-bar {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px 12px;
+    margin-bottom: 16px;
+    padding: 12px 20px;
+    background: #fff;
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+}
+/* 窄屏（含系统 DPI 缩放）：条件网格降为两列，与看板行为一致 */
+@media (max-width: 640px) {
+    #filter-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* ID 选择器特异性高于 .hidden，需显式覆盖才能在卡片视图下隐藏条件区
+   （同款坑的现成修法见上方 #env-list.hidden） */
+#filter-bar.hidden { display: none; }
+/* 「重置条件」按钮与字段底边对齐 */
+#filter-reset { align-self: end; justify-self: start; padding: 0 16px; }
+
+/* 自制多选下拉：按钮铺满 dash-field 复合字段内部 + checkbox 展开面板（产品类型 / 项目状态），
+   面板观感对齐 .dash-combo-list 下拉（白底、#ccd3da 边框、4px 圆角、同款阴影） */
+.filter-multi { position: relative; display: flex; flex: 1 1 0; min-width: 0; }
+.filter-multi-btn {
+    flex: 1 1 0; min-width: 0;
+    border: none; background: transparent;
+    font-size: 13px; color: #4a5568; cursor: pointer;
+    text-align: left; padding: 0 8px;
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.filter-multi-btn::after { content: ' ▾'; color: #7a8494; }
+.filter-multi-btn.picked { color: #2980b9; font-weight: 600; }
+.filter-multi-panel {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 20;
+    min-width: 120px;
+    padding: 8px 12px;
+    background: #fff;
+    border: 1px solid #ccd3da;
+    border-radius: 4px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.filter-multi-panel.hidden { display: none; }
+.filter-multi-panel label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #4a5568; cursor: pointer; white-space: nowrap; }
 
 .btn {
     display: inline-block;
@@ -336,6 +427,12 @@ body {
 .pager-jump { display: flex; align-items: center; gap: 5px; font-size: 13px; color: #7a8494; margin-left: 4px; }
 .pager-jump input { width: 54px; padding: 3px 6px; border: 1px solid #ccd3da; border-radius: 5px; font-size: 13px; }
 .pager-jump input:focus { outline: none; border-color: #2980b9; }
+
+/* 客户表格分页条：共 N 条 + 每页条数下拉 + 上一页/页码/下一页（按钮复用 .pager-btn 系列样式） */
+.table-pager { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.pager-size { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: #7a8494; }
+.pager-size select { padding: 3px 6px; border: 1px solid #ccd3da; border-radius: 5px; font-size: 13px; background: #fff; cursor: pointer; }
+.pager-size select:focus { outline: none; border-color: #2980b9; }
 
 /* 经验库列表：固定列宽，长标题省略不挤压右列（悬停 title 可看全名） */
 .insights-table { table-layout: fixed; width: 100%; }
@@ -452,27 +549,27 @@ body {
 }
 .tab-btn.active { background: #2980b9; color: #fff; border-color: #2980b9; }
 
-/* 环境块内部：左侧模块导航（全部/向日葵/VPN/…） */
-.env-layout { display: flex; gap: 14px; align-items: flex-start; }
+/* 环境块内部：左侧模块导航（全部/向日葵/VPN/…）——安静文字列表，选中项浅蓝底 */
+.env-layout { display: flex; gap: 16px; align-items: flex-start; }
 .env-side {
-    flex: 0 0 96px;
+    flex: 0 0 104px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
 }
 .side-btn {
-    padding: 7px 10px;
+    padding: 6px 10px;
     font-size: 13px;
     text-align: left;
-    border: 1px solid #d5dbe1;
-    background: #eef1f4;
-    color: #555;
+    border: none;
+    background: transparent;
+    color: #5f6b76;
     border-radius: 6px;
     cursor: pointer;
     white-space: nowrap;
 }
-.side-btn:hover { background: #dde3e9; }
-.side-btn.active { background: #2980b9; color: #fff; border-color: #2980b9; }
+.side-btn:hover { background: #eef2f6; color: #1f2d3d; }
+.side-btn.active { background: #e8f0fa; color: #1d5fa8; font-weight: 600; }
 
 /* 左侧模块导航：已填数据的模块在按钮右侧显示小圆点 */
 .side-btn.has-data { position: relative; }
@@ -501,7 +598,7 @@ body {
 }
 .card-tag-row { margin: -4px 0 8px; }
 /* 详情页标签编辑行：色块 + 标签名 + 删除按钮 单层排列（缩进与上方输入框对齐） */
-.tag-editor-row { padding-left: 100px; }
+.tag-editor-row { padding-left: 110px; }
 .tag-editor-row input[type="color"] {
     flex: 0 0 auto;
     width: 42px;
@@ -577,12 +674,20 @@ body {
 }
 .form-row textarea { min-height: 60px; }
 
+/* 环境块内的模块卡片：白色子面板叠在浅灰区块上，以色阶分层（不用虚线框） */
 .sub-card {
-    border: 1px dashed #ccd3da;
-    border-radius: 6px;
-    padding: 12px;
-    margin-bottom: 10px;
-    background: #fafbfc;
+    border: 1px solid #e8ecf0;
+    border-radius: 10px;
+    padding: 14px 16px 12px;
+    margin-bottom: 12px;
+    background: #fff;
+}
+/* 模块小节标题：墨色小标题，去掉蓝色竖条装饰 */
+.env-section-title {
+    margin: 2px 0 12px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #1f2d3d;
 }
 
 .field-actions { display: flex; gap: 6px; margin-left: 8px; flex-shrink: 0; }
@@ -635,18 +740,18 @@ body {
 
 .pwd-masked { letter-spacing: 2px; }
 
-/* 复制配置工具条 */
+/* 复制配置工具条：浅蓝底的工具条（实线细边，去掉虚线框） */
 .copy-toolbar {
-    background: #f0f7fc;
-    border: 1px dashed #aed6f1;
-    border-radius: 6px;
+    background: #eef5fb;
+    border: 1px solid #dbe8f3;
+    border-radius: 8px;
     padding: 8px 12px;
 }
 .copy-toolbar select { flex: 0 0 180px; }
 
 /* 附件列表 */
 .file-name {
-    color: #2980b9;
+    color: #1d5fa8;
     text-decoration: none;
     font-weight: bold;
     flex: 0 0 auto;
@@ -1145,6 +1250,9 @@ body.sidebar-collapsed .user-card { padding: 6px 4px; }
 }
 .dash-combo-item { padding: 6px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; }
 .dash-combo-item:hover { background: #e8f0fa; }
+/* 候选列表空态（列表页项目分支 combo 使用）：灰字提示，不可点选 */
+.dash-combo-item.dash-combo-empty { color: #999; cursor: default; }
+.dash-combo-item.dash-combo-empty:hover { background: none; }
 
 /* 统计卡片“解决率”帮助符号：CSS 气泡悬停立即显示（原生 title 有约 1 秒延迟） */
 .stat-help {
@@ -1310,3 +1418,377 @@ body.sidebar-collapsed .user-card { padding: 6px 4px; }
 @media (max-width: 640px) {
     .stat-cards.sd-cards-4, .stat-cards.sd-cards-5 { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ---------- 客户详情页「项目信息」表格（查看态网格 / 编辑态 / 人员选择弹窗） ---------- */
+.proj-info {
+    border: 1px solid #e8ecf0;
+    border-radius: 10px;
+    background: #fff;
+    padding: 14px 18px 16px;
+    margin-top: 16px;
+}
+.proj-info-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+.proj-info-title { font-size: 14px; font-weight: 600; color: #1f2d3d; }
+
+/* 查看态：一行两个字段的标准 4 列网格 [字段名|值|字段名|值]；字段名灰字、值墨色 */
+.proj-info-grid {
+    display: grid;
+    grid-template-columns: 110px minmax(0, 1fr) 110px minmax(0, 1fr);
+    row-gap: 2px;
+    column-gap: 16px;
+    font-size: 14px;
+}
+.proj-info-label {
+    color: #5f6b76;
+    font-weight: 500;
+    padding: 7px 0;
+    font-size: 13px;
+    white-space: nowrap;
+    align-self: start;
+}
+.proj-info-value {
+    color: #1f2d3d;
+    word-break: normal;
+    overflow-wrap: anywhere; /* 长分支名可断，但优先在 @ / - 等处断行，不逐字竖排 */
+    padding: 7px 0;
+    white-space: pre-line; /* 项目分支多行分支直展：换行显示 */
+    line-height: 1.5;
+    border-bottom: 1px solid #f0f3f6;
+    min-width: 0;
+}
+.proj-info-label { border-bottom: 1px solid #f0f3f6; }
+.proj-info-grid > :nth-last-child(2), .proj-info-grid > :last-child { border-bottom: none; }
+/* 窄屏（平板/手机）：一行一对（字段名|值），值列拿满剩余宽度，分支长串不再逐字断行 */
+@media (max-width: 900px) {
+    .proj-info-grid { grid-template-columns: 110px minmax(0, 1fr); }
+}
+
+/* 编辑态：字段名与查看态同宽（110px）对齐，控件等距排布 */
+.proj-info-editor .form-row { margin-bottom: 12px; }
+.proj-info-editor .form-row label { width: 110px; font-weight: 600; color: #2c3e50; }
+.proj-info-editor .form-row input, .proj-info-editor .form-row select { min-width: 0; }
+/* 编辑态控件与列表页筛选条（.dash-field）同款视觉：同边框色/圆角，聚焦变蓝；
+   覆盖 .form-row 的 #ccc 边框与浏览器默认 outline，仅作用域项目信息编辑器 */
+.proj-info-editor .form-row input, .proj-info-editor .form-row select,
+.proj-info-editor .dash-combo-input { border-color: #ccd3da; }
+.proj-info-editor .form-row input:focus, .proj-info-editor .form-row select:focus,
+.proj-info-editor .dash-combo-input:focus { border-color: #2a78d6; outline: none; }
+/* 编辑态 combo 外壳铺满 form-row 输入位，字号/内边距与同排文本框一致（覆盖看板默认 150px 定宽） */
+.proj-info-editor .dash-combo { flex: 1; min-width: 0; display: flex; }
+.proj-info-editor .dash-combo-input { width: 100%; padding: 6px 26px 6px 10px; font-size: 14px; }
+
+/* 编辑态：产品类型复选组 */
+.proj-check-group { display: flex; gap: 18px; flex: 1; }
+.proj-check-group label {
+    /* 覆盖 .form-row label 的固定 90px 宽：复选框 label 随文案自适应 */
+    width: auto;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 14px;
+    color: #333;
+    cursor: pointer;
+}
+.proj-check-group input[type="checkbox"] { width: auto; flex: 0 0 auto; }
+
+/* 人员选择弹窗：遮罩 + 面板，配色与全站弹层一致 */
+.people-picker-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    background: rgba(20, 30, 40, .45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.people-picker {
+    background: #fff;
+    border-radius: 8px;
+    width: min(420px, calc(100vw - 48px));
+    max-height: 70vh;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, .18);
+    overflow: hidden;
+}
+.people-picker-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    border-bottom: 1px solid #e3e6ea;
+    font-size: 15px;
+    font-weight: 600;
+    color: #222;
+}
+.people-picker-close {
+    border: none;
+    background: none;
+    font-size: 22px;
+    color: #888;
+    cursor: pointer;
+    line-height: 1;
+    padding: 0 4px;
+}
+.people-picker-close:hover { color: #333; }
+.people-picker-search {
+    margin: 10px 16px 0;
+    padding: 6px 10px;
+    font-size: 14px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+}
+.people-picker-list { flex: 1; overflow: auto; padding: 8px 16px 12px; }
+.people-picker-item {
+    padding: 8px 10px;
+    font-size: 14px;
+    color: #333;
+    border-radius: 4px;
+    cursor: pointer;
+}
+.people-picker-item:hover { background: #eef4fa; color: #2980b9; }
+.people-picker-item.current { background: #e8f1fa; font-weight: 600; }
+.people-picker-item.disabled { color: #b3b9bf; }
+.people-picker-item.disabled:hover { background: #f2f3f4; color: #999; }
+.people-picker-empty { color: #999; text-align: center; padding: 24px 0; font-size: 13px; }
+
+/* 轻量提示弹窗（env.js alertModal，保存必填校验等）：复用 people-picker 遮罩/面板结构，
+   正文逐行展示（必填项列表按 \n 换行），底部右对齐「确定」按钮 */
+.alert-modal-body {
+    padding: 18px 20px 6px;
+    font-size: 14px;
+    line-height: 1.8;
+    color: #2c3e50;
+    white-space: pre-line; /* 换行符渲染为真实换行 */
+    overflow: auto;
+}
+.alert-modal-foot {
+    display: flex;
+    justify-content: flex-end;
+    padding: 10px 16px 16px;
+}
+
+/* ==================== 客户详情页整页重构（framed-sheet 方向稿） ====================
+   作用域全部收敛在 .detail-page（仅 env.html 使用），不影响列表页/看板/配置页。
+   方向稿：framed-sheet——深色侧栏外，画布是产品色的浅蓝灰底，内容坐在一张白色纸面上
+   （1px 细边、16px 圆角、无阴影），区块用色阶分隔而非重框线，tab 用 2px 下划线。
+   品牌约束：保持深蓝侧栏 + #2a78d6 主蓝一族；改的是布局容器与组件观感，不动任何 JS 钩子。 */
+
+/* 画布：详情页画布换产品色浅蓝灰底（body 底色对其他页保持 #f5f6f8 不变）。
+   注意：index.html 的 body 同为 data-page="envs"，必须用 :has(main.detail-page) 收紧，
+   否则会改掉列表页的画布底色 */
+body[data-page="envs"]:has(main.detail-page) { background: #eef2f6; }
+
+/* 白色纸面：内容区成为一张内嵌的 sheet，1px 细边 + 16px 圆角 + 无阴影 */
+.layout > .detail-page {
+    max-width: 1200px;
+    margin: 16px auto 0;
+    padding: 28px 36px 110px;
+    background: #fff;
+    border: 1px solid #e6eaee;
+    border-bottom: none;
+    border-radius: 16px 16px 0 0;
+    min-height: calc(100vh - 16px);
+}
+
+/* 标题行：应用屏的名词标题 24px/600，更新时间 13px 灰 */
+.detail-page h1 {
+    margin: 0 0 6px;
+    font-size: 24px;
+    font-weight: 600;
+    color: #1f2d3d;
+    line-height: 1.3;
+}
+.detail-page .page-subtitle { margin: 0 0 24px; }
+
+/* 区块：浅灰面板叠在白纸上（色阶分隔），去灰底标题条 */
+.detail-page .form-section {
+    background: #f8fafc;
+    border: 1px solid #e8ecf0;
+    border-radius: 12px;
+    margin-bottom: 16px;
+    padding: 18px 22px 20px;
+}
+.detail-page .form-section h2 {
+    font-size: 16px;
+    font-weight: 600;
+    color: #1f2d3d;
+    margin: 0 0 6px;
+    padding: 0 0 12px;
+    background: none;
+    border-bottom: 1px solid #e8ecf0;
+    border-radius: 0;
+}
+
+/* 表单行：字段名 13px 灰、统一 110px；控件 34px 高、白底细边、聚焦变品牌蓝 */
+.detail-page .form-row { gap: 12px; margin-bottom: 10px; }
+.detail-page .form-row label {
+    width: 110px;
+    flex-shrink: 0;
+    font-size: 13px;
+    font-weight: 500;
+    color: #5f6b76;
+}
+.detail-page .form-row input,
+.detail-page .form-row textarea,
+.detail-page .form-row select {
+    padding: 6px 10px;
+    font-size: 14px;
+    color: #1f2d3d;
+    border: 1px solid #ccd3da;
+    border-radius: 6px;
+    background: #fff;
+    min-width: 0;
+}
+.detail-page .form-row input:focus,
+.detail-page .form-row textarea:focus,
+.detail-page .form-row select:focus {
+    outline: none;
+    border-color: #2a78d6;
+}
+.detail-page .form-row input[readonly] { color: #5f6b76; background: #f6f8fa; }
+.detail-page .form-row input::placeholder,
+.detail-page .form-row textarea::placeholder { color: #8a94a0; }
+
+/* 环境块 tab：下划线 tab（方向稿的 move），选中项 2px 品牌蓝下划线 */
+.detail-page .tabs { gap: 4px; border-bottom: 1px solid #e2e7ec; margin-bottom: 16px; }
+.detail-page .tab-btn {
+    padding: 8px 16px;
+    font-size: 14px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: #5f6b76;
+    border-radius: 0;
+    margin-bottom: -1px;
+    cursor: pointer;
+}
+.detail-page .tab-btn:hover { color: #1f2d3d; }
+.detail-page .tab-btn.active { background: transparent; color: #1f2d3d; font-weight: 600; border-bottom-color: #2a78d6; }
+
+/* 环境模块导航整体：模块区坐在白卡片里，与内容区等高对齐 */
+.detail-page .env-side {
+    padding: 6px;
+    background: #fff;
+    border: 1px solid #e8ecf0;
+    border-radius: 10px;
+}
+
+/* 附件与说明小字：灰字提到 4.5:1 */
+.detail-page .file-meta { color: #6b7280; }
+.detail-page .page-hint { color: #5f6b76; }
+.detail-page .empty-hint { color: #6b7280; }
+
+/* 审计日志：时间列灰字提到 4.5:1 */
+.detail-page .audit-time { color: #6b7280; }
+.detail-page .audit-row { border-bottom: 1px solid #f0f3f6; }
+
+/* 底部操作栏：实底白条 + 细线（覆盖共享样式的毛玻璃底，悬浮层只留轻投影） */
+.detail-page .action-bar {
+    background: #fff;
+    border-top: 1px solid #e6eaee;
+    box-shadow: 0 -2px 8px rgba(23, 43, 66, 0.05);
+    padding: 10px max(16px, calc((100% - 1200px) / 2 + 36px));
+}
+
+/* 手机端：标题 20px，表单行改上下排布，锚点导航横滑，模块导航横排 */
+@media (max-width: 640px) {
+    .detail-page h1 { font-size: 20px; }
+    .layout > .detail-page { padding: 20px 16px 110px; margin: 8px 8px 0; }
+    .detail-page .form-row { flex-wrap: wrap; }
+    .detail-page .form-row label { width: 100%; }
+    .tag-editor-row { padding-left: 0; }
+    .detail-layout { flex-direction: column-reverse; gap: 12px; }
+    .detail-nav {
+        position: static;
+        flex: none;
+        flex-direction: row;
+        overflow-x: auto;
+        gap: 4px;
+    }
+    .detail-nav a { white-space: nowrap; }
+    .env-layout { flex-direction: column; }
+    .env-side { flex-direction: row; flex-wrap: wrap; flex: none; }
+    .detail-page .form-section h2 { font-size: 15px; }
+}
+
+/* 手机端侧栏折叠（仅 env 页作用域）：窄屏把侧栏压成 50px 图标栏（复用 sidebar-collapsed
+   的收起态样式逻辑，纯 CSS 不动 common.js），满足"手机端导航折叠"要求。
+   index.html 的 body 同为 data-page="envs"，一律用 :has(main.detail-page) 收紧到详情页，
+   手机端列表页侧栏保持原有 180px 全文字形态 */
+@media (max-width: 640px) {
+    body[data-page="envs"]:has(main.detail-page) { --sidebar-w: 50px; }
+    body[data-page="envs"]:has(main.detail-page) .menu-text,
+    body[data-page="envs"]:has(main.detail-page) .menu-count,
+    body[data-page="envs"]:has(main.detail-page) .menu-chev { display: none; }
+    body[data-page="envs"]:has(main.detail-page) .menu-link,
+    body[data-page="envs"]:has(main.detail-page) .menu-group-head { justify-content: center; padding: 9px 4px; }
+    body[data-page="envs"]:has(main.detail-page) .menu-sub-link { padding-left: 4px; }
+    body[data-page="envs"]:has(main.detail-page) .side-brand { padding: 4px 0 14px; }
+    body[data-page="envs"]:has(main.detail-page) .side-brand a { justify-content: center; }
+    body[data-page="envs"]:has(main.detail-page) .user-card { padding: 6px 4px; }
+    body[data-page="envs"]:has(main.detail-page) .user-card-main { justify-content: center; }
+    body[data-page="envs"]:has(main.detail-page) .user-card-info,
+    body[data-page="envs"]:has(main.detail-page) .user-card-actions { display: none; }
+}
+
+/* ==================== 客户列表页：数据导入弹窗（仅 index.html 使用，不影响其他页面） ====================
+   遮罩/面板/头部/关闭钮复用全站共享的 people-picker-* 结构（弹窗骨架由 index.js 构建），
+   这里只新增导入弹窗专属类 */
+
+/* 提示行：说明文案居左、「导入」按钮同一行靠右 */
+.import-hint-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+.import-hint-row .page-hint { margin: 6px 0; }
+
+/* 弹窗面板：在 people-picker 基础上加宽（说明文字与结果明细较多） */
+.import-picker { width: min(520px, calc(100vw - 48px)); }
+
+/* 弹窗正文：导入说明 + 操作按钮 + 结果区 */
+.import-modal-body {
+    padding: 14px 20px 18px;
+    font-size: 14px;
+    color: #2c3e50;
+    overflow: auto;
+}
+.import-desc {
+    margin: 0 0 14px;
+    font-size: 13px;
+    line-height: 1.8;
+    color: #666;
+    background: #f6f8fa;
+    border: 1px solid #e8ecf0;
+    border-radius: 6px;
+    padding: 10px 12px;
+    white-space: pre-line; /* \n 渲染为真实换行 */
+}
+.import-actions { display: flex; align-items: center; gap: 10px; }
+
+/* 结果区（弹窗底部）：导入完成后回显成功/失败明细 */
+.import-result {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px dashed #e3e6ea;
+    font-size: 13px;
+    line-height: 1.8;
+}
+.import-result-ok { color: #27ae60; }
+.import-result-fail { color: #e74c3c; }
+.import-error-list {
+    margin: 6px 0 0;
+    padding: 0;
+    list-style: none;
+    color: #888;
+    max-height: 180px;
+    overflow: auto;
+}
+.import-result-busy { color: #2980b9; }

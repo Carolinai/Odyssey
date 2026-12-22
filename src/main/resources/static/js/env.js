@@ -157,6 +157,7 @@ function sharedDatalist(id, options) {
 // 把当前 DOM 上已填的值先收集回 state（切 tab/增删行重渲染前调用，防丢输入）
 function collectAll() {
     document.querySelectorAll('input[data-path], textarea[data-path], select[data-path]').forEach(el => {
+        if (el.type === 'checkbox') return; // 复选组不走单值收集，见下方 product_type 专项处理
         setPath(state, el.dataset.path, el.value.trim());
     });
     // alias 特殊：按分隔符拆分
@@ -164,6 +165,12 @@ function collectAll() {
     if (aliasInput) {
         const lines = aliasInput.value.split(/[、,，\n]/).map(s => s.trim()).filter(s => s);
         state.alias = lines.length ? lines : undefined;
+    }
+    // product_type 特殊：复选组收集为勾选数组（QMS/DMS/TMS 勾选集合，全不勾则删除字段，模式同 alias）
+    const ptChecks = document.querySelectorAll('input[type="checkbox"][data-path="product_type"]');
+    if (ptChecks.length > 0) {
+        const picked = Array.prototype.filter.call(ptChecks, c => c.checked).map(c => c.value);
+        state.product_type = picked.length ? picked : undefined;
     }
 }
 
@@ -189,6 +196,487 @@ function renderBasic() {
     aliasRow.appendChild(aliasLabel);
     aliasRow.appendChild(aliasInput);
     box.appendChild(aliasRow);
+
+    // 项目信息表格：固定渲染在「别名」行之后、「标签」区（独立容器）之前
+    renderProjectInfo(box);
+}
+
+// ---------- 项目信息表格（查看态 2 列网格 / 编辑态表单 / 人员选择弹窗） ----------
+// 保存只有一条通道：页面底部统一「保存」按钮（collectAll → PUT）；
+// 表格自身只有「编辑 / 取消」切换，「取消」重渲染查看态即丢弃未保存修改，不另设表格级保存按钮
+
+let projectInfoEditing = false; // 项目信息表格当前是否处于编辑态（isNew 时 init 置 true 直接进编辑）
+
+// 项目信息表格可编辑的 7 个字段（project_branch 为环境块分支派生展示，不可编辑，已移出）：进入编辑态时做快照，「取消」时按快照恢复。
+// 原因：collectAll 是全文档 [data-path] 收集，编辑期间可能被其他交互（如切换环境 tab）调用，
+// 把未确认的编辑值提前写进 state；仅靠「取消时重渲染」无法丢弃这些值，必须回写快照兜底
+const PROJECT_INFO_FIELDS = [
+    'customer_type', 'deploy_version', 'product_type', 'project_status',
+    'project_manager', 'dev_owner', 'release_plan_owner'
+];
+let projectInfoSnapshot = null; // 进入编辑态时 8 个项目字段的当时值
+
+function snapshotProjectInfo() {
+    const snap = {};
+    PROJECT_INFO_FIELDS.forEach(f => {
+        const v = state[f];
+        snap[f] = Array.isArray(v) ? v.slice() : v; // product_type 为数组，取副本防后续被改
+    });
+    return snap;
+}
+
+// 按快照回写 state：快照时为 undefined 的字段要删除（可能已被期间其他 collectAll 写入）
+function restoreProjectInfoSnapshot(snap) {
+    PROJECT_INFO_FIELDS.forEach(f => {
+        if (snap[f] === undefined) delete state[f];
+        else state[f] = snap[f];
+    });
+}
+
+// 人员字段展示与弹窗的数据源：页面加载时拉一次 /api/users，失败回退显示账号本身
+let userMap = {};   // account -> 显示名
+let userList = [];  // 原始用户列表（含 disabled 标记），人员弹窗数据源，与用户管理页同源
+let _usersPromise = null;
+function loadUsers() {
+    if (_usersPromise) return _usersPromise;
+    _usersPromise = api('/api/users').then(data => {
+        userList = (data && data.users) || [];
+        userMap = {};
+        userList.forEach(u => {
+            if (u && u.account) userMap[u.account] = u.name || u.account;
+        });
+        return userList;
+    }).catch(() => {
+        _usersPromise = null; // 失败不缓存：下次打开弹窗可重试
+        return userList;
+    });
+    return _usersPromise;
+}
+
+/** account -> 「显示名（账号）」；映射缺失（如用户列表拉取失败）回退账号本身 */
+function accountName(account) {
+    if (!account) return '';
+    return userMap[account] ? userMap[account] + '（' + account + '）' : account;
+}
+
+// 项目分支展示值（控制者裁定：环境块代码分支直展，与列表「项目分支」列同格式；
+// 客户级 project_branch 字段在后端保留，前端不再单独使用/编辑）。
+// 汇总全部环境块 code[] 的 project @ branch 文本，顺序 生产 → 验证 → 测试
+function projectBranchLines() {
+    const out = [];
+    ['prod', 'validation', 'test'].forEach(key => {
+        const code = state.environments && state.environments[key] && state.environments[key].code;
+        if (!Array.isArray(code)) return;
+        code.forEach(entry => {
+            if (!entry || (!entry.project && !entry.branch)) return;
+            out.push(entry.project ? entry.project + ' @ ' + entry.branch : entry.branch);
+        });
+    });
+    return out;
+}
+
+// 表格容器：渲染进 box（#basic-section），切换查看/编辑只重画本容器，不影响客户名/别名的输入
+function renderProjectInfo(box) {
+    let wrap = document.getElementById('project-info-wrap');
+    if (!wrap) {
+        wrap = document.createElement('div');
+        wrap.id = 'project-info-wrap';
+        wrap.className = 'proj-info'; // 卡片式容器：浅底 + 边框，与页面 form-section 风格协调
+        box.appendChild(wrap);
+    }
+    fillProjectInfo(wrap, box);
+}
+
+function fillProjectInfo(wrap, box) {
+    wrap.innerHTML = '';
+
+    // 标题行：左「项目信息」+ 右侧按钮（查看态「编辑」/ 编辑态「取消」）
+    const head = document.createElement('div');
+    head.className = 'proj-info-head';
+    const title = document.createElement('span');
+    title.className = 'proj-info-title';
+    title.textContent = '项目信息';
+    head.appendChild(title);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'icon-btn';
+    btn.textContent = projectInfoEditing ? '取消' : '编辑';
+    btn.title = projectInfoEditing ? '放弃修改，回到查看态' : '编辑项目信息';
+    head.appendChild(btn);
+    wrap.appendChild(head);
+
+    wrap.appendChild(projectInfoEditing ? buildProjectInfoEditor() : buildProjectInfoGrid());
+
+    btn.addEventListener('click', () => {
+        if (projectInfoEditing) {
+            // 取消：先按进入编辑态时的快照恢复 state，再重渲染查看态——
+            // 期间其他 collectAll 调用（切 tab 等）写进来的未确认值一并丢弃
+            restoreProjectInfoSnapshot(projectInfoSnapshot);
+        } else {
+            // 进入编辑：先快照当前 8 个字段，作为「取消」的恢复基准
+            projectInfoSnapshot = snapshotProjectInfo();
+        }
+        projectInfoEditing = !projectInfoEditing;
+        // 注意：切换刻意不经过 collectAll——「取消」要丢弃编辑；
+        // 进入编辑时查看态 DOM 也没有可收集的输入，避免把旧值写回 state
+        renderProjectInfo(box);
+    });
+}
+
+// 查看态：一行两个字段的标准 4 列网格 [字段名|值|字段名|值]；人员字段显示「名（账号）」，空值统一「—」。
+// 项目分支行为环境块分支直展（多行换行展示，悬浮 title 看全文）
+function buildProjectInfoGrid() {
+    const branchLines = projectBranchLines();
+    const rows = [
+        ['客户名称', state.name],
+        ['客户类型', state.customer_type],
+        ['部署版本', state.deploy_version],
+        ['产品类型', (state.product_type || []).join('、')],
+        ['项目状态', state.project_status],
+        ['项目经理', accountName(state.project_manager)],
+        ['项目分支', branchLines.length ? branchLines.join('\n') : ''],
+        ['开发负责人', accountName(state.dev_owner)],
+        ['发布计划负责人', accountName(state.release_plan_owner)]
+    ];
+    const grid = document.createElement('div');
+    grid.className = 'proj-info-grid';
+    // 每次取两个字段拼一行 [字段名|值|字段名|值]；末尾奇数字段只渲染半行（网格按列自然对齐，无需占位）
+    for (let i = 0; i < rows.length; i += 2) {
+        const pair = rows[i];
+        const label = document.createElement('span');
+        label.className = 'proj-info-label';
+        label.textContent = pair[0];
+        const value = document.createElement('span');
+        value.className = 'proj-info-value';
+        value.textContent = (pair[1] == null || pair[1] === '') ? '—' : pair[1];
+        value.title = value.textContent;
+        grid.appendChild(label);
+        grid.appendChild(value);
+        if (rows[i + 1]) {
+            const label2 = document.createElement('span');
+            label2.className = 'proj-info-label';
+            label2.textContent = rows[i + 1][0];
+            const value2 = document.createElement('span');
+            value2.className = 'proj-info-value';
+            value2.textContent = (rows[i + 1][1] == null || rows[i + 1][1] === '') ? '—' : rows[i + 1][1];
+            value2.title = value2.textContent;
+            grid.appendChild(label2);
+            grid.appendChild(value2);
+        }
+    }
+    return grid;
+}
+
+// ===== 编辑态下拉增强：dash-combo（与列表页筛选条/工单看板同款「输入框 + 自绘列表」组件） =====
+// 原生 select 弹层在部分环境下点击卡顿严重，改为自绘列表彻底绕开原生弹层；
+// CSS 复用共享 style.css 的 .dash-combo-* 类（编辑态内的宽度/字号由 .proj-info-editor 作用域覆盖）。
+// select 仅隐藏保底，仍是值载体：data-path 收集（collectAll）、快照回写、必填校验均不受影响
+
+// 把原生 select 增强为可输入筛选的下拉框（选项仍存在 select 里，value 语义不变，change 事件照常触发）
+function makeSelectCombo(sel) {
+    const wrap = document.createElement('span');
+    wrap.className = 'dash-combo';
+    sel.parentNode.insertBefore(wrap, sel);
+    wrap.appendChild(sel);
+    sel.style.display = 'none';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'dash-combo-input';
+    // 空值在本页语义是「未设置」（选项首项即空值），占位符如实表达
+    input.placeholder = '（未设置）';
+    const list = document.createElement('div');
+    list.className = 'dash-combo-list';
+    // 一键清空：点 × 回到「（未设置）」
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'dash-combo-clear';
+    clearBtn.textContent = '×';
+    clearBtn.title = '清空选择';
+    wrap.appendChild(input);
+    wrap.appendChild(clearBtn);
+    wrap.appendChild(list);
+
+    // 输入框回显当前选中项文本；空值显示为空（占位符即「未设置」）
+    function syncInput() {
+        const opt = sel.options[sel.selectedIndex];
+        input.value = opt && opt.value ? opt.textContent : '';
+        wrap.classList.toggle('has-value', !!(opt && opt.value));
+    }
+
+    function openList() {
+        const q = input.value.trim().toLowerCase();
+        list.innerHTML = '';
+        let shown = 0;
+        Array.from(sel.options).forEach(opt => {
+            // 有筛选词时跳过「未设置」与不匹配项
+            if (q && (!opt.value || !opt.textContent.toLowerCase().includes(q))) return;
+            const item = document.createElement('div');
+            item.className = 'dash-combo-item';
+            item.textContent = opt.value ? opt.textContent : '（未设置）';
+            item.dataset.value = opt.value;
+            list.appendChild(item);
+            shown++;
+        });
+        if (!shown) {
+            // 有筛选词但无匹配项时给出占位提示，避免出现带边框的空白浮层
+            const empty = document.createElement('div');
+            empty.className = 'dash-combo-item dash-combo-empty';
+            empty.textContent = '无匹配项';
+            list.appendChild(empty);
+        }
+        list.style.display = 'block';
+    }
+    // mousedown 先于 input 的 blur，保证点选在收起前生效；
+    // 守卫判 dataset.value === undefined（属性缺失）而非空串：「未设置」项的值就是空串，
+    // 不能被拦；而「无匹配项」占位没有该属性，命中会导致 sel.value = undefined 误清选择
+    list.addEventListener('mousedown', e => {
+        const item = e.target.closest('.dash-combo-item');
+        if (!item || item.dataset.value === undefined) return;
+        // 值未变（重复点同一项）不触发 change，避免无意义重渲染
+        if (sel.value === item.dataset.value) {
+            syncInput();
+            list.style.display = 'none';
+            return;
+        }
+        sel.value = item.dataset.value;
+        syncInput();
+        list.style.display = 'none';
+        sel.dispatchEvent(new Event('change'));
+    });
+    input.addEventListener('focus', openList);
+    input.addEventListener('input', openList);
+    input.addEventListener('blur', () => {
+        // 延迟收起，避免抢在 mousedown 之前；失焦时回显真实选中项
+        setTimeout(() => { list.style.display = 'none'; syncInput(); }, 120);
+    });
+    // mousedown 阻止默认行为，保持输入框焦点不被抢走
+    clearBtn.addEventListener('mousedown', e => e.preventDefault());
+    clearBtn.addEventListener('click', () => {
+        sel.value = '';
+        syncInput();
+        sel.dispatchEvent(new Event('change'));
+        input.focus();
+        openList();
+    });
+    syncInput();
+}
+
+// 人员字段行：只读 input 存账号（data-path 走统一收集通道）+「选择」按钮打开人员弹窗
+function peopleRow(label, path) {
+    const row = fieldRow(label, path, { actions: true });
+    const input = row.querySelector('input');
+    input.readOnly = true;
+    input.placeholder = '点击「选择」从用户列表选取';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'icon-btn';
+    btn.textContent = '选择';
+    btn.addEventListener('click', () => {
+        openPeoplePicker(input.value.trim(), account => { input.value = account; });
+    });
+    row.querySelector('.field-actions').appendChild(btn);
+    return row;
+}
+
+// 编辑态：控件全部带 data-path，值经 collectAll 写回 state，由页面统一「保存」按钮落盘。
+// 共 7 个可编辑字段（project_branch 为环境块分支派生展示，编辑态不提供输入框）
+function buildProjectInfoEditor() {
+    const box = document.createElement('div');
+    box.className = 'proj-info-editor';
+
+    box.appendChild(fieldRow('客户类型', 'customer_type', {
+        type: 'select',
+        options: ['', 'SaaS', 'OP'] // 首项空值供老数据「未设置」如实显示/显式清除
+    }));
+    box.appendChild(fieldRow('部署版本', 'deploy_version'));
+
+    // 产品类型复选组：collectAll 对 data-path="product_type" 专项收集为勾选数组
+    const ptRow = document.createElement('div');
+    ptRow.className = 'form-row';
+    const ptLabel = document.createElement('label');
+    ptLabel.textContent = '产品类型';
+    ptRow.appendChild(ptLabel);
+    const ptGroup = document.createElement('div');
+    ptGroup.className = 'proj-check-group';
+    const picked = state.product_type || [];
+    ['QMS', 'DMS', 'TMS'].forEach(v => {
+        const lb = document.createElement('label');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.dataset.path = 'product_type';
+        cb.value = v;
+        cb.checked = picked.indexOf(v) >= 0;
+        lb.appendChild(cb);
+        lb.appendChild(document.createTextNode(v));
+        ptGroup.appendChild(lb);
+    });
+    ptRow.appendChild(ptGroup);
+    box.appendChild(ptRow);
+
+    box.appendChild(fieldRow('项目状态', 'project_status', {
+        type: 'select',
+        options: ['', '未启动', '执行中', '售后', '已作废']
+    }));
+
+    box.appendChild(peopleRow('项目经理', 'project_manager'));
+    box.appendChild(peopleRow('开发负责人', 'dev_owner'));
+    box.appendChild(peopleRow('发布计划负责人', 'release_plan_owner'));
+
+    // 客户类型/项目状态两个原生 select 增强 dash-combo（原生弹层点击卡顿）；
+    // 仅作用域本编辑器容器，页面其他位置的 select（如环境块「复制过来」）不受影响
+    box.querySelectorAll('select[data-path]').forEach(sel => makeSelectCombo(sel));
+
+    return box;
+}
+
+// 人员选择弹窗：遮罩 + 面板，搜索框按姓名/账号过滤，列表显示「名（账号）」，
+// 禁用账号置灰但仍可选，单击选中即回调 cb(account) 并关闭；三个人员字段复用
+function openPeoplePicker(current, cb) {
+    loadUsers().then(users => {
+        const mask = document.createElement('div');
+        mask.className = 'people-picker-mask';
+
+        const panel = document.createElement('div');
+        panel.className = 'people-picker';
+
+        const head = document.createElement('div');
+        head.className = 'people-picker-head';
+        const title = document.createElement('span');
+        title.textContent = '选择人员';
+        head.appendChild(title);
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'people-picker-close';
+        closeBtn.textContent = '×';
+        closeBtn.title = '关闭';
+        head.appendChild(closeBtn);
+        panel.appendChild(head);
+
+        const search = document.createElement('input');
+        search.className = 'people-picker-search';
+        search.placeholder = '搜索姓名或账号';
+        panel.appendChild(search);
+
+        const list = document.createElement('div');
+        list.className = 'people-picker-list';
+        panel.appendChild(list);
+        mask.appendChild(panel);
+
+        const close = () => {
+            document.removeEventListener('keydown', onKey);
+            mask.remove();
+        };
+        const onKey = e => { if (e.key === 'Escape') close(); };
+        document.addEventListener('keydown', onKey);
+        closeBtn.addEventListener('click', close);
+        // 点遮罩空白处等同关闭
+        mask.addEventListener('click', e => { if (e.target === mask) close(); });
+
+        const renderList = () => {
+            const kw = search.value.trim().toLowerCase();
+            const matched = users.filter(u => {
+                if (!u || !u.account) return false;
+                if (!kw) return true;
+                return (u.name || '').toLowerCase().indexOf(kw) >= 0
+                    || u.account.toLowerCase().indexOf(kw) >= 0;
+            });
+            list.innerHTML = '';
+            // 当前已有值时顶部提供「清空选择」项：回调空串后由 setPath 删除该字段（选填字段可撤除；
+            // 项目经理为必填，清空后由保存时的必填校验拦截），三个人员字段共用此弹窗
+            if (current) {
+                const clear = document.createElement('div');
+                clear.className = 'people-picker-item people-picker-clear';
+                clear.textContent = '清空选择';
+                clear.addEventListener('click', () => {
+                    cb('');
+                    close();
+                });
+                list.appendChild(clear);
+            }
+            if (!matched.length) {
+                const empty = document.createElement('div');
+                empty.className = 'people-picker-empty';
+                empty.textContent = '无匹配人员';
+                list.appendChild(empty);
+                return;
+            }
+            matched.forEach(u => {
+                const item = document.createElement('div');
+                item.className = 'people-picker-item';
+                if (u.disabled) item.classList.add('disabled'); // 置灰但仍可选
+                if (u.account === current) item.classList.add('current');
+                item.textContent = (u.name || u.account) + '（' + u.account + '）';
+                if (u.disabled) item.title = '该账号已禁用';
+                item.addEventListener('click', () => {
+                    cb(u.account);
+                    close();
+                });
+                list.appendChild(item);
+            });
+        };
+        search.addEventListener('input', renderList);
+        renderList();
+
+        document.body.appendChild(mask);
+        search.focus();
+    });
+}
+
+// 轻量提示弹窗（保存必填校验等场景）：复用人员弹窗同款遮罩+面板结构与样式类（people-picker-*），
+// 替代浏览器原生 alert()；正文按 \n 换行展示（pre-line），「确定」按钮 / Esc / Enter / 点遮罩关闭，
+// 关闭后回调 onClose。不重渲染页面，编辑态与用户输入原样保留
+function alertModal(message, onClose) {
+    const mask = document.createElement('div');
+    mask.className = 'people-picker-mask';
+
+    const panel = document.createElement('div');
+    panel.className = 'people-picker';
+
+    const head = document.createElement('div');
+    head.className = 'people-picker-head';
+    const title = document.createElement('span');
+    title.textContent = '提示';
+    head.appendChild(title);
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'people-picker-close';
+    closeBtn.textContent = '×';
+    closeBtn.title = '关闭';
+    head.appendChild(closeBtn);
+    panel.appendChild(head);
+
+    const body = document.createElement('div');
+    body.className = 'alert-modal-body';
+    body.textContent = message;
+    panel.appendChild(body);
+
+    const foot = document.createElement('div');
+    foot.className = 'alert-modal-foot';
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'btn btn-primary';
+    okBtn.textContent = '确定';
+    foot.appendChild(okBtn);
+    panel.appendChild(foot);
+    mask.appendChild(panel);
+
+    let closed = false; // Enter 同时触发 keydown 与按钮 click，只关一次
+    const close = () => {
+        if (closed) return;
+        closed = true;
+        document.removeEventListener('keydown', onKey);
+        mask.remove();
+        if (onClose) onClose();
+    };
+    const onKey = e => { if (e.key === 'Escape' || e.key === 'Enter') close(); };
+    document.addEventListener('keydown', onKey);
+    closeBtn.addEventListener('click', close);
+    okBtn.addEventListener('click', close);
+    // 点遮罩空白处等同关闭
+    mask.addEventListener('click', e => { if (e.target === mask) close(); });
+
+    document.body.appendChild(mask);
+    okBtn.focus();
 }
 
 function renderTags() {
@@ -960,13 +1448,20 @@ async function init() {
         document.getElementById('page-title').textContent = '新建客户';
         document.getElementById('page-subtitle').textContent = '';
         state = {};
+        // 新建模式：项目信息表格直接进编辑态，客户类型预置 OP
+        projectInfoEditing = true;
+        if (state.customer_type == null) state.customer_type = 'OP';
+        projectInfoSnapshot = snapshotProjectInfo(); // 新建态的「取消」基准（OP）
     } else {
         document.getElementById('page-title').textContent = '客户：' + envName;
         state = await api('/api/environments/' + encodeURIComponent(envName));
         // 更新时间以灰色小字展示在标题下方（保存后 init() 会重新渲染刷新）
         document.getElementById('page-subtitle').textContent =
             state.updated_at ? '更新时间：' + state.updated_at : '';
+        projectInfoEditing = false; // 查看/保存重渲染后回到查看态
     }
+
+    await loadUsers();       // 人员字段查看态需要 account->显示名 映射；失败不阻塞（回退显示账号）
 
     renderBasic();
     renderTags();
@@ -1003,8 +1498,28 @@ document.getElementById('save-btn').addEventListener('click', async () => {
     collectAll();
     state = pruneEmpty(state) || {};
 
+    // 四期必填校验（新建/编辑同一规则）：pruneEmpty 之后空值已被剪成缺省，
+    // 缺失任一项即中断保存（不发任何请求）；product_type 要求非空数组
+    const requiredFields = [
+        ['customer_type', '客户类型'],
+        ['deploy_version', '部署版本'],
+        ['product_type', '产品类型'],
+        ['project_status', '项目状态'],
+        ['project_manager', '项目经理'],
+    ];
+    const missing = requiredFields
+        .filter(([key]) => key === 'product_type'
+            ? !(Array.isArray(state.product_type) && state.product_type.length > 0)
+            : !state[key])
+        .map(([, label]) => label);
+    if (missing.length) {
+        // 系统弹窗样式逐行列出缺失项；此处只弹窗不重渲染，编辑态与用户输入原样保留
+        alertModal('以下必填项未填写：\n' + missing.join('\n'));
+        return;
+    }
+
     if (!state.name || !state.name.trim()) {
-        alert('客户名（name）不能为空');
+        alertModal('客户名（name）不能为空');
         return;
     }
 

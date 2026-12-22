@@ -161,6 +161,32 @@ class EnvironmentDiffTest {
         assertTrue(result.stream().anyMatch(c -> "客户名".equals(c.getField()) && "XX银行".equals(c.getOldValue())));
     }
 
+    @Test
+    void 四期新字段_审计标签与数组整体记录() {
+        Environment before = new Environment();
+        before.setName("审计客户");
+        before.setProjectManager("zhangsan");
+        before.setProductType(Arrays.asList("QMS"));
+
+        Environment after = new Environment();
+        after.setName("审计客户");
+        after.setProjectManager("lisi");
+        after.setProductType(Arrays.asList("QMS", "DMS"));
+        after.setCustomerType("OP");
+
+        List<Change> result = changes(before, after);
+        Change mgr = result.stream().filter(c -> "项目经理".equals(c.getField())).findFirst().orElseThrow();
+        assertEquals("基本信息→项目经理", mgr.getModule());
+        assertEquals("zhangsan → lisi", mgr.getOldValue() + " → " + mgr.getNewValue());
+        // 产品类型数组整体一条，不是逐元素多条
+        assertEquals(1, result.stream().filter(c -> "产品类型".equals(c.getField())).count());
+        Change pt = result.stream().filter(c -> "产品类型".equals(c.getField())).findFirst().orElseThrow();
+        assertEquals("QMS", pt.getOldValue());
+        assertEquals("QMS、DMS", pt.getNewValue()); // 标量数组顿号连接（render 现有行为）
+        Change ct = result.stream().filter(c -> "客户类型".equals(c.getField())).findFirst().orElseThrow();
+        assertEquals("新增", ct.getAction());
+    }
+
     private static void afterAddTag(Environment env, String tagName) {
         org.odyssey.model.Tag tag = new org.odyssey.model.Tag();
         tag.setName(tagName);

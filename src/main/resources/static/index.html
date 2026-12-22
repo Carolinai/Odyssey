@@ -15,6 +15,14 @@
     <div class="search-row">
         <input id="search" type="search" placeholder="输入客户名或别名过滤" autofocus>
         <div class="view-toggle" id="list-cols">
+            <!-- 表格列表视图：默认视图，放按钮组最前面（icon 与 1/2/3 列按钮视觉统一） -->
+            <button type="button" data-view="table" class="active" title="列表视图">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+                    <rect x="1.5" y="2" width="3" height="2.4" rx="0.6"/><rect x="6" y="2.6" width="8.5" height="1.6" rx="0.8"/>
+                    <rect x="1.5" y="6.8" width="3" height="2.4" rx="0.6"/><rect x="6" y="7.4" width="8.5" height="1.6" rx="0.8"/>
+                    <rect x="1.5" y="11.6" width="3" height="2.4" rx="0.6"/><rect x="6" y="12.2" width="8.5" height="1.6" rx="0.8"/>
+                </svg>
+            </button>
             <button type="button" data-cols="1" title="一行一个">
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="5" y="2" width="6" height="12" rx="1.5"/></svg>
             </button>
@@ -28,10 +36,58 @@
         <a class="btn btn-primary" href="/env.html">+ 新建客户</a>
     </div>
 
-    <p class="page-hint">如遇信息不符的情况，可及时修正和补充</p>
+    <!-- 查询条件区：7 个可查字段控件（发布计划负责人不可查），与工单看板同款 dash-field 复合字段
+         （label 灰底嵌在字段框左侧，聚焦整框变蓝）；仅列表视图显示（卡片视图隐藏），
+         任一条件变化即过滤，末尾「重置条件」按钮；下拉控件由 index.js 增强为 dash-combo -->
+    <div id="filter-bar" class="filter-bar">
+        <div class="dash-field">
+            <label class="dash-field-label" for="f-customer-type">客户类型</label>
+            <select id="f-customer-type">
+                <option value="">全部</option>
+                <option value="SaaS">SaaS</option>
+                <option value="OP">OP</option>
+            </select>
+        </div>
+        <div class="dash-field">
+            <label class="dash-field-label" for="f-deploy-version">部署版本</label>
+            <input id="f-deploy-version" type="text" placeholder="模糊搜索">
+        </div>
+        <!-- 产品类型 / 项目状态为自制多选下拉（checkbox 展开组），面板内容由 index.js 生成 -->
+        <div class="dash-field">
+            <span class="dash-field-label">产品类型</span>
+            <div id="f-product-type" class="filter-multi"></div>
+        </div>
+        <div class="dash-field">
+            <span class="dash-field-label">项目状态</span>
+            <div id="f-project-status" class="filter-multi"></div>
+        </div>
+        <div class="dash-field">
+            <label class="dash-field-label" for="f-project-manager">项目经理</label>
+            <select id="f-project-manager"></select>
+        </div>
+        <div class="dash-field">
+            <label class="dash-field-label" for="f-project-branch">项目分支</label>
+            <input id="f-project-branch" type="text" placeholder="可模糊输入">
+        </div>
+        <div class="dash-field">
+            <label class="dash-field-label" for="f-dev-owner">开发负责人</label>
+            <select id="f-dev-owner"></select>
+        </div>
+        <button id="filter-reset" type="button" class="dash-reset">重置条件</button>
+    </div>
+
+    <!-- 提示行 + 数据导入入口：提示文案居左，「导入」按钮同一行靠右（与「+ 新建客户」同款 btn-primary，弹窗逻辑见 index.js） -->
+    <div class="import-hint-row">
+        <p class="page-hint">如遇信息不符的情况，可及时修正和补充</p>
+        <button id="import-btn" type="button" class="btn btn-primary">导入</button>
+    </div>
+
+    <!-- 表格列表视图容器与分页条（与卡片容器互斥显示，默认展示表格） -->
+    <div id="env-table" class="hidden"></div>
+    <div id="pager" class="table-pager hidden"></div>
 
     <div id="env-list"></div>
-    <p id="empty-hint" class="empty-hint hidden">没有匹配的环境</p>
+    <p id="empty-hint" class="empty-hint hidden">没有匹配的客户</p>
 </main>
 </div>
 

@@ -67,6 +67,15 @@ public final class EnvironmentDiff {
         LABELS.put("note", "说明");
         LABELS.put("notes", "说明");
         LABELS.put("images", "图片");
+        // 四期客户新字段（Environment 序列化为 snake_case，键名与 JSON 一致）
+        LABELS.put("customer_type", "客户类型");
+        LABELS.put("deploy_version", "部署版本");
+        LABELS.put("product_type", "产品类型");
+        LABELS.put("project_status", "项目状态");
+        LABELS.put("project_manager", "项目经理");
+        LABELS.put("project_branch", "项目分支");
+        LABELS.put("dev_owner", "开发负责人");
+        LABELS.put("release_plan_owner", "发布计划负责人");
     }
 
     /** 父级.字段 → 中文标签：覆盖与顶层同名的嵌套字段（如标签的 name） */

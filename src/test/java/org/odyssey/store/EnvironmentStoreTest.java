@@ -142,6 +142,52 @@ class EnvironmentStoreTest {
     }
 
     @Test
+    void 新项目字段_序列化为snake_case且旧数据缺省为null() throws Exception {
+        // a) 存入含新字段的客户，读回断言
+        Environment env = new Environment();
+        env.setName("字段测试客户");
+        env.setCustomerType("OP");
+        env.setDeployVersion("release-2025R1.0");
+        env.setProductType(Arrays.asList("QMS", "TMS"));
+        env.setProjectStatus("执行中");
+        env.setProjectManager("zhangsan");
+        env.setProjectBranch("release-2025R1.0");
+        env.setDevOwner("lisi");
+        env.setReleasePlanOwner("wangwu");
+        store.create(env);
+        Environment loaded = store.get("字段测试客户");
+        assertEquals("OP", loaded.getCustomerType());
+        assertEquals("release-2025R1.0", loaded.getDeployVersion());
+        assertEquals(Arrays.asList("QMS", "TMS"), loaded.getProductType());
+        assertEquals("执行中", loaded.getProjectStatus());
+        assertEquals("zhangsan", loaded.getProjectManager());
+        assertEquals("release-2025R1.0", loaded.getProjectBranch());
+        assertEquals("lisi", loaded.getDevOwner());
+        assertEquals("wangwu", loaded.getReleasePlanOwner());
+
+        // b) YAML 落盘为 snake_case 键
+        String yaml = Files.readString(tempDir.resolve("data").resolve("字段测试客户.yaml"));
+        assertTrue(yaml.contains("customer_type: OP"));
+        assertTrue(yaml.contains("deploy_version: release-2025R1.0"));
+        assertTrue(yaml.contains("project_manager: zhangsan"));
+        assertTrue(yaml.contains("project_branch: release-2025R1.0"));
+        assertTrue(yaml.contains("dev_owner: lisi"));
+        assertTrue(yaml.contains("release_plan_owner: wangwu"));
+        // product_type 为 List：断言键存在且两个元素都落盘（不精确匹配缩进格式，避免断言过脆）
+        assertTrue(yaml.contains("product_type:"));
+        assertTrue(yaml.contains("QMS"));
+        assertTrue(yaml.contains("TMS"));
+
+        // c) 旧格式（无新字段）反序列化后全部为 null，且序列化不输出这些键
+        Environment legacy = yamlMapper.readValue("name: 老客户\nalias: [旧别名]\n", Environment.class);
+        assertNull(legacy.getCustomerType());
+        assertNull(legacy.getProductType());
+        String roundTrip = yamlMapper.writeValueAsString(legacy);
+        assertFalse(roundTrip.contains("customer_type"));
+        assertFalse(roundTrip.contains("release_plan_owner"));
+    }
+
+    @Test
     void 省略的段落_序列化时不输出() throws Exception {
         Environment env = new Environment();
         env.setName("极简客户");
