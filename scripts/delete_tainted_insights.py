@@ -39,7 +39,8 @@ STRONG_ACCOUNT = re.compile(
     r'(?i)(?:vpn账号|vpn用户名|堡垒机账号|堡垒机用户名|堡垒机|账户|vpn)'
     r'\d*\s*[:：=][ \t]*(\S+)'
     r'|(?:账户|账号|用户名)[A-Za-z0-9._%+\-]*@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}')
-SLASH_PAIR = re.compile(r'([A-Za-z0-9.\-]{2,})/([A-Za-z0-9.\-!@#$%^&]{3,})')
+# 与 Java/redact_legacy 逐字对齐：账密对前缀须空白/行首（ONES 链接路径段 team/3HHnQbuG 不误报）
+SLASH_PAIR = re.compile(r'(?<![A-Za-z0-9_/])([A-Za-z0-9.\-]{2,})/([A-Za-z0-9.\-!@#$%^&]{3,})')
 
 
 def mixed_alnum(value):
@@ -79,7 +80,7 @@ def strong_hit(text):
         if "@" in m.group(0):
             return True
     for m in SLASH_PAIR.finditer(text):
-        if mixed_alnum(m.group(1)):
+        if mixed_alnum(m.group(2)):  # 与 Java/redact_legacy 对齐：密码段须字母数字混合
             return True
     return False
 
