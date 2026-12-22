@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 落实 `WorkOrderNeed/三期工程优化单.txt` 15 条：委派转发取代认领（含项目组）、会话归属人权限模型、客户绑定、模型切换、中断缓存、UI 十项打磨。
+**Goal:** 落实 `../../../WorkOrderNeed/三期工程/三期工程优化单.txt` 15 条：委派转发取代认领（含项目组）、会话归属人权限模型、客户绑定、模型切换、中断缓存、UI 十项打磨。
 
 **Architecture:** 状态机归一 `open →(归属人转派)→ forwarded →(归属人标记解决)→ resolved`；新增 `owner` 列（当前归属人，独占写操作）与项目组两张表；认领池/claim/红点整体删除，红点语义改为「转派给我」。中间证据缓存（中断无感知续用）。per-ask 模型覆盖。登录时 upsert 账号→姓名映射表供全端展示。
 

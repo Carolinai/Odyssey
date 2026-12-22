@@ -9,20 +9,29 @@
 - knowledge.content_md（排查知识条目）
 - chat_message.content_md（role=user/assistant 的会话消息）
 
-规则与后端 SensitiveDataSanitizer 一致（块级上下文脱敏，v2 升级）：
-- 逐行 walk：行含密码类词/VPN/堡垒机/账号/用户名/租户任一 → 进入凭据块模式；
-- 块内连续非空行延续上下文（直到空行）——块内脱：URL（堡垒机地址暴露内网拓扑）、
-  IP:端口（生产环境地址）、标签值段（账号/用户名/租户/密码类 [:：=] 值，值段保守
-  整段替换、段首已 [已脱敏] 则原样）；
-- 空行 = 块结束；块外行一律不动（正常 BUG 描述/飞书链接不受影响）；
+规则与后端 SensitiveDataSanitizer 一致（块级上下文脱敏，v6 规则 VI——12-22 批量
+重提炼实测 4 缺口补丁）：
+- 逐行 walk：行含密码类词/VPN/堡垒机/账户·账号/用户名/租户任一 → 进入凭据块模式；
+- 块内连续非空行延续上下文（直到空行）——块内脱：
+  ①「账号密码」组合标签（行内任意位置、空白可有可无，值段为纯空白=纯提及不脱）
+  ②斜杠分隔用户/密码对（不限 FTP 上下文；密码段须字母+数字混合——普通路径不误伤）
+  ③ftp/sftp/smb 地址 authority（含 user:pass@host，须 FTP 上下文）
+  ④URL/IP:端口/邮箱 ⑤标签值段（账户·账号/用户名/租户/角色词 学员·管理员·讲师·教师·
+  操作员·经销商·联系人·负责人/密码类含「修改为·重置为·改为·设置为·是·为」变体，
+  分隔符含 [:：=] 与纯空白——空格分隔键值对）⑥无分隔符粘连（账号YD2/密码Aa123456/
+  账号lixil@mingdutech.com 邮箱粘连）⑦裸凭据 token（≥8 位字母数字混合，无标签跟随）
+  ——值段保守整段替换、段首已 [已脱敏] 则原样；
+- 空行 = 块结束；块外行一律不动（正常 BUG 描述/飞书链接不受影响，FTP 行仅做最小脱敏）；
 - 幂等：已脱敏文本再跑不变。
+
+判定口径（strong_hit，与 delete_tainted_insights 删除判定一致——单独「账号/用户名/
+租户」提及不算；裸凭据 token 仅在行含门卫词时才算，防 ISO9001 类误删）。
 
 用法（在服务器上执行）：
     python3 scripts/redact_legacy.py /home/mingdu/odyssey/data/odyssey.db           # dry-run：仅打印命中统计
     python3 scripts/redact_legacy.py /home/mingdu/odyssey/data/odyssey.db --apply   # 备份原值后 UPDATE
 命中行的原值逐行以 JSON Lines 追加备份到 <库目录>/backup_redact.log
-（{"table","id","original"}），便于审计与回滚。规则升级后可对已清洗过的库重跑
-（幂等，本次升级新增的 URL/块级形态会被补上）。
+（{"table","id","original"}），便于审计与回滚。规则升级后可对已清洗过的库重跑（幂等）。
 """
 
 import argparse
@@ -33,25 +42,43 @@ import sqlite3
 
 MASK = "[已脱敏]"
 
-# 与后端 SensitiveDataSanitizer 同规则（正则逐字对齐，块级上下文脱敏 v4：账户变体+组合标签任意位置）
+# 与后端 SensitiveDataSanitizer 同规则（正则逐字对齐，规则 VI：组合标签零空白/
+# 斜杠对不限 FTP/角色词标签/密码是·为变体/裸凭据 token）
 BLOCK_GATE = re.compile(r'密码|口令|pwd|passwd|password|vpn|堡垒机|账户|账号|用户名|租户',
                         re.IGNORECASE)
 URL_VALUE = re.compile(r'https?://[^\s|｜]+')
 IP_VALUE = re.compile(r'\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?')
+EMAIL_VALUE = re.compile(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}')
+FTP_GATE = re.compile(r'(?i)ftp|sftp|smb|共享')
+FTP_URL = re.compile(r'(?i)((?:ftp|sftp|smb)://)[^/\s|｜]*')
+SLASH_PAIR = re.compile(r'([A-Za-z0-9.\-]{2,})/([A-Za-z0-9.\-!@#$%^&]{3,})')
 BLOCK_LABEL = re.compile(
-    r'(?i)(?:(?:vpn|堡垒机)?(?:账户|账号|用户名|租户)|(?:密码|口令|pwd|passwd|password))'
-    r'\d*\s*[:：=][ \t　 ]*')
+    r'(?i)(?:(?:VPN|堡垒机)?(?:账户|账号|用户名|租户)'
+    r'|(?:学员|管理员|讲师|教师|操作员|经销商|联系人|负责人)'
+    r'|(?:密码(?:修改为|重置为|改为|设置为|是|为)?|口令|pwd|passwd|password))'
+    r'\d*(?:\s*[:：=]|[ \t　 ]+)[ \t　 ]*')
 TABLE_DELIMS = "|｜"
-# 无分隔符凭据值字符集（不含中文——「密码本/账号体系」等中文词组合天然不匹配）
-NOSEP_CHARS = r'[A-Za-z0-9@#$%^&!~_\-]'
-# 「账号密码」组合标签（密码本身含空格）：行内任意位置，标签后到行尾/竖线整段替换
-# 空白类含全角空格/不间断空格（python \s 虽已覆盖，显式写出与 Java 对齐）
-ACCOUNT_PASSWORD_COMBO = re.compile(r'账号密码[\s　 ]+([^|｜]*)')
-# 无分隔符密码/账户·账号（值须字母+数字混合，后置过滤）
-# （值段切分/标签锚定的空白类均含全角空格——与后端一致，生产快照实测教训）
-PASSWORD_NOSEP = re.compile(r'((?:密码|口令|pwd|passwd|password))(' + NOSEP_CHARS + r'{6,})',
-                            re.IGNORECASE)
-ACCOUNT_NOSEP = re.compile(r'((?:账户|账号|用户名))(' + NOSEP_CHARS + r'{3,})')
+NOSEP_CHARS = r'[A-Za-z0-9@#$%^&!~_\-.]'
+# 「账号密码」组合标签（密码本身含空格）：行内任意位置，空白可有可无，标签后到
+# 行尾/竖线整段替换（值段为纯空白=纯提及无值时不脱）
+ACCOUNT_PASSWORD_COMBO = re.compile(r'账号密码[\s　 ]*([^|｜]*)')
+# 无分隔符密码（含 是/为/修改为/重置为 变体）与账户·账号/用户名/角色词（值校验见 apply_mixed_token）
+PASSWORD_NOSEP = re.compile(r'((?:密码(?:修改为|重置为|改为|设置为|是|为)?|口令|pwd|passwd|password))('
+                            + NOSEP_CHARS + r'{6,})', re.IGNORECASE)
+ACCOUNT_NOSEP = re.compile(r'((?:学员|管理员|讲师|教师|操作员|经销商|联系人|负责人|账户|账号|用户名))('
+                           + NOSEP_CHARS + r'{3,})')
+# 块内裸凭据 token：≥8 位凭据字符集（前后边界防吞相邻 token）
+BARE_TOKEN = re.compile(r'(?<![A-Za-z0-9@#$%^&!~_\-.])[A-Za-z0-9@#$%^&!~_\-.]{8,}'
+                        r'(?![A-Za-z0-9@#$%^&!~_\-.])')
+
+# 明确凭据值形态判定（strong_hit，与 delete_tainted_insights 删除判定一致；
+# 单独「账号/用户名/租户」提及不算；裸凭据 token 仅在行含门卫词时才算，防 ISO9001 类误删）
+STRONG_PASSWORD = re.compile(
+    r'(?i)(?:密码|口令|pwd|passwd|password)(?:修改为|重置为|改为|设置为|是|为)?'
+    r'(?:\s*[:：=][ \t]*(\S+)|([A-Za-z0-9@#$%^&!~_\-.]{6,}))')
+STRONG_ACCOUNT_COLON = re.compile(
+    r'(?i)(?:vpn账号|vpn用户名|堡垒机账号|堡垒机用户名|堡垒机|账户|vpn)'
+    r'\d*\s*[:：=][ \t]*(\S+)')
 
 # 扫描目标：(表, 主键列, 内容列, 附加 WHERE)
 TARGETS = [
@@ -59,6 +86,23 @@ TARGETS = [
     ("knowledge", "id", "content_md", ""),
     ("chat_message", "id", "content_md", "WHERE role IN ('user', 'assistant')"),
 ]
+
+
+def mixed_alnum(value):
+    """值 token 是否字母与数字混合（误伤防线：纯数字/纯字母不脱）。"""
+    has_letter = any(ch.isalpha() for ch in value)
+    has_digit = any(ch.isdigit() for ch in value)
+    return has_letter and has_digit
+
+
+def is_pure_alpha(value):
+    """值 token 是否纯字母（账号类无分隔符的用户名形态，如 huangting）。"""
+    return all(ch.isalpha() for ch in value)
+
+
+def account_value_valid(value):
+    """无分隔符账户·账号/用户名/角色词值校验：字母+数字混合、或含 @、或纯字母 ≥6 位。"""
+    return mixed_alnum(value) or "@" in value or (len(value) >= 6 and is_pure_alpha(value))
 
 
 def redact_value_run(segment):
@@ -95,18 +139,14 @@ def redact_block_part(part):
     return "".join(out)
 
 
-def mixed_alnum(value):
-    """值 token 是否字母与数字混合（无分隔符凭据的误伤防线：纯数字/纯字母不脱）。"""
-    has_letter = any(ch.isalpha() for ch in value)
-    has_digit = any(ch.isdigit() for ch in value)
-    return has_letter and has_digit
-
-
-def apply_mixed_token(line, pattern):
-    """逐匹配应用：值 token 须字母+数字混合才替换（标签 group(1) 保留），否则原样跳过。"""
+def apply_mixed_token(line, pattern, account=False):
+    """逐匹配应用：值 token 须通过校验（混合 / 含 @ / 账户类纯字母 ≥6 位）才替换
+    （标签 group(1) 保留），否则原样跳过。"""
     out, last, replaced = [], 0, False
     for m in pattern.finditer(line):
-        if not mixed_alnum(m.group(2)):
+        value = m.group(2)
+        valid = (account_value_valid(value) if account else mixed_alnum(value))
+        if not valid:
             continue
         out.append(line[last:m.start()])
         out.append(m.group(1))
@@ -120,18 +160,73 @@ def apply_mixed_token(line, pattern):
 
 
 def apply_no_sep_credential(part):
-    """无分隔符形态（img_2 漏网）：账号/用户名紧跟 ≥3 位、密码类紧跟 ≥6 位
-    字母数字混合 token（如 账号md2 / 密码Aa123456）→ 标签保留、值脱敏。"""
-    r = apply_mixed_token(part, ACCOUNT_NOSEP)
+    """无分隔符形态：账户·账号/用户名/角色词 紧跟 ≥3 位、密码类（含 是/为/修改为 变体）
+    紧跟 ≥6 位 → 标签保留、值脱敏。"""
+    r = apply_mixed_token(part, ACCOUNT_NOSEP, account=True)
     return apply_mixed_token(r, PASSWORD_NOSEP)
 
 
+def mask_bare_tokens(part):
+    """块内裸凭据 token（无标签跟随的密码值，如 Aa123456）：≥8 位且字母数字混合才替换；
+    纯字母/纯数字（sso.turst、日期编号类）原样保留。"""
+    out, last, replaced = [], 0, False
+    for m in BARE_TOKEN.finditer(part):
+        if not mixed_alnum(m.group()):
+            continue
+        out.append(part[last:m.start()])
+        out.append(MASK)
+        last = m.end()
+        replaced = True
+    if not replaced:
+        return part
+    out.append(part[last:])
+    return "".join(out)
+
+
+def mask_slash_pairs(r):
+    """斜杠分隔用户/密码对（jinmanli/abc123456）：密码段须字母+数字混合才替换
+    （普通路径 a/b/c 不误伤——纯字母段不满足），整对替换 [已脱敏]。"""
+    out, last, replaced = [], 0, False
+    for m in SLASH_PAIR.finditer(r):
+        if not mixed_alnum(m.group(2)):
+            continue
+        out.append(r[last:m.start()])
+        out.append(MASK)
+        last = m.end()
+        replaced = True
+    if not replaced:
+        return r
+    out.append(r[last:])
+    return "".join(out)
+
+
+def apply_combo(line):
+    """「账号密码」组合标签（行内任意位置，最先执行）：空白可有可无、标签保留、
+    其后到行尾/竖线整段替换；值段为纯空白（纯提及无值，如「提供账号密码」）时不脱。"""
+    out, last, hit = [], 0, False
+    for m in ACCOUNT_PASSWORD_COMBO.finditer(line):
+        if not m.group(1).strip():
+            continue
+        out.append(line[last:m.start()])
+        out.append("账号密码 " + MASK)
+        last = m.end()
+        hit = True
+    if hit:
+        out.append(line[last:])
+        return "".join(out)
+    return line
+
+
 def redact_block_line(line):
-    """凭据块内单行：「账号密码」组合标签（行内任意位置，最先执行）→ URL/IP →
-    竖线切分逐段标签值脱敏 → 无分隔符形态。"""
-    # 「账号密码」组合标签最先执行且行内任意位置匹配（生产实测缺口：组合标签后还
-    # 跟着 堡垒机： 等其他标签时会漏触发）：标签保留、其后到行尾/竖线整段替换
-    r = ACCOUNT_PASSWORD_COMBO.sub("账号密码 " + MASK, line)
+    """凭据块内单行：①「账号密码」组合标签（最先执行）②斜杠对（不限 FTP 上下文）
+    ③ftp/sftp/smb 地址头（须 FTP 上下文）④URL/IP ⑤标签值段 ⑥无分隔符形态
+    ⑦裸凭据 token ⑧邮箱。"""
+    r = apply_combo(line)
+    # 斜杠对在凭据块内一律执行（堡垒机 md/Md@123456 简写形态实测：不再限于 FTP 上下文）；
+    # ftp/sftp/smb 地址头仍需 ftp/sftp/smb 上下文才脱
+    r = mask_slash_pairs(r)
+    if FTP_GATE.search(r):
+        r = FTP_URL.sub(lambda m: m.group(1) + MASK, r)
     r = URL_VALUE.sub(MASK, r)
     r = IP_VALUE.sub(MASK, r)
     parts = re.split(r'((?<=[|｜])|(?=[|｜]))', r)
@@ -140,8 +235,16 @@ def redact_block_line(line):
         if p in (TABLE_DELIMS[0], TABLE_DELIMS[1]):
             out.append(p)
         else:
-            out.append(apply_no_sep_credential(redact_block_part(p)))
-    return "".join(out)
+            out.append(mask_bare_tokens(apply_no_sep_credential(redact_block_part(p))))
+    # 块内邮箱形态（凭据块内的账号常为邮箱）保守整段替换；仅凭据块内生效
+    return EMAIL_VALUE.sub(MASK, "".join(out))
+
+
+def redact_ftp_line(line):
+    """非块行的 FTP 最小脱敏（ftp/sftp/smb/共享 行）：地址 authority 与斜杠对，
+    不启用标签值段（避免误伤）。"""
+    r = FTP_URL.sub(lambda m: m.group(1) + MASK, line)
+    return mask_slash_pairs(r)
 
 
 def redact(text):
@@ -157,8 +260,50 @@ def redact(text):
             continue
         if not in_block and BLOCK_GATE.search(line):
             in_block = True
-        out.append(redact_block_line(line) if in_block else line)
+        if in_block:
+            out.append(redact_block_line(line))
+        elif FTP_GATE.search(line):
+            # 非块行（行内只有 ftp/sftp/smb/共享 语义、无账密标签）：仅做 FTP 最小脱敏
+            out.append(redact_ftp_line(line))
+        else:
+            out.append(line)
     return "\n".join(out)
+
+
+def strong_hit(text):
+    """明确凭据值形态命中判定（与 delete_tainted_insights 删除判定一致；v6 规则 VI
+    同步——组合标签无空格、角色词无分隔/冒号值、密码是·为变体、斜杠对不限 FTP；
+    单独「账号/用户名/租户」提及不算；已脱敏占位不算命中；裸凭据 token 仅在
+    行含门卫词时才算，防 ISO9001 类误删）。"""
+    if not text:
+        return False
+    # ①密码/口令类 + 值（含 是/为/修改为 变体）
+    for m in STRONG_PASSWORD.finditer(text):
+        colon_value, glued = m.group(1), m.group(2)
+        if colon_value is not None:
+            if colon_value and "已脱敏" not in colon_value:
+                return True
+        elif glued and mixed_alnum(glued):
+            return True
+    # ②VPN/堡垒机/账户 + [:：=] 值（已脱敏占位除外）
+    for m in STRONG_ACCOUNT_COLON.finditer(text):
+        v = m.group(1)
+        if v and "已脱敏" not in v:
+            return True
+    # ③角色词/账户·账号/用户名 无分隔粘连（值：混合/@/纯字母 ≥6）
+    for m in ACCOUNT_NOSEP.finditer(text):
+        if account_value_valid(m.group(2)):
+            return True
+    # ④斜杠对（密码段混合，不限 FTP 上下文）
+    for m in SLASH_PAIR.finditer(text):
+        if mixed_alnum(m.group(2)):
+            return True
+    # ⑤裸凭据 token（≥8 位混合）——仅行含门卫词（凭据上下文）时才算
+    if BLOCK_GATE.search(text):
+        for m in BARE_TOKEN.finditer(text):
+            if mixed_alnum(m.group()):
+                return True
+    return False
 
 
 def main():
@@ -186,6 +331,11 @@ def main():
                     if content is None:
                         continue
                     total_scanned += 1
+                    # 判定收窄：仅「明确凭据值形态」命中的行纳入清洗与统计——
+                    # 单独「账号/用户名/租户」提及不算（普通描述提到账号太常见），
+                    # 统计口径与 delete_tainted_insights 的删除判定一致
+                    if not strong_hit(content):
+                        continue
                     fixed = redact(content)
                     if fixed == content:
                         continue
@@ -201,7 +351,7 @@ def main():
                 if backup_f:
                     backup_f.close()
             total_hits += hits
-            print("%-14s 扫描 %d 行，命中含凭据 %d 行" % (table, len(rows), hits))
+            print("%-14s 扫描 %d 行，命中明确凭据形态 %d 行" % (table, len(rows), hits))
 
         print("合计：扫描 %d 行，命中 %d 行" % (total_scanned, total_hits))
         if args.apply:

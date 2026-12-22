@@ -5,7 +5,7 @@
 
 ## 意图与背景
 
-同事在 `WorkOrderNeed/fetch-build-info.sh`（Windows 包装 `版本110.bat`）里实现了内网 Spring Boot 应用构建信息采集：并发探测指定 IP:端口 的 `/actuator/info`，提取应用名、分支、版本、提交、构建时间、提交时间、dirty。它回答的是"客户环境到底部署的是哪个分支/哪个 commit"，是预修复单（代码分支对比）的前置环节。
+同事在 `../../../WorkOrderNeed/三期工程/fetch-build-info.sh`（Windows 包装 `版本110.bat`）里实现了内网 Spring Boot 应用构建信息采集：并发探测指定 IP:端口 的 `/actuator/info`，提取应用名、分支、版本、提交、构建时间、提交时间、dirty。它回答的是"客户环境到底部署的是哪个分支/哪个 commit"，是预修复单（代码分支对比）的前置环节。
 
 现把该能力移植进 Odyssey 作为**即时查询页面**。不能直接跑脚本：生产为 Docker 容器，无 bash/curl/jq 依赖保证；故用 Java 原生实现。
 

@@ -16,8 +16,10 @@ import java.util.regex.Pattern;
  * 租户行多值粘连——行级门卫关键字与值不同行导致漏脱）：
  * - 逐行 walk，命中门卫（密码类/VPN/堡垒机/账号/用户名/租户任一）→ 进入凭据块模式；
  * - 块内连续非空行延续脱敏上下文（直到空行为止），块内脱：
- *   ①URL（https?://…，堡垒机地址暴露内网拓扑）②IP:端口 ③标签值段
- *   （账号[:：=]值/用户名[:：=]值/租户[:：=]值/密码类[:：=]值——值段保守整段替换，
+ *   ①URL（https?://…，堡垒机地址暴露内网拓扑）②IP:端口 ③邮箱（凭据块内账号常为邮箱）
+ *   ④标签值段——分隔符含 [:：=] 与**纯空白**（img.png 实测空格分隔键值对：
+ *   用户名 黄明强 密码 Gc&x>7Dq），标签含「密码修改为/重置为」变体与邮箱粘连
+ *   （账号lixil@mingdutech.com）无分隔符形态——值段保守整段替换，
  *   段首已是 [已脱敏] 则原样保留，幂等且不破坏既有 25 行脱敏结果）；
  * - 空行 = 块结束，块外行一律不动（普通 BUG 描述/飞书链接不受影响）。
  *
@@ -42,24 +44,49 @@ public final class SensitiveDataSanitizer {
     /** 块内 IP / IP:端口（生产环境地址，保守整段） */
     private static final Pattern IP_VALUE = Pattern.compile("\\b\\d{1,3}(?:\\.\\d{1,3}){3}(?::\\d+)?");
 
+    /** 块内邮箱形态（凭据块内的账号常为邮箱，如 pwmy@mingdutech.com，保守整段） */
+    private static final Pattern EMAIL_VALUE = Pattern.compile(
+            "[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}");
+
+    /** FTP/共享上下文门卫（行级）：ftp/sftp/smb/共享 路径语义（金墁丽 FTP 对接实测） */
+    private static final Pattern FTP_GATE = Pattern.compile("(?i)ftp|sftp|smb|共享");
+
+    /**
+     * ftp/sftp/smb 地址头：scheme 保留、authority（host 或 user:pass@host）脱敏——
+     * 标准内嵌形态 ftp://user:pass@host 的账密随 authority 一并脱敏，路径保留。
+     */
+    private static final Pattern FTP_URL = Pattern.compile(
+            "(?i)((?:ftp|sftp|smb)://)[^/\\s|｜]*");
+
+    /** 斜杠分隔的用户/密码对（FTP 语料实测 jinmanli/abc123456；密码须字母+数字混合，后置过滤） */
+    private static final Pattern SLASH_PAIR = Pattern.compile(
+            "([A-Za-z0-9.\\-]{2,})/([A-Za-z0-9.\\-!@#$%^&]{3,})");
+
     /**
      * 块内标签 + 分隔符：账户·账号/用户名/租户（可带 VPN/堡垒机 前缀与编号，如 VPN账号2）与
-     * 密码类词（pwd/passwd/password/口令/密码），后接 [:：=] 分隔符与空白。
+     * 密码类词（pwd/passwd/password/口令/密码，含「密码修改为/重置为/改为/设置为」变体），
+     * 分隔符为 [:：=] 或**纯空白**（img.png 实测：空格分隔键值对——用户名 黄明强 密码 Gc&x>7Dq）。
      * 值段在标签之间/标签到行尾（不含表格竖线）。
-     * 空白类含全角空格/不间断空格（Java \s 不覆盖 U+3000/U+00A0，生产快照实测教训）。
+     * 注意：纯空白分隔仅在凭据块内生效（保守口径：块内「密码 重置流程见文档」类句子
+     * 的后半段会被一并脱敏，宁多脱不漏脱）。
      */
     private static final Pattern BLOCK_LABEL = Pattern.compile(
-            "(?i)(?:(?:VPN|堡垒机)?(?:账户|账号|用户名|租户)|(?:密码|口令|pwd|passwd|password))"
-                    + "\\d*\\s*[:：=][ \\t\\u3000\\u00A0]*");
+            "(?i)(?:(?:VPN|堡垒机)?(?:账户|账号|用户名|租户)"
+                    // 角色词（普洛语料实测：学员huangting Aa123456 管理员 lixiaoxiao Aa222222）
+                    //——仅在凭据块内生效（宁多脱不漏脱）
+                    + "|(?:学员|管理员|讲师|教师|操作员|经销商|联系人|负责人)"
+                    + "|(?:密码(?:修改为|重置为|改为|设置为|是|为)?|口令|pwd|passwd|password))"
+                    + "\\d*(?:\\s*[:：=]|[ \\t\\u3000\\u00A0]+)[ \\t\\u3000\\u00A0]*");
 
     /** 表格竖线分隔符（保留切分用） */
     private static final String TABLE_DELIMS = "|｜";
 
     /**
-     * 无分隔符凭据值字符集（字母数字与常见密码符号；不含中文——「密码本/账号体系」等
+     * 无分隔符凭据值字符集（字母数字、常见密码符号与 @/.——邮箱粘连形态
+     * 账号lixil@mingdutech.com 也覆盖；不含中文——「密码本/账号体系」等
      * 中文词组合天然不匹配，不会误伤）
      */
-    private static final String NOSEP_CHARS = "[A-Za-z0-9@#$%^&!~_\\-]";
+    private static final String NOSEP_CHARS = "[A-Za-z0-9@#$%^&!~_\\-.]";
 
     /**
      * 「账号密码」组合标签（密码本身含空格的场景）：标签后到行尾/竖线整段替换。
@@ -67,16 +94,24 @@ public final class SensitiveDataSanitizer {
      * Java \s（ASCII 空白）不匹配导致整条规则漏触发。
      */
     private static final Pattern ACCOUNT_PASSWORD_COMBO =
-            Pattern.compile("账号密码[\\s\\u3000\\u00A0]+([^|｜]*)");
+            Pattern.compile("账号密码[\\s\\u3000\\u00A0]*([^|｜]*)");
 
-    /** 无分隔符密码：密码/口令/pwd/passwd/password 紧跟 ≥6 位 token（须字母+数字混合，后置过滤） */
+    /** 无分隔符密码：密码/口令/pwd/passwd/password 紧跟 ≥6 位 token（须字母+数字混合，后置过滤；
+     *  含「密码是/密码为」变体——评论实测：密码是Md123123!，「是」字隔断原规则漏触发） */
     private static final Pattern PASSWORD_NOSEP = Pattern.compile(
-            "((?:密码|口令|pwd|passwd|password))(" + NOSEP_CHARS + "{6,})",
+            "((?:密码(?:修改为|重置为|改为|设置为|是|为)?|口令|pwd|passwd|password))(" + NOSEP_CHARS + "{6,})",
             Pattern.CASE_INSENSITIVE);
 
-    /** 无分隔符账号：账户·账号/用户名 紧跟 ≥3 位字母数字混合 token（如 账户md2；后置过滤） */
+    /** 无分隔符账号：账户·账号/用户名/角色词 紧跟 ≥3 位 token（如 账户md2、学员huangting） */
     private static final Pattern ACCOUNT_NOSEP = Pattern.compile(
-            "((?:账户|账号|用户名))(" + NOSEP_CHARS + "{3,})");
+            "((?:学员|管理员|讲师|教师|操作员|经销商|联系人|负责人|账户|账号|用户名))(" + NOSEP_CHARS + "{3,})");
+
+    /** 块内裸凭据 token（普洛语料实测：学员huangting Aa123456——密码值无标签跟随）：
+     *  ≥8 位凭据字符集 token 须字母数字混合才替换；纯字母/纯数字跳过（sso.turst、ISO9001、
+     *  版本串类不误伤；IP/URL/邮箱已在先前步骤处理）。仅在凭据块内生效。 */
+    private static final Pattern BARE_TOKEN = Pattern.compile(
+            "(?<![A-Za-z0-9@#$%^&!~_\\-.])[" + "A-Za-z0-9@#$%^&!~_\\-." + "]{8,}"
+                    + "(?![A-Za-z0-9@#$%^&!~_\\-.])");
 
     private SensitiveDataSanitizer() {
     }
@@ -112,6 +147,14 @@ public final class SensitiveDataSanitizer {
                     log.info("敏感信息脱敏：凭据块内值/地址已替换为 {}（标签保留）", MASK);
                 }
                 out.append(redacted);
+            } else if (FTP_GATE.matcher(line).find()) {
+                // 非块行（行内只有 ftp/sftp/smb/共享 语义、无账密标签）：仅做 FTP 最小脱敏
+                //（地址 authority 与斜杠对），不启用块级标签值段（避免误伤）
+                String redacted = redactFtpLine(line);
+                if (!redacted.equals(line)) {
+                    log.info("敏感信息脱敏：FTP 地址/斜杠账密已替换为 {}", MASK);
+                }
+                out.append(redacted);
             } else {
                 out.append(line);
             }
@@ -119,12 +162,41 @@ public final class SensitiveDataSanitizer {
         return out.toString();
     }
 
-    /** 凭据块内单行：①「账号密码」组合标签（行内任意位置，最先执行）②URL/IP ③标签值段 ④无分隔符形态 */
+    /** 非块行的 FTP 最小脱敏（ftp/sftp/smb/共享 行）：地址 authority 与斜杠对，不启用标签值段 */
+    private static String redactFtpLine(String line) {
+        String r = FTP_URL.matcher(line).replaceAll("$1[已脱敏]");
+        return maskSlashPairs(r);
+    }
+
+    /** 凭据块内单行：①「账号密码」组合标签（行内任意位置，最先执行）②FTP 地址/斜杠对 ③URL/IP ④标签值段 ⑤无分隔符形态 ⑥裸凭据 token */
     private static String redactBlockLine(String line) {
         // 「账号密码」组合标签最先执行且行内任意位置匹配（生产实测缺口：组合标签后
         // 还跟着 堡垒机： 等其他标签时，若排在 URL/IP/标签值段之后会被前面步骤的
-        // 已脱敏段影响而漏触发）：标签保留、其后到行尾/竖线整段替换（宁多脱不漏脱）
-        String r = ACCOUNT_PASSWORD_COMBO.matcher(line).replaceAll("账号密码 " + MASK);
+        // 已脱敏段影响而漏触发）：标签保留、其后到行尾/竖线整段替换（宁多脱不漏脱）。
+        // 组合标签与值之间空白可有可无（普洛实测：账号密码PLKY-DEV abc123456），
+        // 但值段为空白（纯提及无值）时不脱。
+        String r = line;
+        Matcher cm = ACCOUNT_PASSWORD_COMBO.matcher(line);
+        StringBuilder cb = new StringBuilder(line.length());
+        int clast = 0;
+        boolean comboHit = false;
+        while (cm.find()) {
+            if (cm.group(1).trim().isEmpty()) {
+                continue; // 组合提及无值（如「提供账号密码」）：不脱
+            }
+            cb.append(line, clast, cm.start()).append("账号密码 ").append(MASK);
+            clast = cm.end();
+            comboHit = true;
+        }
+        if (comboHit) {
+            r = cb.append(line.substring(clast)).toString();
+        }
+        // 斜杠对在凭据块内一律执行（堡垒机 md/Md@123456 简写形态实测：不再限于 FTP 上下文）；
+        // FTP 地址头（scheme://authority）仍需 ftp/sftp/smb 上下文才脱
+        r = maskSlashPairs(r);
+        if (FTP_GATE.matcher(r).find()) {
+            r = FTP_URL.matcher(r).replaceAll("$1[已脱敏]");
+        }
         r = URL_VALUE.matcher(r).replaceAll(MASK);
         r = IP_VALUE.matcher(r).replaceAll(MASK);
         // 按表格竖线切分（保留分隔符），段内不含竖线，值替换不破坏表格结构
@@ -134,10 +206,12 @@ public final class SensitiveDataSanitizer {
             if (part.length() == 1 && TABLE_DELIMS.indexOf(part.charAt(0)) >= 0) {
                 out.append(part);
             } else {
-                out.append(applyNoSepCredential(redactBlockPart(part)));
+                out.append(maskBareTokens(applyNoSepCredential(redactBlockPart(part))));
             }
         }
-        return out.toString();
+        // 块内邮箱形态（凭据块内的账号常为邮箱，如 pwmy@mingdutech.com）保守整段替换；
+        // 仅凭据块内生效，正常行的邮箱不受影响
+        return EMAIL_VALUE.matcher(out.toString()).replaceAll(MASK);
     }
 
     /**
@@ -190,24 +264,30 @@ public final class SensitiveDataSanitizer {
 
     /**
      * 无分隔符形态（IT 侧新截图 img_2 漏网）：①「密码/口令/pwd/passwd/password」紧跟
-     * ≥6 位 token（如 密码Aa123456）②「账号/用户名」紧跟 ≥3 位 token（如 账号md2）——
-     * 值须为字母+数字混合（后置过滤，纯数字/纯字母不脱）；中文词组合（密码本/账号体系等）
-     * 因中文字符不在值字符集内天然不匹配，不误伤。标签保留、值替换 [已脱敏]，幂等。
+     * ≥6 位 token（如 密码Aa123456，含 密码修改为/密码是 变体）②「账户/账号/用户名/角色词」
+     * 紧跟 ≥3 位 token（如 账户md2、学员huangting，含邮箱粘连 账号lixil@mingdutech.com）
+     * ——值须为字母+数字混合、含 @、或账号类纯字母 ≥6 位（用户名形态，huangting）；
+     * 中文词组合（密码本/账号体系等）因中文字符不在值字符集内天然不匹配，不误伤。
+     * 标签保留、值替换 [已脱敏]，幂等。
      */
     private static String applyNoSepCredential(String part) {
-        String r = applyMixedToken(part, ACCOUNT_NOSEP);
-        return applyMixedToken(r, PASSWORD_NOSEP);
+        String r = applyMixedToken(part, ACCOUNT_NOSEP, true);
+        return applyMixedToken(r, PASSWORD_NOSEP, false);
     }
 
-    /** 逐匹配应用：值 token 须字母+数字混合才替换（标签 group(1) 保留），否则原样跳过 */
-    private static String applyMixedToken(String line, Pattern pattern) {
+    /** 逐匹配应用：值 token 须通过校验才替换（标签 group(1) 保留），否则原样跳过 */
+    private static String applyMixedToken(String line, Pattern pattern, boolean allowAt) {
         Matcher m = pattern.matcher(line);
         StringBuilder out = new StringBuilder(line.length());
         int last = 0;
         boolean replaced = false;
         while (m.find()) {
-            if (!mixedAlnum(m.group(2))) {
-                continue; // 该 token 不满足混合要求：原样保留，继续找下一处
+            String value = m.group(2);
+            boolean ok = mixedAlnum(value)
+                    || (allowAt && value.contains("@"))
+                    || (allowAt && value.length() >= 6 && isPureAlpha(value));
+            if (!ok) {
+                continue; // 该 token 不满足校验：原样保留，继续找下一处
             }
             out.append(line, last, m.start()).append(m.group(1)).append(MASK);
             last = m.end();
@@ -217,6 +297,37 @@ public final class SensitiveDataSanitizer {
             return line;
         }
         out.append(line.substring(last));
+        return out.toString();
+    }
+
+    /** 值 token 是否纯字母（账号类无分隔符的用户名形态，如 huangting） */
+    private static boolean isPureAlpha(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (!Character.isLetter(value.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 块内裸凭据 token（无标签跟随的密码值，如 Aa123456）：≥8 位且字母数字混合才替换 */
+    private static String maskBareTokens(String part) {
+        Matcher m = BARE_TOKEN.matcher(part);
+        StringBuilder out = new StringBuilder(part.length());
+        int last = 0;
+        boolean replaced = false;
+        while (m.find()) {
+            if (!mixedAlnum(m.group())) {
+                continue; // 纯字母/纯数字（sso.turst、ISO9001、日期编号类）：原样保留
+            }
+            out.append(part, last, m.start()).append(MASK);
+            last = m.end();
+            replaced = true;
+        }
+        if (!replaced) {
+            return part;
+        }
+        out.append(part.substring(last));
         return out.toString();
     }
 
@@ -233,5 +344,29 @@ public final class SensitiveDataSanitizer {
             }
         }
         return letter && digit;
+    }
+
+    /**
+     * FTP/共享上下文行内的斜杠分隔用户/密码对（jinmanli/abc123456）：密码段须
+     * 字母+数字混合才替换（路径样式 a/b/c 不误伤——纯字母段不满足），整对替换 [已脱敏]。
+     */
+    private static String maskSlashPairs(String r) {
+        Matcher m = SLASH_PAIR.matcher(r);
+        StringBuilder out = new StringBuilder(r.length());
+        int last = 0;
+        boolean replaced = false;
+        while (m.find()) {
+            if (!mixedAlnum(m.group(2))) {
+                continue; // 密码段非字母数字混合：原样保留（普通路径），继续找下一处
+            }
+            out.append(r, last, m.start()).append(MASK);
+            last = m.end();
+            replaced = true;
+        }
+        if (!replaced) {
+            return r;
+        }
+        out.append(r.substring(last));
+        return out.toString();
     }
 }

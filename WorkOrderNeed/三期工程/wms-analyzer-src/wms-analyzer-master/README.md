@@ -50,7 +50,7 @@
 ### 2. 启动
 
 - Windows：双击 `start.bat`
-- Linux / macOS：`./start.sh`（文件没有执行权限时用 `bash start.sh`）
+- Linux / macOS：`start.sh`（文件没有执行权限时用 `bash start.sh`）
 
 ```bash
 ./start.sh
@@ -217,7 +217,7 @@ data/workspaces/wms-prod_9f3c1a02/    ← 明天谁来都是同一个目录，�
    - 路径里带 `..` 一律 400；**原始路径和解码一次后的路径都会检查**，`%2e%2e`、`%64ownload` 这类编码绕过同样会被拦下
    - 之所以用过滤器而不是 `HandlerInterceptor`：拦截器只在"已经匹配到处理器"之后才执行，`PUT /api/xxx` 这类压根没有对应方法的请求会绕过它
 3. **AI 工具层**（`ToolService`）：暴露给模型的 8 个工具全是读语义，没有任何写文件、执行命令、打包的能力。
-   所有路径参数都要做规范化 + 前缀校验，`../`、绝对路径、盘符、UNC 路径全部拒绝。
+   所有路径参数都要做规范化 + 前缀校验，`..`、绝对路径、盘符、UNC 路径全部拒绝。
    文件名像密钥/凭据的文件（`.env`、`*.pem`、`*.key`、`*.p12`、`*.jks`、`id_rsa*`、`credentials*`、`service-account*` 等）
    一律**不读取、不检索、不列出**，防止借"分析代码"的名义把仓库里的私钥带出来。
 
@@ -234,7 +234,7 @@ data/workspaces/wms-prod_9f3c1a02/    ← 明天谁来都是同一个目录，�
 >
 > **`ask_user_question` 为什么不算破例**：它的参数只有问题与选项，没有路径、没有命令、没有 URL，
 > 既读不了文件也执行不了东西 —— 能力面为零，只是"向人问一句"。回答方也不是内核自带的，
-> 而是本服务交付的一个桥插件（`dsh/wms-ask-bridge/`），它把问题转回本服务的回环端点、
+> 而是本服务交付的一个桥插件（`dsh/wms-ask-bridge`），它把问题转回本服务的回环端点、
 > 由人在页面上作答。取舍与依据见 `docs/adr/0007-ask-user-over-acp.md`。
 >
 > 顺带说明为什么这层补丁里有两条是"必须关、不是可选"：`tool-fs-search` 是直接拿打包好的 ripgrep
@@ -303,7 +303,7 @@ data/workspaces/wms-prod_9f3c1a02/    ← 明天谁来都是同一个目录，�
    - **压缩包可以直接传**（不用自己先解压）：`zip` / `7z` / `tar` / `tar.gz`（`.tgz` / `.taz`）/ `gz` /
      `bz2`（`.tbz` / `.tbz2`）/ `xz`（`.txz`）。服务端**当场解包**，把里面像日志的文本逐条落成附件 ——
      **一个包可能变成好几条附件，包本身不落库**：进模型上下文、被审计下载的都是解出来的那份日志原文。
-     解包的规矩（都在 `AttachmentService.extract` 里，别放宽）：条目名**只取最后一段**（`../` 这类
+     解包的规矩（都在 `AttachmentService.extract` 里，别放宽）：条目名**只取最后一段**（`..` 这类
      zip slip 路径在落盘前就被丢掉）；跳过目录、`__MACOSX`/`.DS_Store`/`Thumbs.db`、二进制文件与
      非日志扩展名；**一个包最多 20 个文件、单个 100MB、读出来的总量 200MB、最多看 2000 个条目**
      （防压缩炸弹：每一份"读出来的字节"都计数，跳过的条目也不例外）；zip / 7z 按目录随机读、
@@ -379,15 +379,15 @@ data/workspaces/wms-prod_9f3c1a02/    ← 明天谁来都是同一个目录，�
    - **「提问统计」是另一个管理员页签**：每个项目、每个人分别问了多少次、成功率、平均耗时、按天趋势，
      数据来自每次提问落下的结构化记录 `t_ask_record`（`GET /api/admin/stats/asks`），
      这张表上线之前的历史可以用页面上的「从审计日志导入」从 `data/audit/` 补齐（幂等，重复点不会翻倍）。
-      报表里的**解决率** ＝ 已解决 ÷（已解决 + 未解决），按每条提问上的人工标注算（回答下面那排
-      「已解决 / 未解决 / 不算问题」，只有提问人自己能改）：没人标过的按默认值算（这次提问有结论算已解决），
-      标成「不算问题」的不进分母。**没拿到结论（失败 / 空中止）的提问也不进** —— 既不算未解决、也不进分母：
-      跑挂了不等于问题没解决，拿它凑未解决会把解决率压低；那部分提问在「成功 / 失败」那一栏里
-      （见 [`docs/adr/0013-failed-ask-out-of-resolution-rate.md`](docs/adr/0013-failed-ask-out-of-resolution-rate.md)）。
-      报表顶部的卡片分两排：上面是提问数 / 人数 / 项目数 /
-      成功失败 / 平均耗时 / 平均工具调用，下面一排就是「解决」那一组 —— 已解决 / 未解决 / 不算问题 各一张卡
-      （各一个数）加「解决率」（所以四张卡的和**不等于**提问总数，差值就是失败的那些）；
-      「按项目」「按人」两张表里也各有一列「解决情况」，依次给出这三个数
+     报表里的**解决率** ＝ 已解决 ÷（已解决 + 未解决），按每条提问上的人工标注算（回答下面那排
+     「已解决 / 未解决 / 不算问题」，只有提问人自己能改）：没人标过的按默认值算（这次提问有结论算已解决），
+     标成「不算问题」的不进分母。**没拿到结论（失败 / 空中止）的提问也不进** —— 既不算未解决、也不进分母：
+     跑挂了不等于问题没解决，拿它凑未解决会把解决率压低；那部分提问在「成功 / 失败」那一栏里
+     （见 [`docs/adr/0013-failed-ask-out-of-resolution-rate.md`](docs/adr/0013-failed-ask-out-of-resolution-rate.md)）。
+     报表顶部的卡片分两排：上面是提问数 / 人数 / 项目数 /
+     成功失败 / 平均耗时 / 平均工具调用，下面一排就是「解决」那一组 —— 已解决 / 未解决 / 不算问题 各一张卡
+     （各一个数）加「解决率」（所以四张卡的和**不等于**提问总数，差值就是失败的那些）；
+     「按项目」「按人」两张表里也各有一列「解决情况」，依次给出这三个数
    - 目的：**让任何"借提问套代码"的行为既变慢、又留痕、还可问责**。文件只由服务端写入，普通账号无读取途径
 
 > 说清楚边界：这套东西**不能物理阻止**一个有合法访问权的人慢慢抄代码 ——
@@ -600,7 +600,7 @@ token 预算取自 `ThinkingLevel.getBudgetTokens()`：补丁里给每条路由�
 
 ## 八、关键配置项
 
-`src/main/resources/application.yml`，绝大多数改完重启即可生效：
+`../../../../src/main/resources/application.yml`，绝大多数改完重启即可生效：
 
 ```yaml
 server:
@@ -696,12 +696,12 @@ app:
 
 **部署到服务器有三种方式，任选**：
 
-1. **源码直跑**（和开发一样）：把整个目录拷到服务器，装好 JDK 8+ 和 Maven，跑 `./start.sh`。
+1. **源码直跑**（和开发一样）：把整个目录拷到服务器，装好 JDK 8+ 和 Maven，跑 `start.sh`。
 2. **jar 方式**（服务器上装好 Node 时用这个，不需要装 Maven）：
    ```bash
    mvn -DskipTests package
    ```
-   打包后 `target/` 里会得到可直接运行的整套文件：
+   打包后 `../../../../target` 里会得到可直接运行的整套文件：
 
    ```
    target/
@@ -714,14 +714,14 @@ app:
      fix-ask-record-width.bat/.ps1 老库修列宽的一键脚本：老部署升级后写长提问报 Value too long 时双击它（见常见问题）
    ```
 
-   把这几样拷到服务器同一个目录（`certs/`、`dsh/` 都要**整个目录**一起拷；`dsh/` 里不只有那个补丁文件，
+   把这几样拷到服务器同一个目录（`certs`、`dsh/` 都要**整个目录**一起拷；`dsh/` 里不只有那个补丁文件，
    还有回答方插件目录），双击 `start-jar.bat` 或 `./start-jar.sh` 即可。
    脚本会 `cd` 到自己所在目录再启动，所以 `data/`（H2 库、代码镜像、项目共享空间）就落在脚本旁边，跟着目录一起搬走。
 
-   > **漏拷 `dsh/` 的症状（两种，都只影响提问、不影响服务本身）**：
+   > **漏拷 `dsh` 的症状（两种，都只影响提问、不影响服务本身）**：
    > 整个目录没拷，第一次提问报「只读覆盖层不存在：…\dsh\dsh-readonly.patch.yml（app.dsh.overlay）」——
    > 这不是配置写错了，是只读硬约束在拦你：那一层负责关掉内核里所有会写、会执行、会上网的工具，
-   > 平台宁可拒绝分析也不肯少这一层。只往 `dsh/` 里补了那个补丁文件、没补 `dsh/wms-ask-bridge/`，
+   > 平台宁可拒绝分析也不肯少这一层。只往 `dsh` 里补了那个补丁文件、没补 `dsh/wms-ask-bridge/`，
    > 则看包的新旧：回答方插件在 jar 里另有一份兜底副本（覆盖层旁边那份优先），**按本文重新打的包不会出事**；
    > 老包、或只换了 jar 没重打的包，会报「内核侧回答方插件找不到：…\dsh\wms-ask-bridge」。
    >
@@ -729,7 +729,7 @@ app:
    > 换个包就发作。补完直接重试提问，不用重启服务。只读覆盖层**只在磁盘上**（它没进 jar，也不该进），
    > `dsh/dsh-readonly.patch.yml` 永远必须有。
 
-   > 启动脚本、一键修复脚本和证书由 Maven 在 `prepare-package` 阶段从 `scripts/`、`certs/` 复制到 `target/`，**要改请改源目录下的文件**。
+   > 启动脚本、一键修复脚本和证书由 Maven 在 `prepare-package` 阶段从 `../../../../scripts`、`certs/` 复制到 `target/`，**要改请改源目录下的文件**。
    > 需要调 JVM 内存时，先设环境变量再启动：Windows `set JAVA_OPTS=-Xmx2g`，Linux `export JAVA_OPTS=-Xmx2g`。
    > `application.yml` 已经打进 jar 里；要覆盖配置就用命令行参数，例如 `start-jar.bat --server.port=9090`。
 
@@ -746,7 +746,7 @@ app:
    mvn -Pportable -DskipTests package
    ```
 
-   打出来的 `target/` 多一层 `harness/`：
+   打出来的 `../../../../target` 多一层 `harness/`：
 
    ```
    target/
@@ -767,7 +767,7 @@ app:
    **不必预先安装 Node**。启动时脚本会把用的是哪种内核打在屏幕上
    （`kernel: portable node + dsh`），没带内核时也会明说，不会等到第一次提问才发现。
 
-   > **`dsh/` 也要一起拷**：便携交付同样按 `./dsh/dsh-readonly.patch.yml` 找只读覆盖层（在 `harness/` 之外），
+   > **`dsh` 也要一起拷**：便携交付同样按 `dsh/dsh-readonly.patch.yml` 找只读覆盖层（在 `harness/` 之外），
    > 漏了它服务能起、能登录、能拉代码，但第一次提问报「只读覆盖层不存在」。
    > 这个目录里还有回答方插件 `dsh/wms-ask-bridge/`，**整个目录一起拷**（只补补丁文件是靠 jar 里那份
    > 兜底副本兜着，见上面第 2 种交付方式的症状说明）。
@@ -866,7 +866,7 @@ keytool -list -keystore "$JAVA_HOME/lib/security/cacerts" -storepass changeit | 
 >   那是主机名校验失败，加信任也救不了 —— 请改用证书上的域名访问。
 
 **可选：不想每台机器都手工导入？** 把 `app.security.trust-extra-ca` 设为 `true`，程序启动时会自动把
-`app.security.extra-ca-dir`（默认 `./certs`）里的 `.crt/.cer/.pem` 追加进信任链。该机制只做加法
+`app.security.extra-ca-dir`（默认 `certs`）里的 `.crt/.cer/.pem` 追加进信任链。该机制只做加法
 （不替换 JDK 默认信任库、不关闭校验），只认该目录里的显式文件，启动日志会打印实际信任了哪些文件。
 
 根治办法是让运维给 GitLab 换一张有效期正常的证书（最好由内网 CA 签发），换完把旧别名删掉：
@@ -994,7 +994,7 @@ URL 不对。检查是不是把 `.../v1/chat/completions` 填成了 `.../v1`（�
 老库上 `t_ask_record` 的 `question` / `answer_snapshot` 两列还是建库时那么窄 —— `ddl-auto: update`
 只加列，**不会把已有库上那一列改宽**（见 [`docs/adr/0012-ask-transcript-snapshot.md`](docs/adr/0012-ask-transcript-snapshot.md)），
 于是长提问 / 长回答会写失败（那一次提问的失败记录本身也可能写不进会话）。
-停掉服务，把 `target/`（或 `scripts/`）里的 `fix-ask-record-width.bat` 与 `fix-ask-record-width.ps1`
+停掉服务，把 `../../../../target`（或 `scripts/`）里的 `fix-ask-record-width.bat` 与 `fix-ask-record-width.ps1`
 拷到服务目录（同一个目录里要有 `wms-analyzer.jar`），**双击 `.bat`**：它会自己备份 `data/db/` 里的库文件、
 把两列改成 20000 / 2000000、再回读确认。起服务后进「提问统计」点一次「从审计日志导入」，
 之前写失败的那几次就补回来了。

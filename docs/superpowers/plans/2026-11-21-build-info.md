@@ -49,7 +49,7 @@
   - `parseInfo_commitId为字符串时直接取` — `"git.commit.id":"abc123"` → 第 4 列为 `abc123`
   - `parseInfo_无构建信息返回null` — `{"status":"UP"}` → null
   - `parseInfo_缺失字段降级为-` — 仅 `{"git":{"branch":"dev"}}` → `[ "-", "dev", "-", "-", "-", "-", "-" ]`（不出现 "null" 字样）
-  - 样例 JSON 参考 `WorkOrderNeed/fetch-build-info.sh` 第 96-105 行 jq 提取式
+  - 样例 JSON 参考 `../../../WorkOrderNeed/三期工程/fetch-build-info.sh` 第 96-105 行 jq 提取式
 - [ ] **Step 2: 提示用户手动运行**：`mvn -Dtest=BuildInfoServiceTest test`，期望 FAIL（类不存在）
 - [ ] **Step 3: 实现** `BuildInfoService` 中的 `expandPorts` 与 `parseInfo`（及私有 `formatEpoch`）；类上加中文 javadoc 说明来源脚本与用途
 - [ ] **Step 4: 提示用户手动运行** 同上命令，期望 PASS

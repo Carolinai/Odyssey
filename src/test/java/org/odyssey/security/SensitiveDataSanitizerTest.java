@@ -203,6 +203,67 @@ class SensitiveDataSanitizerTest {
                 "中文词组合（密码本/密码锁/账号体系/账号权限等）不应误伤");
     }
 
+    /** IT 侧 img.png 真实形态端到端：空格键值对/邮箱粘连/修改为变体/URL+账号粘连/冒号形态 */
+    @Test
+    void img真实形态端到端() {
+        String in = "sso.turst https://atrust.henlius.com 用户名 黄明强 密码 Gc&x>7Dq\n"
+                + "账号lixil@mingdutech.com, 密码: abc123456\n"
+                + "账号YD2 密码sabc123456\n"
+                + "密码修改为Ymf@1234567\n"
+                + "提供vpn和系统访问地址,租户,账号,密码信息\n"
+                + "堡垒机: https://10.32.128.214/sitefm/Login pwmy@mingdutech.com 密码 Aa@123456\n"
+                + "账号:hui.liu 密码:123456";
+        String[] lines = SensitiveDataSanitizer.redact(in).split("\n", -1);
+        assertEquals(7, lines.length, "换行结构保留");
+        // 行1：空格分隔键值对（用户名/密码 + 空格 + 值）→ 值段整段脱敏
+        assertFalse(lines[0].contains("黄明强"), "空格分隔的 用户名 值应脱敏");
+        assertFalse(lines[0].contains("Gc&x>7Dq"), "空格分隔的 密码 值应脱敏");
+        assertTrue(lines[0].contains("sso.turst"), "行首系统名保留");
+        // 行2：邮箱粘连（账号lixil@mingdutech.com）+ 冒号密码
+        assertFalse(lines[1].contains("lixil@mingdutech.com"), "邮箱粘连账号应脱敏");
+        assertFalse(lines[1].contains("abc123456"), "冒号密码应脱敏");
+        // 行3：无分隔符粘连（账号YD2 密码sabc123456）
+        assertFalse(lines[2].contains("YD2"), "无分隔符账号应脱敏");
+        assertFalse(lines[2].contains("sabc123456"), "无分隔符密码应脱敏");
+        // 行4：「密码修改为」前缀 + 值
+        assertFalse(lines[3].contains("Ymf@1234567"), "「密码修改为」的值应脱敏");
+        assertTrue(lines[3].contains("密码修改为[已脱敏]"), "修改为 变体标签保留");
+        // 行5：组合提及（无值）不脱
+        assertEquals("提供vpn和系统访问地址,租户,账号,密码信息", lines[4], "组合提及（无值）不脱");
+        // 行6：URL 脱敏（地址不留）+ 邮箱账号脱敏 + 空格密码脱敏
+        assertFalse(lines[5].contains("10.32.128.214"), "内网地址应脱敏");
+        assertFalse(lines[5].contains("pwmy@mingdutech.com"), "堡垒机邮箱账号应脱敏");
+        assertFalse(lines[5].contains("Aa@123456"), "空格分隔密码应脱敏");
+        // 行7：冒号形态（部署规则本应抓到的形态）
+        assertEquals("账号:[已脱敏] 密码:[已脱敏]", lines[6], "冒号形态标签保留值脱敏");
+        // 幂等
+        assertEquals(SensitiveDataSanitizer.redact(in), SensitiveDataSanitizer.redact(
+                SensitiveDataSanitizer.redact(in)), "整篇再跑幂等");
+    }
+
+    /** 金墁丽 FTP 对接工单真实形态：ftp 地址/斜杠分隔账密/标准 user:pass@host */
+    @Test
+    void ftp地址与斜杠对脱敏_普通路径不误伤() {
+        String in = "陈新辉：ftp://192.168.10.9/ jinmanli/abc123456 上传对账文件\n"
+                + "标准形态 ftp://jinmanli:abc123456@10.32.128.214/upload\n"
+                + "普通路径 a/b/c 不脱敏";
+        String[] lines = SensitiveDataSanitizer.redact(in).split("\n", -1);
+        assertEquals(3, lines.length, "换行结构保留");
+        // 行1：ftp 地址 authority 脱敏（scheme 保留）+ 斜杠分隔账密整对脱敏
+        assertTrue(lines[0].startsWith("陈新辉：ftp://[已脱敏]/"), "ftp scheme 保留、authority 脱敏");
+        assertFalse(lines[0].contains("jinmanli"), "斜杠分隔的用户应脱敏");
+        assertFalse(lines[0].contains("abc123456"), "斜杠分隔的密码应脱敏");
+        // 行2：标准 user:pass@host 内嵌形态——authority 整段脱敏
+        assertFalse(lines[1].contains("jinmanli"), "标准内嵌用户应脱敏");
+        assertFalse(lines[1].contains("abc123456"), "标准内嵌密码应脱敏");
+        assertTrue(lines[1].contains("ftp://[已脱敏]/upload"), "scheme 与路径保留，实际：" + lines[1]);
+        // 行3：普通路径（无凭据语义）不误伤
+        assertEquals("普通路径 a/b/c 不脱敏", lines[2], "普通路径不误伤");
+        // 幂等
+        assertEquals(SensitiveDataSanitizer.redact(in), SensitiveDataSanitizer.redact(
+                SensitiveDataSanitizer.redact(in)), "整篇再跑幂等");
+    }
+
     /**
      * 生产快照实测行（12-21 11:12 提炼，规则 IV 部署后仍漏的缺口 2）：
      * 「账号密码」与值之间是**全角空格**（U+3000）——Java \s 不覆盖全角空格，
@@ -266,5 +327,44 @@ class SensitiveDataSanitizerTest {
         assertEquals("", out[1], "空行保留");
         assertTrue(out[2].contains("https://docs.example.com/x"), "块结束后的正常行链接不受影响");
         assertEquals("", out[3], "尾部换行保留");
+    }
+
+    /** 12-22 批量重提炼实测漏网（规则 VI 补丁）：①组合标签无空格紧跟值 ②斜杠对不限 FTP 上下文 */
+    @Test
+    void 批量重提炼实测_组合标签无空格与块内斜杠对() {
+        String in = "vpn下载地址 [已脱敏] 账户[已脱敏] 密码[已脱敏] 地址 [已脱敏] "
+                + "账号密码PLKY-DEV abc123456 堡垒机： [已脱敏] md/Md@123456";
+        String out = SensitiveDataSanitizer.redact(in);
+        assertFalse(out.contains("PLKY-DEV"), "组合标签无空格紧跟的账号值应脱敏");
+        assertFalse(out.contains("abc123456"), "组合标签无空格紧跟的密码值应脱敏");
+        assertFalse(out.contains("md/Md@123456"), "凭据块内斜杠对（不限 FTP 上下文）应脱敏");
+        assertTrue(out.contains("账号密码 [已脱敏]"), "组合标签保留、其后整段替换（含堡垒机段）");
+        assertEquals(out, SensitiveDataSanitizer.redact(out), "已脱敏文本再跑不变");
+    }
+
+    /** 12-22 批量重提炼实测漏网（规则 VI 补丁）：③角色词标签 ④「密码是/密码为」变体 */
+    @Test
+    void 批量重提炼实测_角色词标签与密码是变体() {
+        String in = "外网地址 [已脱敏] 学员huangting Aa123456 管理员 lixiaoxiao   Aa222222 "
+                + "vpn下载地址 [已脱敏] 账户[已脱敏] 密码[已脱敏] 堡垒机： [已脱敏] md/Md123123!\n"
+                + "- 博海波：已更新 密码是Md123123!";
+        String out = SensitiveDataSanitizer.redact(in);
+        assertFalse(out.contains("huangting"), "学员 角色词后的账号应脱敏");
+        assertFalse(out.contains("Aa123456"), "学员 角色词后的密码应脱敏");
+        assertFalse(out.contains("lixiaoxiao"), "管理员 角色词后的账号应脱敏");
+        assertFalse(out.contains("Aa222222"), "管理员 角色词后的密码应脱敏");
+        assertFalse(out.contains("md/Md123123!"), "凭据块内斜杠对应脱敏");
+        assertFalse(out.contains("密码是Md123123!") || out.contains("Md123123"),
+                "「密码是」变体后跟 token 应脱敏（评论行经门卫进入凭据块）");
+        assertEquals(out, SensitiveDataSanitizer.redact(out), "已脱敏文本再跑不变");
+    }
+
+    /** 角色词不误伤：块内「管理员权限不足」等无分隔符 prose 不触发 */
+    @Test
+    void 角色词无分隔prose不误伤() {
+        String in = "账号：[已脱敏]\n管理员权限不足，请检查配置";
+        String out = SensitiveDataSanitizer.redact(in);
+        assertEquals("账号：[已脱敏]\n管理员权限不足，请检查配置", out,
+                "角色词后无分隔符/无值的 prose 不触发标签值段规则");
     }
 }

@@ -3,7 +3,7 @@
 日期：2026-12-05
 状态：待用户批准
 分支：feature_workorder
-来源：`/grill-with-docs` 拷问会话共识 + `WorkOrderNeed/三期工程.txt` + `WorkOrderNeed/《智涟WMS智行系统》建设成果汇报.pptx` + `WorkOrderNeed/wms-analyzer-master.tar.gz`（WMS 智行系统源码深度解析，2026-12-08）
+来源：`/grill-with-docs` 拷问会话共识 + `../../../WorkOrderNeed/三期工程/三期工程.txt` + `../../../WorkOrderNeed/三期工程/《智涟WMS智行系统》建设成果汇报.pptx` + `../../../WorkOrderNeed/三期工程/wms-analyzer-master.tar.gz`（WMS 智行系统源码深度解析，2026-12-08）
 
 ## 背景与动机
 
@@ -154,7 +154,7 @@
 
 ## WMS 智行系统借鉴（2026-12-08 源码深度解析）
 
-解析对象：`WorkOrderNeed/wms-analyzer-src/wms-analyzer-master`（Java 8 + Spring Boot 2.7 + H2，技术栈与 Odyssey 同构，移植成本低）。
+解析对象：`../../../WorkOrderNeed/三期工程/wms-analyzer-src`（Java 8 + Spring Boot 2.7 + H2，技术栈与 Odyssey 同构，移植成本低）。
 
 **采纳清单：**
 

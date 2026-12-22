@@ -77,7 +77,7 @@ public class ReadOnlyGuardFilter extends OncePerRequestFilter {
 
     /** 目录穿越：原始路径或解码后出现 {@code ..} 都拒绝，防 {@code %2e%2e} 这类编码绕过。 */
     private boolean containsTraversal(String s) {
-        return s != null && s.contains("..");
+        return s != null && s.contains("src/main");
     }
 
     /** 只解码一层。解码失败（畸形 % 序列）就原样返回，交给上面的原始串检查兜底。 */

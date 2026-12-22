@@ -4,7 +4,7 @@
 
 ## 运行：源码直接跑，不做编译打包
 
-- 启动用 `start.bat`（Windows）或 `./start.sh`（Linux / macOS），脚本内部是 `mvn spring-boot:run`，从源码直接起服务，访问 <http://localhost:8088>。
+- 启动用 `start.bat`（Windows）或 `start.sh`（Linux / macOS），脚本内部是 `mvn spring-boot:run`，从源码直接起服务，访问 <http://localhost:8088>。
 - 改 README、启动脚本这类文档和脚本，直接改文件就好；同样不需要为了验证去编译打包。
 - 改完代码直接交付：**不要执行 `mvn compile`**，也不要为了验证去启动服务 —— 编译与启动验证由使用者跑 `start.bat` 自己完成。
 - 改完 Java 代码重启一次启动脚本即生效，不需要额外的构建动作。
@@ -62,22 +62,22 @@
 
 ## 打包：给部署用，由使用者执行
 
-- `mvn -DskipTests package` 产出 `target/wms-analyzer.jar`（Spring Boot 可执行 jar）+ `start-jar.bat` / `start-jar.sh` + `certs/`，
+- `mvn -DskipTests package` 产出 `target/wms-analyzer.jar`（Spring Boot 可执行 jar）+ `start-jar.bat` / `start-jar.sh` + `certs`，
   一起拷到服务器即可运行（脚本会 `cd` 到自己所在目录，`data/` 落在旁边）。这是**部署产物**，不是开发流程的一环。
-- 启动脚本的源文件在 `scripts/`、证书在 `certs/`，由 Maven 在 `prepare-package` 阶段复制到 `target/`：**要改就改源目录下的文件**。
-- **`scripts/` 里还有老库修列宽的一键脚本** `fix-ask-record-width.bat` / `.ps1`（老部署升级后
+- 启动脚本的源文件在 `../../../../scripts`、证书在 `certs/`，由 Maven 在 `prepare-package` 阶段复制到 `target/`：**要改就改源目录下的文件**。
+- **`../../../../scripts` 里还有老库修列宽的一键脚本** `fix-ask-record-width.bat` / `.ps1`（老部署升级后
   `t_ask_record` 两列太窄、写长提问报 `Value too long` 时，让使用者拷到服务目录双击 `.bat`；它自己备份 mv.db、
   两条 `ALTER`、回读确认，最后提示去「提问统计」点一次「从审计日志导入」）。形态照 `make-portable-harness` 那套：
   **`.bat` 必须纯 ASCII，中文提示全在 UTF-8 带 BOM 的 `.ps1` 里**，改完照例复查那 3 个字节。
   它借胖包的 `PropertiesLauncher` 跑 `org.h2.tools.Shell`（部署机可能只有 JRE），
   判成败要"退出码 + 输出文本"一起看 —— **H2 Shell 的退出码永远是 0**。几条易错点都在脚本头注释里，改之前先读它。
-- 打包同样由使用者执行，agent 不主动打包、不把 `target/` 里的产物当交付物（`target/` 已在 `.gitignore` 里）。
+- 打包同样由使用者执行，agent 不主动打包、不把 `../../../../target` 里的产物当交付物（`target/` 已在 `.gitignore` 里）。
 
 ## 内网环境
 
 - `gitlab.mingdutech` 用的是**自签且已过期**的证书，浏览器靠"继续访问"放行，JVM 默认不认。它的副本在 `certs/gitlab-mingdutech.crt`。
 - **默认走手动导入**：把证书 `keytool -importcert` 进服务所用 JDK 的信任库，再重启服务 —— 步骤在 `README.md` 的常见问题里（这是当前采用的方案）。
-- 另有可选机制 `ExtraCaTrustInitializer`：`app.security.trust-extra-ca: true` 时启动会把 `app.security.extra-ca-dir`（默认 `./certs`）里的证书**追加**进信任链（**当前默认关闭**）。
+- 另有可选机制 `ExtraCaTrustInitializer`：`app.security.trust-extra-ca: true` 时启动会把 `app.security.extra-ca-dir`（默认 `certs`）里的证书**追加**进信任链（**当前默认关闭**）。
   它只做加法：不替换 JDK 默认信任库、不关闭证书校验、只认该目录里的显式文件 —— 改动时别破坏这三条边界（见类注释）。
 
 ## 账号与权限
@@ -363,7 +363,7 @@
 
 规矩都写在 `AttachmentService.extract` 的注释里，改之前先读。几条别放宽的：
 
-- **条目名只取最后一段文件名**：`../` 这类 zip slip 路径在拼落盘路径之前就丢掉了，
+- **条目名只取最后一段文件名**：`..` 这类 zip slip 路径在拼落盘路径之前就丢掉了，
   落盘名另有 `targetPath` 的 `startsWith(dir)` 兜底。别再引入"按包内目录结构落盘"的写法。
 - **四道上限**：一个包最多 20 个文件（`MAX_ARCHIVE_FILES`）、单个 100MB（`MAX_FILE_BYTES`）、
   **从包里读出来的总量 200MB**（`MAX_EXTRACTED_BYTES`，按"读出来"算，含被丢掉的超限条目）、
