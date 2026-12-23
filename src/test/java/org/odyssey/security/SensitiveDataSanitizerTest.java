@@ -417,4 +417,18 @@ class SensitiveDataSanitizerTest {
         // 幂等
         assertEquals(out1, SensitiveDataSanitizer.redact(out1), "已脱敏文本再跑不变");
     }
+
+    /** 12-23 终审实测：向日葵远程 ID+验证码（迈博 #360299，纯数字 ID+6 位码靠标签值段兜住） */
+    @Test
+    void 向日葵远程凭据脱敏() {
+        String in = "【描述】需求类型工单按以下模板填写，必填项未填写会导致工单打回，填写内容示例： "
+                + "【业务背景】（必填）： 向日葵：1783902706    q2184k 锁屏密码：[已脱敏] 租户：[已脱敏]";
+        String out = SensitiveDataSanitizer.redact(in);
+        assertFalse(out.contains("1783902706"), "向日葵 ID（远程设备号）应脱敏");
+        assertFalse(out.contains("q2184k"), "向日葵验证码应随标签值段脱敏");
+        assertTrue(out.contains("向日葵"), "向日葵标签保留");
+        assertTrue(out.contains("密码：[已脱敏]"), "后续密码标签与既有占位保留");
+        // 幂等
+        assertEquals(out, SensitiveDataSanitizer.redact(out), "已脱敏文本再跑不变");
+    }
 }

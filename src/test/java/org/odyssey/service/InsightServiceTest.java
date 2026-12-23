@@ -335,4 +335,38 @@ class InsightServiceTest {
         assertTrue(bodies.stream().anyMatch(b -> b.contains("\"type\":\"image\"")),
                 "重跑应带截图走多模态");
     }
+
+    /** 迈博 #360299 实测：3 张截图共 43MB，base64 后超网关 nginx 上限吃 413——压缩后必须降到阈值内 */
+    @Test
+    void 截图压缩_超大图降采样到阈值内() throws Exception {
+        // 构造 3000x3000 的高熵 PNG（渐变底 + 随机小矩形），模拟真实大截图
+        java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(
+                3000, 3000, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.util.Random rnd = new java.util.Random(42);
+        for (int y = 0; y < 3000; y++) {
+            for (int x = 0; x < 3000; x++) {
+                img.setRGB(x, y, (x * 7 + y * 13) & 0xFFFFFF);
+            }
+        }
+        for (int i = 0; i < 5000; i++) {
+            int cx = rnd.nextInt(2950), cy = rnd.nextInt(2950);
+            int c = rnd.nextInt() & 0xFFFFFF;
+            for (int dy = 0; dy < 40; dy++) {
+                for (int dx = 0; dx < 40; dx++) {
+                    img.setRGB(cx + dx, cy + dy, c);
+                }
+            }
+        }
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(img, "png", bos);
+        byte[] raw = bos.toByteArray();
+        assertTrue(raw.length > InsightService.IMAGE_COMPRESS_THRESHOLD,
+                "构造的大图应超压缩阈值（实际 " + raw.length / 1024 + "KB）");
+        byte[] out = InsightService.compressImage(raw);
+        assertTrue(out.length <= InsightService.IMAGE_COMPRESS_THRESHOLD,
+                "压缩后应降到阈值内（实际 " + out.length / 1024 + "KB）");
+        // 小图原样返回（不重编码）
+        byte[] small = java.util.Arrays.copyOf(raw, 100 * 1024);
+        assertTrue(InsightService.compressImage(small) == small, "阈值内的小图不压缩");
+    }
 }

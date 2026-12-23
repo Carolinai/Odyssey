@@ -44,7 +44,10 @@ public class InsightService {
     /** 单条评论进语料的截断长度 */
     private static final int COMMENT_MAX = 300;
     /** 单次 AI 调用 max_tokens */
-    private static final int CHAT_MAX_TOKENS = 2048;
+    /** 单张提炼的输出上限：2048 会 glm 思考+正文一起撞顶导致正文为空（迈博 #360299 实测），放宽到 4096 */
+    private static final int CHAT_MAX_TOKENS = 4096;
+    /** 提炼思考预算封顶（网关最小 1024）：提炼是单轮结构化任务，思考无需放开 */
+    private static final int INSIGHT_THINKING_BUDGET = 1024;
     /** 单张工单进语料的截图上限（防 token 爆炸） */
     private static final int MAX_IMAGES = 4;
     /** 语料快照目录（相对 dataDir）：<dataDir>/ai_corpus_snapshot/ */
@@ -137,11 +140,18 @@ public class InsightService {
                 List<AiGatewayClient.AiImage> images = loadDescriptionImages(user, uuid, t);
                 // 语料快照（观测需求）：redact 之后、ai.chat 之前的最终发送内容落盘留档
                 writeCorpusSnapshot(uuid, text);
-                String content = images.isEmpty()
-                        ? ai.chat(user, SYSTEM_PROMPT, text, CHAT_MAX_TOKENS)
-                        : ai.chat(user, SYSTEM_PROMPT, text, images, CHAT_MAX_TOKENS);
+                // 思考预算封顶 1024：glm 多模态思考失控会吃满输出预算致正文为空
+                //（迈博 #360299 实测 4096 上限下 70s 全是思考、正文空）
+                String content = ai.chat(user, SYSTEM_PROMPT, text, images, CHAT_MAX_TOKENS,
+                        INSIGHT_THINKING_BUDGET);
                 // 落库守卫：围栏平衡（渲染不塌方）+ 产物脱敏（经验正文不落凭据值）
                 content = MdUtil.balanceFences(SensitiveDataSanitizer.redact(content));
+                if (content.trim().isEmpty()) {
+                    // 空内容不入库（多模态场景 glm 思考耗尽输出预算时实测会返回空正文），
+                    // 留待下次重跑再试，避免空经验覆盖/占位
+                    log.warn("经验提炼空返回，跳过落库（#{}, {}）", t.get("number"), t.get("name"));
+                    continue;
+                }
                 store.upsert(uuid, (String) t.get("customer_name"), (String) t.get("products"),
                         content, model);
                 ok++;
@@ -225,8 +235,11 @@ public class InsightService {
             for (OnesClient.OnesAttachment a : images) {
                 try {
                     byte[] bytes = imageStore.getImage(cookie, ticketUuid, a.getUuid());
-                    result.add(new AiGatewayClient.AiImage(mediaTypeOf(a.getName()),
-                            Base64.getEncoder().encodeToString(bytes)));
+                    byte[] compressed = compressImage(bytes);
+                    // 压缩后统一按 JPEG 发送（JPEG 无透明通道，TYPE_INT_RGB 重编码）
+                    String mediaType = compressed != bytes ? "image/jpeg" : mediaTypeOf(a.getName());
+                    result.add(new AiGatewayClient.AiImage(mediaType,
+                            Base64.getEncoder().encodeToString(compressed)));
                 } catch (Exception e) {
                     log.warn("工单截图下载失败，跳过：{} {}：{}", ticketUuid, a.getUuid(), e.getMessage());
                 }
@@ -245,6 +258,54 @@ public class InsightService {
         String lower = name.toLowerCase(Locale.ROOT);
         return lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg")
                 || lower.endsWith(".gif") || lower.endsWith(".webp") || lower.endsWith(".bmp");
+    }
+
+    /** 截图压缩阈值：原图超过该字节数则降采样 + JPEG 重压缩（迈博 #360299 实测 3 张共 43MB，
+     *  base64 后请求体超网关 nginx 上限吃 413 HTML 页，提炼永远失败） */
+    static final int IMAGE_COMPRESS_THRESHOLD = 400 * 1024;
+    /** 压缩起始最大边长（工单截图按此降采样，逐轮缩小直到达标） */
+    static final int IMAGE_MAX_DIM = 1600;
+
+    /**
+     * 截图压缩：超过阈值的原图降采样到 IMAGE_MAX_DIM 内并重编码 JPEG，逐轮缩小
+     * 边长直到 ≤ 阈值（识别不了的格式原样返回，宁大勿断）。返回新字节数组时调用方
+     * 需将 mediaType 换成 image/jpeg。
+     */
+    static byte[] compressImage(byte[] raw) {
+        if (raw == null || raw.length <= IMAGE_COMPRESS_THRESHOLD) {
+            return raw;
+        }
+        try {
+            java.awt.image.BufferedImage src = javax.imageio.ImageIO.read(
+                    new java.io.ByteArrayInputStream(raw));
+            if (src == null) {
+                return raw;
+            }
+            int w = src.getWidth();
+            int h = src.getHeight();
+            double scale = Math.min(1.0, (double) IMAGE_MAX_DIM / Math.max(w, h));
+            byte[] last = raw;
+            while (scale >= 0.12) {
+                java.awt.image.BufferedImage out = new java.awt.image.BufferedImage(
+                        Math.max(1, (int) (w * scale)), Math.max(1, (int) (h * scale)),
+                        java.awt.image.BufferedImage.TYPE_INT_RGB);
+                java.awt.Graphics2D g = out.createGraphics();
+                g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,
+                        java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                g.drawImage(src, 0, 0, out.getWidth(), out.getHeight(), null);
+                g.dispose();
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                javax.imageio.ImageIO.write(out, "jpg", bos);
+                last = bos.toByteArray();
+                if (last.length <= IMAGE_COMPRESS_THRESHOLD) {
+                    return last;
+                }
+                scale *= 0.7;
+            }
+            return last; // 质量极限仍超阈值的极端大图：用最后一次压缩结果（聊胜于无）
+        } catch (Exception e) {
+            return raw; // 解码失败（非常规图片）：原样发送，与既有降级口径一致
+        }
     }
 
     private static String mediaTypeOf(String name) {

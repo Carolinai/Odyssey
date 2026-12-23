@@ -33,9 +33,11 @@ public final class SensitiveDataSanitizer {
     /** 脱敏占位符（幂等：再跑仍替换为自身） */
     private static final String MASK = "[已脱敏]";
 
-    /** 凭据块入口门卫：密码类词 / VPN / 堡垒机 / 账户·账号 / 用户名 / 租户（不区分大小写） */
+    /** 凭据块入口门卫：密码类词 / VPN / 堡垒机 / 账户·账号 / 用户名 / 租户 /
+     *  远程工具（迈博实测：向日葵：1783902706 q2184k——远程 ID+验证码）不区分大小写 */
     private static final Pattern BLOCK_GATE = Pattern.compile(
-            "密码|口令|pwd|passwd|password|vpn|堡垒机|账户|账号|用户名|租户",
+            "密码|口令|pwd|passwd|password|vpn|堡垒机|账户|账号|用户名|租户"
+                    + "|向日葵|todesk|teamviewer|anydesk|rustdesk",
             Pattern.CASE_INSENSITIVE);
 
     /** 块内 URL：https?:// 到空白/表格竖线为止（堡垒机地址暴露内网拓扑，保守整段） */
@@ -77,6 +79,8 @@ public final class SensitiveDataSanitizer {
                     // 角色词（普洛语料实测：学员huangting Aa123456 管理员 lixiaoxiao Aa222222）
                     //——仅在凭据块内生效（宁多脱不漏脱）
                     + "|(?:学员|管理员|讲师|教师|操作员|经销商|联系人|负责人)"
+                    // 远程工具（向日葵：ID 验证码——ID 是纯数字、验证码仅 6 位，靠标签值段兜住）
+                    + "|(?:向日葵|todesk|teamviewer|anydesk|rustdesk)"
                     + "|(?:密码(?:修改为|重置为|改为|设置为|是|为)?|口令|pwd|passwd|password))"
                     + "\\d*(?:\\s*[:：=]|[ \\t\\u3000\\u00A0]+)[ \\t\\u3000\\u00A0]*");
 

@@ -42,9 +42,10 @@ import sqlite3
 
 MASK = "[已脱敏]"
 
-# 与后端 SensitiveDataSanitizer 同规则（正则逐字对齐，规则 VI：组合标签零空白/
-# 斜杠对不限 FTP/角色词标签/密码是·为变体/裸凭据 token）
-BLOCK_GATE = re.compile(r'密码|口令|pwd|passwd|password|vpn|堡垒机|账户|账号|用户名|租户',
+# 与后端 SensitiveDataSanitizer 同规则（正则逐字对齐，规则 VI + 最终补丁：组合标签零空白/
+# 斜杠对不限 FTP/角色词标签/密码是·为变体/裸凭据 token/远程工具词——迈博实测 向日葵）
+BLOCK_GATE = re.compile(r'密码|口令|pwd|passwd|password|vpn|堡垒机|账户|账号|用户名|租户'
+                        r'|向日葵|todesk|teamviewer|anydesk|rustdesk',
                         re.IGNORECASE)
 URL_VALUE = re.compile(r'https?://[^\s|｜]+')
 IP_VALUE = re.compile(r'\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?')
@@ -61,6 +62,7 @@ SLASH_PAIR = re.compile(r'(?<![A-Za-z0-9_/])([A-Za-z0-9.\-]{2,})/([A-Za-z0-9.\-!
 BLOCK_LABEL = re.compile(
     r'(?i)(?:(?:VPN|堡垒机)?(?:账户|账号|用户名|租户)'
     r'|(?:学员|管理员|讲师|教师|操作员|经销商|联系人|负责人)'
+    r'|(?:向日葵|todesk|teamviewer|anydesk|rustdesk)'
     r'|(?:密码(?:修改为|重置为|改为|设置为|是|为)?|口令|pwd|passwd|password))'
     r'\d*(?:\s*[:：=]|[ \t　 ]+)[ \t　 ]*')
 TABLE_DELIMS = "|｜"
@@ -83,7 +85,8 @@ STRONG_PASSWORD = re.compile(
     r'(?i)(?:密码|口令|pwd|passwd|password)(?:修改为|重置为|改为|设置为|是|为)?'
     r'(?:\s*[:：=][ \t]*(\S+)|([A-Za-z0-9@#$%^&!~_\-.]{6,}))')
 STRONG_ACCOUNT_COLON = re.compile(
-    r'(?i)(?:vpn账号|vpn用户名|堡垒机账号|堡垒机用户名|堡垒机|账户|vpn)'
+    r'(?i)(?:vpn账号|vpn用户名|堡垒机账号|堡垒机用户名|堡垒机|账户|vpn'
+    r'|向日葵|todesk|teamviewer|anydesk|rustdesk)'
     r'\d*\s*[:：=][ \t]*(\S+)')
 
 # 扫描目标：(表, 主键列, 内容列, 附加 WHERE)
