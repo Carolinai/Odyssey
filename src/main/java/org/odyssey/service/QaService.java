@@ -287,7 +287,8 @@ public class QaService {
         float[] query;
         try {
             query = ai.embedBatch(user, java.util.Collections.singletonList(
-                    question.replaceAll("\\s+", " ").trim()))[0];
+                    org.odyssey.security.SensitiveDataSanitizer.redact(
+                            question.replaceAll("\\s+", " ").trim())))[0];
         } catch (Exception e) {
             log.info("语义检索不可用，退回关键词兜底：{}", e.getMessage());
             return false;

@@ -96,7 +96,10 @@ public class SemanticIndexService {
             String trimmed = text.replaceAll("\\s+", " ").trim();
             sb.append('\n').append(trimmed, 0, Math.min(COMMENT_MAX, trimmed.length()));
         }
-        String result = sb.toString().replaceAll("\\s+", " ").trim();
+        // 嵌入链路同样过脱敏器（IT 整改补漏）：描述/评论原文含明文凭据，
+        // 文本向量虽不可逆，但原文会经网关 /v1/embeddings 出站
+        String result = org.odyssey.security.SensitiveDataSanitizer.redact(
+                sb.toString().replaceAll("\\s+", " ").trim());
         return result.length() > TEXT_MAX ? result.substring(0, TEXT_MAX) : result;
     }
 
