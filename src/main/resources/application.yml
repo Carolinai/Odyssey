@@ -15,6 +15,17 @@ spring:
 # 数据目录：默认 ~/.odyssey，可用 --odyssey.data-dir=... 覆盖
 odyssey:
   data-dir: ${user.home}/.odyssey
+  kb:
+    # 视觉 OCR 低质量阈值：识别文字去空白后少于该字符数 → text 置空（调用方标低质量）
+    ocr-min-chars: 50
+    # 知识库嵌入模型（网关 /v1/embeddings，3072 维；既有工单问答语义检索仍用 3-small，互不影响）
+    embedding-model: text-embedding-3-large
+    # 解析任务时间预算（毫秒）：解析阶段失败且耗时超此值 → 自动重跑一次（EX-07 超时重试 1 次）
+    parse-timeout-ms: 120000
+    # Qdrant 向量库：部署在应用服务器（systemd 托管，storage=~/qdrant/storage），容器与本地开发均经内网 IP 访问
+    qdrant:
+      url: http://10.0.106.110:6333
+      collection: kb_chunks
 
 # Jenkins 连接（主页「Jenkins 视图」区块用；账号用各用户自己登录的 Jenkins 账号，不在配置里）
 # 真实值通过环境变量或启动参数传入，例如：--jenkins.base-url=...

@@ -8,6 +8,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MultipartException;
 
 import java.io.UncheckedIOException;
 import java.util.HashMap;
@@ -51,6 +52,12 @@ public class ApiExceptionHandler {
     public ResponseEntity<Map<String, String>> ioError(UncheckedIOException e) {
         log.error("IO 错误", e);
         return body(HttpStatus.INTERNAL_SERVER_ERROR, "数据读写失败：" + e.getMessage());
+    }
+
+    /** multipart 请求异常（含超大小上限的 MaxUploadSizeExceededException）按 400 返回，避免误报 500 */
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<Map<String, String>> multipartError(MultipartException e) {
+        return body(HttpStatus.BAD_REQUEST, "上传请求无效：" + e.getMessage());
     }
 
     private static ResponseEntity<Map<String, String>> body(HttpStatus status, String message) {

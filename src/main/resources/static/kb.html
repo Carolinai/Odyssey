@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Odyssey - 知识库</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body data-page="kb">
+<div class="layout">
+<aside class="sidebar" id="sidebar"></aside>
+
+<!-- 知识库页（B1 Task 8）：左侧文件夹树 + 右侧文档列表，样式类统一收在 style.css 的 kb 段 -->
+<div class="kb-wrap">
+    <!-- 左侧：文件夹树（根级列表 + 子级缩进，层级≤3），上方为新建/重命名/删除按钮 -->
+    <aside class="kb-side">
+        <div class="kb-side-title">文件夹</div>
+        <div class="kb-side-actions">
+            <button id="kb-folder-new" class="btn btn-primary" type="button" title="在选中文件夹下新建子文件夹（未选中时建在根层级）">+ 新建</button>
+            <button id="kb-folder-rename" class="btn btn-plain" type="button" title="重命名选中文件夹" disabled>重命名</button>
+            <button id="kb-folder-del" class="btn btn-danger" type="button" title="删除选中文件夹（级联整个子树）" disabled>删除</button>
+        </div>
+        <div id="kb-tree" class="kb-tree"></div>
+    </aside>
+
+    <!-- 右侧：文档列表 + 上传；支持多选与拖入上传 -->
+    <main class="kb-main" id="kb-main">
+        <div class="kb-toolbar">
+            <div class="kb-toolbar-info">
+                <div id="kb-folder-name" class="kb-folder-name">未选择文件夹</div>
+                <div class="kb-toolbar-hint">支持 PDF、Word、TXT、Markdown、Excel、CSV、PPT、图片；可拖入文件上传</div>
+            </div>
+            <div class="kb-toolbar-actions">
+                <input type="file" id="kb-file" class="hidden" style="display:none;" multiple
+                       accept=".pdf,.docx,.doc,.txt,.md,.xlsx,.xls,.csv,.pptx,.ppt,.png,.jpg,.jpeg,.webp">
+                <button id="kb-upload" class="btn btn-primary" type="button"
+                        title="上传文档到当前文件夹（可多选）" disabled>上传文档</button>
+            </div>
+        </div>
+        <div id="kb-doc-box" class="kb-doc-box">
+            <table class="kb-table" id="kb-doc-table">
+                <thead>
+                <tr>
+                    <th>文件名</th>
+                    <th>状态</th>
+                    <th>切片数</th>
+                    <th>版本</th>
+                    <th>更新时间</th>
+                    <th>操作</th>
+                </tr>
+                </thead>
+                <tbody id="kb-doc-tbody"></tbody>
+            </table>
+            <div id="kb-doc-empty" class="kb-empty">尚未选择文件夹</div>
+        </div>
+    </main>
+</div>
+</div>
+
+<!-- 新建 / 重命名文件夹弹层：复用全站 people-picker-* 弹窗骨架（显式保存口径） -->
+<div class="people-picker-mask" id="kb-folder-mask" style="display:none;">
+    <div class="people-picker kb-folder-modal">
+        <div class="people-picker-head">
+            <span id="kb-folder-modal-title">新建文件夹</span>
+            <button type="button" class="people-picker-close" id="kb-folder-close" title="关闭">×</button>
+        </div>
+        <div class="kb-modal-body">
+            <div id="kb-folder-parent-hint" class="kb-form-hint"></div>
+            <input type="text" id="kb-folder-name-input" class="kb-form-input" maxlength="50"
+                   placeholder="文件夹名称（≤50 字）">
+            <div id="kb-folder-error" class="kb-form-error"></div>
+        </div>
+        <div class="kb-modal-foot">
+            <button type="button" class="btn btn-plain" id="kb-folder-cancel">取消</button>
+            <button type="button" class="btn btn-primary" id="kb-folder-save">保存</button>
+        </div>
+    </div>
+</div>
+
+<!-- 上传冲突逐条确认弹层：重复内容 / 同名文件，逐条「跳过 / 仍导入」 -->
+<div class="people-picker-mask" id="kb-conflict-mask" style="display:none;">
+    <div class="people-picker kb-conflict-modal">
+        <div class="people-picker-head">
+            <span>上传确认</span>
+            <button type="button" class="people-picker-close" id="kb-conflict-close" title="跳过该文件">×</button>
+        </div>
+        <div class="kb-modal-body">
+            <div id="kb-conflict-file" class="kb-conflict-file"></div>
+            <div id="kb-conflict-reason" class="kb-conflict-reason"></div>
+            <div id="kb-conflict-error" class="kb-form-error"></div>
+        </div>
+        <div class="kb-modal-foot">
+            <span id="kb-conflict-progress" class="kb-form-hint" style="margin-right:auto;"></span>
+            <button type="button" class="btn btn-plain" id="kb-conflict-skip">跳过</button>
+            <button type="button" class="btn btn-primary" id="kb-conflict-replace">仍导入</button>
+        </div>
+    </div>
+</div>
+
+<!-- 上传结果 / 清理失败提示弹层（rejected 汇总等）：复用 people-picker 骨架 -->
+<div class="people-picker-mask" id="kb-alert-mask" style="display:none;">
+    <div class="people-picker kb-alert-modal">
+        <div class="people-picker-head">
+            <span id="kb-alert-title">提示</span>
+            <button type="button" class="people-picker-close" id="kb-alert-close" title="关闭">×</button>
+        </div>
+        <div id="kb-alert-body" class="kb-alert-body"></div>
+        <div class="kb-modal-foot">
+            <button type="button" class="btn btn-primary" id="kb-alert-ok">确定</button>
+        </div>
+    </div>
+</div>
+
+<script src="/js/common.js"></script>
+<script src="/js/kb.js"></script>
+</body>
+</html>

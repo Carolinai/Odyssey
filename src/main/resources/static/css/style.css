@@ -1792,3 +1792,108 @@ body[data-page="envs"]:has(main.detail-page) { background: #eef2f6; }
     overflow: auto;
 }
 .import-result-busy { color: #2980b9; }
+
+/* ==================== 知识库页（AI 知识库 B1 Task 8） ====================
+   左侧文件夹树 + 右侧文档表格的 B1 形态；沿用深蓝侧栏 + #2980b9 主蓝一族。
+   表格独立为 .kb-table（不复用 .data-table：后者带 nth-child 列宽规则，会串样式）；
+   弹窗骨架复用全站 people-picker-mask / people-picker / people-picker-head / people-picker-close。 */
+
+/* 双栏骨架：左树右表，占满视口（骨架同智能支持页 support-wrap） */
+.kb-wrap { flex: 1; display: flex; height: 100vh; overflow: hidden; }
+
+/* 左栏：文件夹树（宽度恒定不撑变） */
+.kb-side {
+    flex: 0 0 240px;
+    min-width: 0;
+    overflow: hidden;
+    border-right: 1px solid #e3e8ef;
+    background: #f7f9fb;
+    display: flex;
+    flex-direction: column;
+    padding: 12px 10px;
+    gap: 10px;
+}
+.kb-side-title { font-size: 13px; color: #888; padding: 0 4px; }
+.kb-side-actions { display: flex; gap: 6px; padding: 0 4px; }
+.kb-side-actions .btn { font-size: 12px; padding: 5px 10px; flex: 1; }
+.kb-side-actions .btn:disabled { opacity: .5; cursor: default; }
+.kb-tree {
+    flex: 1; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 2px;
+    padding: 2px 4px 12px;
+}
+.kb-tree-item {
+    display: flex; align-items: center; gap: 6px;
+    padding: 7px 8px; border-radius: 6px; cursor: pointer;
+    font-size: 13px; color: #333; border: 1px solid transparent;
+}
+.kb-tree-item:hover { background: #eef3f8; }
+.kb-tree-item.active { background: #e2eef8; border-color: #bcd8ec; color: #1b5e8f; font-weight: 600; }
+.kb-tree-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kb-tree-count {
+    font-size: 11px; background: #e3e8ef; color: #667f8a;
+    border-radius: 8px; padding: 0 6px; flex-shrink: 0;
+}
+.kb-tree-item.active .kb-tree-count { background: #c5d9ec; color: #1b5e8f; }
+.kb-tree-empty { color: #767f8a; font-size: 12px; text-align: center; padding: 16px 6px; line-height: 1.6; }
+
+/* 右栏：工具条（文件夹名 + 上传按钮）+ 文档表格区 */
+.kb-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.kb-toolbar {
+    display: flex; align-items: center; gap: 12px;
+    padding: 14px 24px; border-bottom: 1px solid #e3e8ef; background: #fff;
+}
+.kb-folder-name { font-size: 16px; font-weight: 600; color: #1f2d3d; }
+.kb-toolbar-hint { font-size: 12px; color: #98a2ad; margin-top: 2px; }
+.kb-toolbar-actions { margin-left: auto; flex-shrink: 0; }
+.kb-doc-box { flex: 1; overflow: auto; padding: 16px 24px; }
+/* 拖入上传高亮：整栏虚线蓝框 */
+.kb-dragover { outline: 2px dashed #2980b9; outline-offset: -6px; background: #f2f8fd; }
+
+/* 文档表格：不用 .data-table（避免 nth-child 列宽串样式），风格值与其保持一致 */
+.kb-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.kb-table th, .kb-table td { padding: 9px 10px; text-align: left; border-bottom: 1px solid #e3e6ea; }
+.kb-table th { background: #f6f8fa; color: #66707c; font-weight: 600; white-space: nowrap; }
+.kb-table tbody tr:hover { background: #f8fafc; }
+.kb-table td { vertical-align: top; }
+.kb-col-name { max-width: 380px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kb-parse-error {
+    display: block; font-size: 11px; color: #c0392b; margin-top: 2px;
+    max-width: 380px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.kb-row-actions { display: flex; gap: 6px; }
+.kb-row-actions .btn { font-size: 12px; padding: 3px 10px; }
+.kb-empty { color: #767f8a; font-size: 13px; text-align: center; padding: 48px 0; }
+
+/* 解析状态徽标五态：可检索绿 / 解析中蓝 / 待解析灰 / 解析失败红 / 低质量橙（配色同智能支持徽标族） */
+.kb-badge { font-size: 12px; padding: 2px 10px; border-radius: 10px; white-space: nowrap; }
+.kb-status-ready { background: #d5f5e3; color: #1e8449; }
+.kb-status-parsing { background: #d6eaf8; color: #21618c; }
+.kb-status-pending { background: #eef1f5; color: #667f8a; }
+.kb-status-failed { background: #fadbd8; color: #c0392b; }
+.kb-status-low { background: #fdebd0; color: #b9770e; }
+
+/* 弹层内表单与按钮区（骨架复用 people-picker-*，这里只补内容区样式） */
+.kb-modal-body { padding: 14px 16px 4px; }
+.kb-form-input {
+    width: 100%; box-sizing: border-box; border: 1px solid #ccd6e0;
+    border-radius: 6px; padding: 8px 10px; font-size: 13px; font-family: inherit;
+}
+.kb-form-input:focus { outline: none; border-color: #2980b9; }
+.kb-form-hint { font-size: 12px; color: #98a2ad; line-height: 1.6; }
+.kb-form-error { display: none; color: #c0392b; font-size: 12px; margin-top: 8px; line-height: 1.6; white-space: pre-line; }
+.kb-modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px 16px; }
+
+/* 上传冲突逐条确认弹层 */
+.kb-conflict-file { font-size: 14px; font-weight: 600; color: #1f2d3d; overflow-wrap: anywhere; }
+.kb-conflict-reason {
+    font-size: 13px; color: #b9770e; background: #fff7ec;
+    border: 1px solid #f0dcc0; border-radius: 6px;
+    padding: 8px 10px; margin-top: 10px; line-height: 1.7;
+}
+
+/* 上传结果 / 清理失败提示弹层正文：多行原因逐行展示 */
+.kb-alert-body {
+    padding: 16px; font-size: 13px; line-height: 1.8; color: #2c3e50;
+    white-space: pre-line; overflow: auto; max-height: 50vh;
+}

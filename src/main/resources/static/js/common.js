@@ -75,6 +75,8 @@ const DEFAULT_MENUS = [
         { key: 'ticket-insights', label: '经验库', url: '/ticket-insights.html' }
     ] },
     { key: 'envs', label: '客户列表', url: '/' },
+    // 知识库（AI 知识库 B1 Task 8）：客户列表之后；B1 期间登录即可访问（不登记权限点）
+    { key: 'kb', label: '知识库', url: '/kb.html' },
     { key: 'build-info', label: '构建信息', url: '/build-info.html' },
     { key: 'jenkins', label: 'Jenkins 视图', url: '/jenkins.html' },
     { key: 'group-ticket', label: '工单', children: [
