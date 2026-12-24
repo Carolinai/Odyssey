@@ -46,6 +46,12 @@ public final class SensitiveDataSanitizer {
     /** 块内 IP / IP:端口（生产环境地址，保守整段） */
     private static final Pattern IP_VALUE = Pattern.compile("\\b\\d{1,3}(?:\\.\\d{1,3}){3}(?::\\d+)?");
 
+    /** 全局兜底 URL（运维 2026-12-24 要求，任意行生效不依赖凭据块）：scheme+host 脱敏、路径保留 */
+    private static final Pattern GLOBAL_URL = Pattern.compile("(?i)((?:https?)://)([^/\\s|｜]+)");
+
+    /** 全局兜底 IP：任意点分十进制统一替换为 X.X.X.X（版本号等一并脱，运维明确要求全脱） */
+    private static final Pattern GLOBAL_IP = Pattern.compile("\\b\\d{1,3}(?:\\.\\d{1,3}){3}\\b");
+
     /** 块内邮箱形态（凭据块内的账号常为邮箱，如 pwmy@mingdutech.com，保守整段） */
     private static final Pattern EMAIL_VALUE = Pattern.compile(
             "[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}");
@@ -165,7 +171,7 @@ public final class SensitiveDataSanitizer {
                 if (!redacted.equals(line)) {
                     log.info("敏感信息脱敏：凭据块内值/地址已替换为 {}（标签保留）", MASK);
                 }
-                out.append(maskBarePairs(redacted));
+                out.append(maskBarePairs(maskGlobalUrlIp(redacted)));
             } else if (FTP_GATE.matcher(line).find()) {
                 // 非块行（行内只有 ftp/sftp/smb/共享 语义、无账密标签）：仅做 FTP 最小脱敏
                 //（地址 authority 与斜杠对），不启用块级标签值段（避免误伤）
@@ -177,7 +183,8 @@ public final class SensitiveDataSanitizer {
             } else {
                 // 普通行：裸账密对（空格分隔）+ 斜杠账密对（sciwind/Sciwind@20260714 实测——
                 // 无门卫词行此前全链路失效）都不限凭据块执行
-                out.append(maskBarePairs(maskSlashPairs(line)));
+                // 全局兜底（运维要求）：URL scheme+host / 任意点分十进制 IP 不依赖凭据块
+                out.append(maskBarePairs(maskSlashPairs(maskGlobalUrlIp(line))));
             }
         }
         return out.toString();
@@ -391,6 +398,13 @@ public final class SensitiveDataSanitizer {
         }
         out.append(line.substring(last));
         return out.toString();
+    }
+
+    /** 全局兜底：任意行的 URL scheme+host 与点分十进制 IP（X.X.X.X 占位，幂等——
+     *  [已脱敏]/X.X.X.X 再跑不产生新匹配） */
+    private static String maskGlobalUrlIp(String line) {
+        String r = GLOBAL_URL.matcher(line).replaceAll("$1[已脱敏]");
+        return GLOBAL_IP.matcher(r).replaceAll("X.X.X.X");
     }
 
     /** 账号段是否含字母（纯数字/纯符号不算账号） */

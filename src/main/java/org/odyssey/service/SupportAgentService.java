@@ -457,6 +457,9 @@ public class SupportAgentService implements AnswerBridge {
                         }
                         result = run.result;
                         elapsedMs = run.elapsedMs;
+                        // 工具结果出口统一脱敏（IT 整改收口）：工单检索等工具会返回工单描述/评论
+                        // 原文（运维网关侧实测 img_1.png 成片明文凭据的根因），进 AI 上下文前必须过滤
+                        result = SensitiveDataSanitizer.redact(result);
                         if (result.length() > MAX_TOOL_OUTPUT_CHARS) {
                             result = result.substring(0, MAX_TOOL_OUTPUT_CHARS) + TRUNCATED_SUFFIX;
                         }
@@ -651,15 +654,17 @@ public class SupportAgentService implements AnswerBridge {
             }
             text.append(EVIDENCE_INJECT_HEADER).append('\n').append(evidenceMd);
         }
+        // 提问出口统一脱敏（IT 整改收口）：用户可能把含明文凭据的工单原文贴进提问
+        String finalText = SensitiveDataSanitizer.redact(text.toString());
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("role", "user");
         if (imageBlocks == null || imageBlocks.isEmpty()) {
-            m.put("content", text.toString());
+            m.put("content", finalText);
         } else {
             List<Object> blocks = new ArrayList<>(imageBlocks);
             Map<String, Object> textBlock = new LinkedHashMap<>();
             textBlock.put("type", "text");
-            textBlock.put("text", text.toString());
+            textBlock.put("text", finalText);
             blocks.add(textBlock);
             m.put("content", blocks);
         }
