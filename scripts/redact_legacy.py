@@ -79,6 +79,17 @@ ACCOUNT_NOSEP = re.compile(r'((?:学员|管理员|讲师|教师|操作员|经销
 BARE_TOKEN = re.compile(r'(?<![A-Za-z0-9@#$%^&!~_\-.])[A-Za-z0-9@#$%^&!~_\-.]{8,}'
                         r'(?![A-Za-z0-9@#$%^&!~_\-.])')
 
+# 全局兜底（运维 2026-12-24 要求，任意行生效不依赖凭据块）：URL scheme+host 脱敏、
+# 点分十进制统一 X.X.X.X（X.X.X.X 再跑无数字不匹配，幂等）
+GLOBAL_URL = re.compile(r'(?i)((?:https?)://)([^/\s|｜]+)')
+GLOBAL_IP = re.compile(r'\b\d{1,3}(?:\.\d{1,3}){3}\b')
+
+
+def mask_global_url_ip(line):
+    """全局兜底：URL scheme 保留、host 连同端口替换 [已脱敏]；IP 统一 X.X.X.X。"""
+    r = GLOBAL_URL.sub(r'\1[已脱敏]', line)
+    return GLOBAL_IP.sub('X.X.X.X', r)
+
 # 明确凭据值形态判定（strong_hit，与 delete_tainted_insights 删除判定一致；
 # 单独「账号/用户名/租户」提及不算；裸凭据 token 仅在行含门卫词时才算，防 ISO9001 类误删）
 STRONG_PASSWORD = re.compile(
@@ -294,14 +305,14 @@ def redact(text):
         if not in_block and BLOCK_GATE.search(line):
             in_block = True
         if in_block:
-            out.append(mask_bare_pairs(redact_block_line(line)))
+            out.append(mask_bare_pairs(mask_global_url_ip(redact_block_line(line))))
         elif FTP_GATE.search(line):
             # 非块行（行内只有 ftp/sftp/smb/共享 语义、无账密标签）：仅做 FTP 最小脱敏
-            out.append(mask_bare_pairs(redact_ftp_line(line)))
+            out.append(mask_bare_pairs(mask_slash_pairs(mask_global_url_ip(redact_ftp_line(line)))))
         else:
             # 普通行：裸账密对（空格分隔）+ 斜杠账密对（sciwind/Sciwind@20260714 实测——
             # 无门卫词行此前全链路失效）都不限凭据块执行
-            out.append(mask_bare_pairs(mask_slash_pairs(line)))
+            out.append(mask_bare_pairs(mask_slash_pairs(mask_global_url_ip(line))))
     return "\n".join(out)
 
 
