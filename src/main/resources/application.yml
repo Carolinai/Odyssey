@@ -20,6 +20,13 @@ odyssey:
     ocr-min-chars: 50
     # 知识库嵌入模型（网关 /v1/embeddings，3072 维；既有工单问答语义检索仍用 3-small，互不影响）
     embedding-model: text-embedding-3-large
+    # 知识库问答生成模型（AI 网关流式 /v1/messages，独立于全局 aiModel，可按知识库场景单独换）
+    chat-model: gpt-6.3-astra
+    # 向量检索参数：top-k 返回条数 / min-hits 拒答最少命中条数 / min-score 最低相似度得分
+    search:
+      top-k: 5
+      min-hits: 1
+      min-score: 0.0
     # 解析任务时间预算（毫秒）：解析阶段失败且耗时超此值 → 自动重跑一次（EX-07 超时重试 1 次）
     parse-timeout-ms: 120000
     # Qdrant 向量库：部署在应用服务器（systemd 托管，storage=~/qdrant/storage），容器与本地开发均经内网 IP 访问

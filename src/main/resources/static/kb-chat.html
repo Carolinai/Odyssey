@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Odyssey - 知识库问答</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body data-page="kb-chat">
+<div class="layout">
+<aside class="sidebar" id="sidebar"></aside>
+
+<!-- 知识库问答页（AI 知识库 B2 Task 14）：左侧会话列表 + 右侧聊天区，
+     样式类统一收在 style.css 的 kb-chat 段（kbc- 前缀，避免与 kb.html 的 kb- 串样式） -->
+<div class="kbc-wrap">
+    <!-- 左侧：会话列表（+ 新对话按钮 + 会话卡片切换） -->
+    <aside class="kbc-side">
+        <button id="kbc-new" class="btn btn-primary kbc-new-btn" type="button" title="新建问答会话（先选知识库范围）">+ 新对话</button>
+        <div id="kbc-conv-list" class="kbc-conv-list"></div>
+    </aside>
+
+    <!-- 右侧：聊天区（顶部范围栏 + 消息流 + 底部输入框） -->
+    <main class="kbc-main">
+        <div class="kbc-head">
+            <div class="kbc-head-info">
+                <div id="kbc-title" class="kbc-title">知识库问答</div>
+                <div id="kbc-scope" class="kbc-scope">未选择知识库</div>
+            </div>
+            <a class="btn btn-plain kbc-manage-link" href="/kb.html" title="前往知识库文件夹/文档管理">知识库管理</a>
+        </div>
+        <div id="kbc-messages" class="kbc-messages"></div>
+        <div class="kbc-input-bar">
+            <textarea id="kbc-input" class="kbc-input" rows="2" maxlength="2000"
+                      placeholder="新建对话后即可提问" disabled></textarea>
+            <button id="kbc-send" class="btn btn-primary kbc-send-btn" type="button" disabled>发送</button>
+        </div>
+    </main>
+</div>
+</div>
+
+<!-- 新建对话弹层：先选知识库范围（会话创建时选定，会话内固定不可改） -->
+<div class="people-picker-mask" id="kbc-scope-mask" style="display:none;">
+    <div class="people-picker kbc-modal">
+        <div class="people-picker-head">
+            <span>新建对话</span>
+            <button type="button" class="people-picker-close" id="kbc-scope-close" title="关闭">×</button>
+        </div>
+        <div class="kb-modal-body">
+            <div class="kb-form-hint">选择本次问答的知识库范围（创建后不可更改）</div>
+            <select id="kbc-scope-select" class="kb-form-input kbc-scope-select"></select>
+            <div id="kbc-scope-error" class="kb-form-error"></div>
+        </div>
+        <div class="kb-modal-foot">
+            <button type="button" class="btn btn-plain" id="kbc-scope-cancel">取消</button>
+            <button type="button" class="btn btn-primary" id="kbc-scope-save">创建</button>
+        </div>
+    </div>
+</div>
+
+<!-- 「无用」反馈原因弹层：原因可选填，提交回写 feedback+note -->
+<div class="people-picker-mask" id="kbc-fb-mask" style="display:none;">
+    <div class="people-picker kbc-modal">
+        <div class="people-picker-head">
+            <span>反馈「无用」</span>
+            <button type="button" class="people-picker-close" id="kbc-fb-close" title="关闭">×</button>
+        </div>
+        <div class="kb-modal-body">
+            <div class="kb-form-hint">请描述答案无用之处（可选，≤500 字）</div>
+            <textarea id="kbc-fb-note" class="kb-form-input" rows="3" maxlength="500"
+                      placeholder="例如：答案与问题无关 / 引用依据过时 / 内容不完整…"></textarea>
+            <div id="kbc-fb-error" class="kb-form-error"></div>
+        </div>
+        <div class="kb-modal-foot">
+            <button type="button" class="btn btn-plain" id="kbc-fb-cancel">取消</button>
+            <button type="button" class="btn btn-primary" id="kbc-fb-save">提交</button>
+        </div>
+    </div>
+</div>
+
+<script src="/js/common.js"></script>
+<script src="/js/kb-chat.js"></script>
+</body>
+</html>

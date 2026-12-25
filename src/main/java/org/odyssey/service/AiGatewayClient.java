@@ -9,8 +9,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -20,6 +22,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 
 /**
  * AI 网关客户端（Anthropic Messages 协议，配置为全局配置的服务器专用 Key，
@@ -45,6 +48,10 @@ public class AiGatewayClient {
     private static final int DEF_MAX_RETRIES = 2;
     private static final int MAX_CONTINUATIONS = 8;
     private static final long RETRY_BACKOFF_MS = 2000;
+
+    /** 流式通道专用超时：连接 5s；读超时 60s（SSE 按块间隔计时，HttpURLConnection 读超时即单次 read 阻塞上限） */
+    private static final int STREAM_CONNECT_TIMEOUT_MS = 5_000;
+    private static final int STREAM_READ_TIMEOUT_MS = 60_000;
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final GlobalConfigStore globalConfigStore;
@@ -236,6 +243,118 @@ public class AiGatewayClient {
             body.putAll(extraBody);
         }
         return postMessages(cfg, system, messages, maxTokens, body.isEmpty() ? null : body);
+    }
+
+    /**
+     * 流式对话通道（AI 知识库问答 B2）：POST {base}/v1/messages（stream=true），逐行解析网关 SSE，
+     * 每收到一个正文片段即回调 onDelta（true streaming），并返回拼接后的完整正文。
+     *
+     * 网关 SSE 格式（2026-12-23 实测）：event 为 message_start / ping / content_block_start /
+     * content_block_delta / message_delta / message_stop；delta 分 thinking_delta 与 text_delta 两种，
+     * 只透传 text_delta，thinking_delta 忽略不回调。
+     *
+     * 与 {@link #chat} 的关键差异——不做自动重试：流式期间部分内容已回调给上层（前端已展示），
+     * 重试会导致内容重复输出，故任何失败（连接/HTTP 错误/流中 error 事件/中途断连）直接抛
+     * {@link AiCallException}，由调用方决定提示与收尾；限速沿用既有 throttle（batch 类与交互类
+     * 分离限速为后续任务）。
+     *
+     * @param model     模型名（覆盖全局配置的 aiModel，知识库问答走独立模型）
+     * @param onDelta   正文片段回调（参数为 deltaType 与 text；仅 text_delta 会回调），可为 null
+     * @return 全部 text_delta 拼接成的完整正文
+     */
+    public String streamChat(String model, String system, String userText, List<AiImage> images,
+                             int maxTokens, BiConsumer<String, String> onDelta) {
+        GlobalConfig cfg = requireConfig(null);
+        String url = trimEnd(cfg.getAiBaseUrl(), '/') + "/v1/messages";
+        throttle(cfg);
+        StringBuilder all = new StringBuilder();
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(STREAM_CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(STREAM_READ_TIMEOUT_MS);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Accept", "text/event-stream");
+            conn.setRequestProperty("x-api-key", cfg.getAiApiKey());
+            conn.setRequestProperty("anthropic-version", "2023-06-01");
+
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("model", model);
+            if (system != null && !system.isEmpty()) {
+                body.put("system", system);
+            }
+            body.put("max_tokens", maxTokens);
+            body.put("stream", true);
+            body.put("messages", Collections.singletonList(message("user", userText, images)));
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(mapper.writeValueAsBytes(body));
+            }
+
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) {
+                String err = readStream(conn.getErrorStream());
+                throw new AiCallException("AI 流式调用失败（HTTP " + status + "）："
+                        + (err.length() > 200 ? err.substring(0, 200) : err));
+            }
+
+            boolean ended = false;
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String eventName = "";
+                String line;
+                // SSE 逐行解析：event: 行记事件类型，data: 行取 JSON，空行为事件分隔
+                while ((line = reader.readLine()) != null) {
+                    if (line.isEmpty() || line.startsWith(":")) {
+                        continue;
+                    }
+                    if (line.startsWith("event:")) {
+                        eventName = line.substring("event:".length()).trim();
+                        continue;
+                    }
+                    if (!line.startsWith("data:")) {
+                        continue; // 其余行（如未来扩展字段）直接跳过
+                    }
+                    String data = line.substring("data:".length()).trim();
+                    if (data.isEmpty() || "[DONE]".equals(data)) {
+                        continue;
+                    }
+                    JsonNode node = mapper.readTree(data);
+                    // 事件类型以 data JSON 的 type 字段为准，缺失时回退到 event: 行的值
+                    String type = node.has("type") ? node.path("type").asText() : eventName;
+                    if ("message_stop".equals(type)) {
+                        ended = true; // 正常结束
+                        break;
+                    }
+                    if ("error".equals(type)) {
+                        // 事件流中的错误（如 overloaded）也要带上 message 抛出
+                        String msg = node.path("error").path("message").asText("网关返回 error 事件");
+                        throw new AiCallException("AI 流式调用失败：" + msg);
+                    }
+                    if ("content_block_delta".equals(type)) {
+                        JsonNode delta = node.path("delta");
+                        if ("text_delta".equals(delta.path("type").asText())) {
+                            String text = delta.path("text").asText("");
+                            if (onDelta != null) {
+                                onDelta.accept("text_delta", text);
+                            }
+                            all.append(text);
+                        }
+                        // thinking_delta 等其他 delta 忽略，不回调不拼接
+                    }
+                }
+            }
+            // 连接在 message_stop 之前结束（服务端中断/非正常断开）视为失败，不悬挂也不静默截断
+            if (!ended) {
+                throw new AiCallException("AI 流式响应中断：连接在 message_stop 之前结束，已收到 "
+                        + all.length() + " 字符");
+            }
+            log.info("AI 流式调用完成（model={}）：正文 {} 字符", model, all.length());
+            return all.toString();
+        } catch (IOException e) {
+            // 流式不自动重试（部分内容已回调，重试会重复输出），连接层失败直接抛出
+            throw new AiCallException("AI 流式调用失败：" + e.getMessage(), e);
+        }
     }
 
     /**

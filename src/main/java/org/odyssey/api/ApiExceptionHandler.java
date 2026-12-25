@@ -37,6 +37,13 @@ public class ApiExceptionHandler {
         return body(HttpStatus.NOT_FOUND, e.getMessage());
     }
 
+    /** 知识库问答「非本人会话」（403 语义，B2 Task 13）：归属校验失败统一按 403 返回，避免误报 500 */
+    @ExceptionHandler(org.odyssey.service.kb.KbChatService.AccessDeniedException.class)
+    public ResponseEntity<Map<String, String>> kbAccessDenied(
+            org.odyssey.service.kb.KbChatService.AccessDeniedException e) {
+        return body(HttpStatus.FORBIDDEN, e.getMessage());
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, String>> badRequest(IllegalArgumentException e) {
         return body(HttpStatus.BAD_REQUEST, e.getMessage());

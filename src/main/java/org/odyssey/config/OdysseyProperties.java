@@ -35,6 +35,15 @@ public class OdysseyProperties {
         /** 嵌入模型名（odyssey.kb.embedding-model）：知识库向量管道用，与既有工单问答语义检索（3-small）互不影响 */
         private String embeddingModel = "text-embedding-3-large";
 
+        /**
+         * 知识库问答生成模型（odyssey.kb.chat-model，默认 gpt-6.3-astra）：
+         * 问答走 AI 网关流式通道，独立于全局 aiModel，可按知识库场景单独换模型。
+         */
+        private String chatModel = "gpt-6.3-astra";
+
+        /** 向量检索参数（odyssey.kb.search.*） */
+        private final Search search = new Search();
+
         /** Qdrant 服务地址（odyssey.kb.qdrant.url）：REST 直调，与 Odyssey 同机 Docker */
         private String qdrantUrl = "http://localhost:6333";
 
@@ -92,6 +101,55 @@ public class OdysseyProperties {
 
         public void setOcrMinChars(int ocrMinChars) {
             this.ocrMinChars = ocrMinChars;
+        }
+
+        public String getChatModel() {
+            return chatModel;
+        }
+
+        public void setChatModel(String chatModel) {
+            this.chatModel = chatModel;
+        }
+
+        public Search getSearch() {
+            return search;
+        }
+
+        /** 向量检索参数：返回条数 / 拒答最少命中数 / 最低相似度得分 */
+        public static class Search {
+
+            /** 每次检索返回条数（odyssey.kb.search.top-k，默认 5） */
+            private int topK = 5;
+
+            /** 拒答最少命中条数（odyssey.kb.search.min-hits，默认 1）：过滤后命中不足即拒答 */
+            private int minHits = 1;
+
+            /** 最低相似度得分（odyssey.kb.search.min-score，默认 0）：低于该得分的命中剔除 */
+            private double minScore = 0.0;
+
+            public int getTopK() {
+                return topK;
+            }
+
+            public void setTopK(int topK) {
+                this.topK = topK;
+            }
+
+            public int getMinHits() {
+                return minHits;
+            }
+
+            public void setMinHits(int minHits) {
+                this.minHits = minHits;
+            }
+
+            public double getMinScore() {
+                return minScore;
+            }
+
+            public void setMinScore(double minScore) {
+                this.minScore = minScore;
+            }
         }
     }
 }

@@ -72,11 +72,12 @@ const DEFAULT_MENUS = [
         { key: 'support', label: '智能支持', url: '/support.html' },
         { key: 'support-dashboard', label: '支持看板', url: '/support-dashboard.html' },
         { key: 'knowledge', label: '排查知识', url: '/knowledge.html' },
-        { key: 'ticket-insights', label: '经验库', url: '/ticket-insights.html' }
+        { key: 'ticket-insights', label: '经验库', url: '/ticket-insights.html' },
+        // 知识库 + 知识库问答（AI 知识库 B2 Task 14 恢复：Task 8 的菜单项在并发事故中被覆盖丢失）
+        { key: 'kb', label: '知识库', url: '/kb.html' },
+        { key: 'kb-chat', label: '知识库问答', url: '/kb-chat.html' }
     ] },
     { key: 'envs', label: '客户列表', url: '/' },
-    // 知识库（AI 知识库 B1 Task 8）：客户列表之后；B1 期间登录即可访问（不登记权限点）
-    { key: 'kb', label: '知识库', url: '/kb.html' },
     { key: 'build-info', label: '构建信息', url: '/build-info.html' },
     { key: 'jenkins', label: 'Jenkins 视图', url: '/jenkins.html' },
     { key: 'group-ticket', label: '工单', children: [
@@ -280,6 +281,8 @@ const MENU_ICONS = {
     support: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
     'support-dashboard': '<path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/>',
     knowledge: '<path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.9 10.6c.6.6.9 1.3.9 2.1v.3h6v-.3c0-.8.3-1.5.9-2.1A6 6 0 0 0 12 3z"/>',
+    // 知识库问答：气泡对话（与智能支持的气泡图标同族，问答语义）
+    'kb-chat': '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="13" y2="13"/>',
     'project-groups': '<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/>',
     envs: '<path d="M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     jenkins: '<rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
